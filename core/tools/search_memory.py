@@ -1,0 +1,99 @@
+# core/tools/search_memory.py
+import json
+from typing import Dict, Any, Optional
+from core.tools.base import BaseTool
+from base.service_registry import Services
+from core.config_view import ToolConfig
+from utils.infra.logger import logger
+
+
+def _get_cfg() -> ToolConfig:
+    return ToolConfig.from_global()
+
+class SearchMemoryTool(BaseTool):
+    name = "search_memory"
+    description = "从长期记忆中检索与问题相关的信息，包括文本和图片描述。当需要回忆之前的内容时使用。支持跨会话检索（global_search=True）和精确实体知识检索（entity参数）。"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "用于检索的查询语句，应尽可能具体，例如‘关于番茄病害的笔记’或‘之前那张红色跑车照片的描述’"
+            },
+            "conversation_id": {
+                "type": "string",
+                "description": "会话ID，用于限定检索范围（自动注入，无需用户提供）"
+            },
+            "global_search": {
+                "type": "boolean",
+                "description": "是否跨所有会话检索（默认 false，仅搜索当前会话）",
+                "default": False
+            },
+            "entity": {
+                "type": "string",
+                "description": "指定实体名称进行精确知识检索（如'小明'），查找与该实体相关的关系信息。支持人名、地点等。"
+            },
+            "source_type": {
+                "type": "string",
+                "enum": ["message", "image_description", "summary"],
+                "description": "过滤来源类型：message（文字消息）、image_description（图片描述）、summary（摘要）"
+            }
+        },
+        "required": ["query", "conversation_id"]
+    }
+
+    @property
+    def requires_conversation_id(self) -> bool:  # type: ignore[override]
+        return True
+
+    async def execute(self, query: str, conversation_id: str, global_search: bool = False, entity: Optional[str] = None, source_type: Optional[str] = None, **kwargs) -> str:  # type: ignore[override]
+        """
+        执行记忆检索，返回格式化的文本结果。
+
+        Args:
+            query: 用于检索的查询语句
+            conversation_id: 会话ID，用于限定检索范围
+            global_search: 是否跨所有会话检索
+            entity: 指定实体名称进行精确知识检索
+            source_type: 过滤来源类型
+            **kwargs: 其他参数（保留）
+
+        Returns:
+            str: 检索结果的格式化文本，或错误信息
+        """
+        try:
+            memory_service = Services.memory()
+            if memory_service is None:
+                return "记忆服务暂不可用，请稍后再试。"
+            cfg = _get_cfg()
+            effective_cid = "*" if global_search else conversation_id
+
+            entity_docs = []
+            if entity and memory_service.supports_entity_extraction:  # type: ignore[attr-defined]
+                try:
+                    entity_docs = await memory_service.search_by_entity(entity, effective_cid)
+                except Exception:
+                    pass
+
+            if source_type:
+                try:
+                    fts_docs = await memory_service.search(effective_cid, query, top_k=cfg.long_term_memory_top_k, source_type=source_type)
+                except Exception:
+                    fts_docs = await memory_service.search_adaptive(effective_cid, query, complexity=1)
+            else:
+                fts_docs = await memory_service.search_adaptive(effective_cid, query, complexity=1)
+
+            all_docs = list(dict.fromkeys(entity_docs + fts_docs))
+            if not all_docs:
+                return "未找到相关记忆。"
+            formatted = []
+            for i, doc in enumerate(all_docs, 1):
+                truncated = doc[:cfg.agent_memory_trunc_single] + "..." if len(doc) > cfg.agent_memory_trunc_single else doc
+                formatted.append(f"{i}. {truncated}")
+            result = "相关记忆：\n" + "\n".join(formatted)
+            if len(result) > cfg.agent_memory_trunc_total:
+                result = result[:cfg.agent_memory_trunc_total] + "..."
+            return result
+        except Exception as e:
+            logger.error(f"search_memory 工具执行失败: {e}")
+            return "记忆检索服务暂时不可用，请稍后再试。"

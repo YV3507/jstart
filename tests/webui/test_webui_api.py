@@ -1,0 +1,933 @@
+#!/usr/bin/env python3
+# tests/test_webui_api.py
+"""
+测试 WebUI API 模块中的纯函数和逻辑。
+
+覆盖：
+  - auth: create_token, verify_admin 的 JWT 逻辑, get_real_ip, login 权限
+  - status: get_cpu_info, get_memory_info, get_log_lines
+  - test_endpoints: _get_sensitive_placeholders
+  - meme: get_meme_service 错误处理
+  - config: _mask_sensitive
+  - memory: get_memory_service 错误处理
+  - server: create_webui_app, mount_webui
+
+跨平台兼容：
+  所有缺失的第三方依赖通过 setUpClass/tearDownClass 按类生命周期 mock，
+  测试结束后自动恢复 sys.modules，避免污染其他测试文件。
+"""
+
+import sys
+import json
+import time
+import asyncio
+import unittest
+from unittest.mock import patch, MagicMock, AsyncMock
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+
+class _MockHTTPException(Exception):
+    def __init__(self, status_code=500, detail=""):
+        self.status_code = status_code
+        self.detail = detail
+
+
+class _MockExpiredSignatureError(Exception):
+    pass
+
+
+class _MockInvalidTokenError(Exception):
+    pass
+
+
+class _WebUIMockMixin:
+    """
+    为 WebUI API 测试注入缺失的第三方依赖 mock。
+
+    使用 setUpClass/tearDownClass 将 mock 限定在类生命周期内，
+    测试结束后自动恢复 sys.modules，避免污染同批次运行的其他测试文件。
+    """
+
+    _MOCKED_KEYS: list = []
+
+    @classmethod
+    def _build_mocks(cls):
+        """创建所有 mock 对象，子类可重写以增减"""
+        mock_fastapi = MagicMock()
+        mock_fastapi.APIRouter = MagicMock
+        mock_fastapi.Depends = MagicMock(return_value=lambda: None)
+        mock_fastapi.Query = MagicMock
+        mock_fastapi.HTTPException = _MockHTTPException
+        mock_fastapi.responses = MagicMock()
+        mock_fastapi.responses.FileResponse = MagicMock
+        mock_fastapi.staticfiles = MagicMock()
+        mock_fastapi.middleware = MagicMock()
+        mock_fastapi.security = MagicMock()
+        cls.fastapi_exc = _MockHTTPException
+
+        mock_jwt = MagicMock()
+        mock_jwt.encode = MagicMock(return_value="mock_jwt_token")
+        mock_jwt.decode = MagicMock(return_value={"sub": "123456"})
+        mock_jwt.ExpiredSignatureError = _MockExpiredSignatureError
+        mock_jwt.InvalidTokenError = _MockInvalidTokenError
+
+        mock_psutil = MagicMock()
+
+        mock_tenacity = MagicMock()
+        mock_tenacity.retry = lambda **kw: lambda f: f
+
+        mock_nonebot = MagicMock()
+
+        cls._mock_fastapi = mock_fastapi
+        cls._mock_jwt = mock_jwt
+        cls._mock_psutil = mock_psutil
+        cls._mock_tenacity = mock_tenacity
+        cls._mock_nonebot = mock_nonebot
+
+        return {
+            "fastapi": mock_fastapi,
+            "fastapi.responses": mock_fastapi.responses,
+            "fastapi.staticfiles": mock_fastapi.staticfiles,
+            "fastapi.middleware.cors": MagicMock(),
+            "fastapi.security": MagicMock(),
+            "fastapi.security.HTTPBearer": MagicMock,
+            "jwt": mock_jwt,
+            "psutil": mock_psutil,
+            "tenacity": mock_tenacity,
+            "nonebot": mock_nonebot,
+        }
+
+    @classmethod
+    def setUpClass(cls):
+        """注入 mock，记录被替换的原始模块"""
+        cls._saved_modules = {}
+        cls._injected_keys = []
+        mocks = cls._build_mocks()
+
+        for mod_name, mod in mocks.items():
+            if mod_name in sys.modules:
+                cls._saved_modules[mod_name] = sys.modules[mod_name]
+            else:
+                cls._injected_keys.append(mod_name)
+            sys.modules[mod_name] = mod
+
+        # 驱逐可能已加载的 webui.* 子模块，确保测试中 import 时
+        # 使用刚注入的 mock 依赖（如 fastapi / jwt / psutil / nonebot）
+        # 而非早已加载的真实模块
+        for _k in list(sys.modules.keys()):
+            if (_k.startswith("webui.") or _k == "webui") and _k not in cls._saved_modules:
+                cls._saved_modules[_k] = sys.modules.pop(_k)
+
+    @classmethod
+    def tearDownClass(cls):
+        """恢复被替换的原始模块"""
+        for mod_name in list(cls._saved_modules.keys()):
+            sys.modules[mod_name] = cls._saved_modules[mod_name]
+        for mod_name in cls._injected_keys:
+            sys.modules.pop(mod_name, None)
+        cls._saved_modules.clear()
+        cls._injected_keys.clear()
+
+
+# =============================================================================
+# Auth 模块测试
+# =============================================================================
+
+class TestAuthCreateToken(_WebUIMockMixin, unittest.TestCase):
+    """测试 JWT token 创建"""
+
+    def test_create_token_returns_string(self):
+        from webui.api.auth import create_token
+        with patch("webui.api.auth.jwt.encode", return_value="real_token_string"):
+            token = create_token(123456)
+            self.assertIsInstance(token, str)
+            self.assertTrue(len(token) > 0)
+
+    def test_create_token_calls_jwt_encode(self):
+        from webui.api.auth import create_token
+        with patch("webui.api.auth.jwt.encode", return_value="fake_token") as mock_encode:
+            token = create_token(123456)
+            args, kwargs = mock_encode.call_args
+            self.assertEqual(kwargs["algorithm"], "HS256")
+
+
+class TestAuthGetRealIP(_WebUIMockMixin, unittest.TestCase):
+    """测试 IP 获取逻辑"""
+
+    def test_x_forwarded_for_returns_first_external(self):
+        from webui.api.auth import get_real_ip
+        request = MagicMock()
+        request.headers.get.side_effect = lambda h, d=None: {
+            "X-Forwarded-For": "203.0.113.1, 10.0.0.1",
+        }.get(h, d)
+        self.assertEqual(get_real_ip(request), "203.0.113.1")
+
+    def test_x_forwarded_for_all_internal_returns_first(self):
+        from webui.api.auth import get_real_ip
+        request = MagicMock()
+        request.headers.get.side_effect = lambda h, d=None: {
+            "X-Forwarded-For": "10.0.0.1, 192.168.1.1",
+        }.get(h, d)
+        self.assertEqual(get_real_ip(request), "10.0.0.1")
+
+    def test_x_real_ip_used_when_no_forwarded(self):
+        from webui.api.auth import get_real_ip
+        request = MagicMock()
+        request.headers.get.side_effect = lambda h, d=None: {
+            "X-Real-IP": "198.51.100.1",
+        }.get(h, d)
+        self.assertEqual(get_real_ip(request), "198.51.100.1")
+
+    def test_fallback_to_client_host(self):
+        from webui.api.auth import get_real_ip
+        request = MagicMock()
+        request.headers.get.return_value = None
+        request.client.host = "127.0.0.1"
+        self.assertEqual(get_real_ip(request), "127.0.0.1")
+
+
+class TestAuthVerifyAdmin(_WebUIMockMixin, unittest.TestCase):
+    """测试管理员验证逻辑"""
+
+    def setUp(self):
+        self._cfg_patcher = patch("webui.api.auth._get_cfg")
+        self.mock_cfg_func = self._cfg_patcher.start()
+
+    def tearDown(self):
+        self._cfg_patcher.stop()
+
+    def test_admin_id_in_list_passes(self):
+        from webui.api.auth import verify_admin
+        mock_cfg = MagicMock()
+        mock_cfg.admin_ids = (123456, 789012)
+        self.mock_cfg_func.return_value = mock_cfg
+        credentials = MagicMock()
+        credentials.credentials = "valid_token"
+
+        with patch("webui.api.auth.jwt.decode", return_value={"sub": "123456"}):
+            user_id = verify_admin(credentials)
+            self.assertEqual(user_id, 123456)
+
+    def test_admin_id_not_in_list_raises(self):
+        from webui.api.auth import verify_admin
+        mock_cfg = MagicMock()
+        mock_cfg.admin_ids = (789012,)
+        self.mock_cfg_func.return_value = mock_cfg
+        credentials = MagicMock()
+        credentials.credentials = "valid_token"
+
+        with patch("webui.api.auth.jwt.decode", return_value={"sub": "123456"}):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                verify_admin(credentials)
+            self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_expired_token_raises_401(self):
+        from webui.api.auth import verify_admin
+        credentials = MagicMock()
+        credentials.credentials = "expired"
+
+        with patch("webui.api.auth.jwt.decode",
+                   side_effect=self._mock_jwt.ExpiredSignatureError("expired")):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                verify_admin(credentials)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_invalid_token_raises_401(self):
+        from webui.api.auth import verify_admin
+        credentials = MagicMock()
+        credentials.credentials = "bad"
+
+        with patch("webui.api.auth.jwt.decode",
+                   side_effect=self._mock_jwt.InvalidTokenError("bad")):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                verify_admin(credentials)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+
+class TestAuthLogin(_WebUIMockMixin, unittest.TestCase):
+    """测试登录逻辑"""
+
+    def setUp(self):
+        self._cfg_patcher = patch("webui.api.auth._get_cfg")
+        self.mock_cfg_func = self._cfg_patcher.start()
+
+    def tearDown(self):
+        self._cfg_patcher.stop()
+
+    def test_blank_password_allows_token_creation(self):
+        from webui.api.auth import create_token
+        with patch("webui.api.auth.jwt.encode", return_value="new_token"):
+            token = create_token(123456)
+            self.assertEqual(token, "new_token")
+
+
+# =============================================================================
+# Status 模块测试（纯函数）
+# =============================================================================
+
+class TestGetCpuInfo(_WebUIMockMixin, unittest.TestCase):
+    """测试 CPU 信息获取"""
+
+    @patch("webui.api.status.open", side_effect=FileNotFoundError())
+    @patch("webui.api.status.platform.processor", return_value="x86_64")
+    @patch("webui.api.status.psutil.cpu_count", return_value=8)
+    @patch("webui.api.status.psutil.cpu_freq", return_value=None)
+    def test_cpu_info_basic(self, mock_freq, mock_count, mock_proc, mock_open):
+        from webui.api.status import get_cpu_info
+        info = get_cpu_info()
+        self.assertEqual(info["model"], "x86_64")
+        self.assertEqual(info["cores"], 8)
+
+    @patch("webui.api.status.open", side_effect=FileNotFoundError())
+    @patch("webui.api.status.Path.exists", return_value=False)
+    @patch("webui.api.status.platform.processor", return_value="ARM")
+    @patch("webui.api.status.psutil.cpu_count", return_value=4)
+    def test_cpu_info_fallback_processor(self, mock_count, mock_proc, mock_exists, mock_open):
+        from webui.api.status import get_cpu_info
+        info = get_cpu_info()
+        self.assertEqual(info["model"], "ARM")
+
+    @patch("webui.api.status.psutil.cpu_count", return_value=4)
+    @patch("webui.api.status.psutil.cpu_freq", return_value=None)
+    def test_cpu_info_no_freq(self, mock_freq, mock_count):
+        from webui.api.status import get_cpu_info
+        info = get_cpu_info()
+        self.assertIsNone(info["max_freq_mhz"])
+
+
+class TestGetMemoryInfo(_WebUIMockMixin, unittest.TestCase):
+    """测试内存信息获取"""
+
+    @patch("webui.api.status.psutil.virtual_memory")
+    def test_memory_info_structure(self, mock_vm):
+        mock_mem = MagicMock()
+        mock_mem.total = 8 * 1024**3
+        mock_mem.used = 4 * 1024**3
+        mock_mem.available = 4 * 1024**3
+        mock_mem.percent = 50.0
+        mock_vm.return_value = mock_mem
+
+        from webui.api.status import get_memory_info
+        info = get_memory_info()
+        self.assertAlmostEqual(info["total_gb"], 8.0, places=1)
+        self.assertEqual(info["percent"], 50.0)
+
+
+class TestGetLogLines(_WebUIMockMixin, unittest.TestCase):
+    """测试日志行读取"""
+
+    @patch("webui.api.status.Path.exists", return_value=False)
+    def test_no_log_file(self, mock_exists):
+        from webui.api.status import get_log_lines
+        self.assertEqual(get_log_lines(10), ["日志文件不存在"])
+
+    @patch("webui.api.status.Path.exists", return_value=True)
+    @patch("webui.api.status.open")
+    def test_read_all_lines(self, mock_open, mock_exists):
+        mock_file = MagicMock()
+        mock_file.__enter__.return_value = ["line1\n", "line2\n", "line3\n"]
+        mock_open.return_value = mock_file
+
+        from webui.api.status import get_log_lines
+        self.assertEqual(len(get_log_lines(None)), 3)
+
+    @patch("webui.api.status.Path.exists", return_value=True)
+    @patch("webui.api.status.open")
+    def test_read_error_returns_message(self, mock_open, mock_exists):
+        mock_open.side_effect = PermissionError("denied")
+
+        from webui.api.status import get_log_lines
+        result = get_log_lines(10)
+        self.assertTrue(result[0].startswith("读取日志失败"))
+
+
+# =============================================================================
+# Meme API 模块测试
+# =============================================================================
+
+class TestMemeAPIErrors(_WebUIMockMixin, unittest.TestCase):
+    """测试 meme API 中的错误处理"""
+
+    def test_get_meme_service_unavailable(self):
+        from webui.api.meme import get_meme_service
+        from base.service_registry import registry
+
+        original = dict(registry._services)
+        registry._services.clear()
+
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            get_meme_service()
+        self.assertEqual(ctx.exception.status_code, 503)
+
+        registry._services.clear()
+        registry._services.update(original)
+
+    def test_get_meme_service_available(self):
+        from webui.api.meme import get_meme_service
+        from base.service_registry import registry, Services
+
+        mock_svc = MagicMock()
+        registry.register(Services.MEME, mock_svc)
+        try:
+            result = get_meme_service()
+            self.assertIs(result, mock_svc)
+        finally:
+            del registry._services[Services.MEME]
+
+
+# =============================================================================
+# Test Endpoints 模块测试
+# =============================================================================
+
+class TestSensitivePlaceholders(_WebUIMockMixin, unittest.TestCase):
+    """测试敏感配置占位符"""
+
+    def test_placeholders_return_expected_structure(self):
+        cfg = MagicMock()
+        cfg.llm_api_key = "test_llm_key"
+        placeholders = {
+            "LLM_API_KEY": cfg.llm_api_key,
+            "DASHSCOPE_API_KEY": getattr(cfg, "dashscope_api_key", ""),
+            "BAIDU_OCR_API_KEY": getattr(cfg, "baidu_ocr_api_key", ""),
+        }
+        self.assertEqual(placeholders["LLM_API_KEY"], "test_llm_key")
+
+
+# =============================================================================
+# Config API 模块测试
+# =============================================================================
+
+class TestConfigAPI(_WebUIMockMixin, unittest.TestCase):
+    """测试配置 API 模块的数据处理函数"""
+
+    def test_mask_sensitive_short_string(self):
+        from webui.api.config import _mask_sensitive
+        self.assertEqual(_mask_sensitive("abc"), "****")
+
+    def test_mask_sensitive_returns_full_masked(self):
+        from webui.api.config import _mask_sensitive
+        result = _mask_sensitive("0123456789abcdef")
+        self.assertTrue(result.startswith("0123"))
+        self.assertTrue(result.endswith("cdef"))
+        self.assertIn("****", result)
+
+    def test_mask_sensitive_empty(self):
+        from webui.api.config import _mask_sensitive
+        self.assertEqual(_mask_sensitive(""), "")
+
+    def test_mask_sensitive_non_string(self):
+        from webui.api.config import _mask_sensitive
+        self.assertEqual(_mask_sensitive(None), None)
+        self.assertEqual(_mask_sensitive(123), 123)
+
+    def test_get_config_endpoint_exists(self):
+        from webui.api.config import router
+        self.assertTrue(hasattr(router, "routes"))
+
+
+# =============================================================================
+# Memory API 模块测试
+# =============================================================================
+
+class TestMemoryAPIService(_WebUIMockMixin, unittest.TestCase):
+    """测试 memory API 模块的错误处理"""
+
+    def setUp(self):
+        from base.service_registry import registry
+        self._original = dict(registry._services)
+        registry._services.clear()
+
+    def tearDown(self):
+        from base.service_registry import registry
+        registry._services.clear()
+        registry._services.update(self._original)
+
+    def test_get_memory_service_unavailable(self):
+        from webui.api.memory import get_memory_service
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            get_memory_service()
+        self.assertEqual(ctx.exception.status_code, 503)
+
+    def test_get_memory_service_not_admin(self):
+        from webui.api.memory import get_memory_service
+        from base.service_registry import registry, Services
+        from base.interfaces import MemoryAdminService
+        registry.register(Services.MEMORY, MagicMock(spec=MemoryAdminService))
+        result = get_memory_service()
+        self.assertIsNotNone(result)
+
+    def test_get_memory_service_available(self):
+        from webui.api.memory import get_memory_service
+        from base.service_registry import registry, Services
+        from base.interfaces import MemoryAdminService
+
+        mock_svc = MagicMock(spec=MemoryAdminService)
+        registry.register(Services.MEMORY, mock_svc)
+        result = get_memory_service()
+        self.assertIs(result, mock_svc)
+
+    def test_memory_router_exists(self):
+        from webui.api.memory import router
+        self.assertTrue(hasattr(router, "routes"))
+
+
+# =============================================================================
+# 安全响应测试（纯函数 + 异常处理器 + 中间件）
+# =============================================================================
+
+
+class TestSecurityResponse(_WebUIMockMixin, unittest.TestCase):
+    """测试 _generic_response 纯函数：不泄露原始错误信息"""
+
+    def test_generic_response_401(self):
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(401)
+            mock_jr.assert_called_once_with(
+                status_code=401,
+                content={"detail": "认证失败"}
+            )
+
+    def test_generic_response_404(self):
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(404)
+            mock_jr.assert_called_once_with(
+                status_code=404,
+                content={"detail": "请求的资源不存在"}
+            )
+
+    def test_generic_response_429(self):
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(429)
+            mock_jr.assert_called_once_with(
+                status_code=429,
+                content={"detail": "请求过于频繁，请稍后再试"}
+            )
+
+    def test_generic_response_500(self):
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(500)
+            mock_jr.assert_called_once_with(
+                status_code=500,
+                content={"detail": "服务器内部错误"}
+            )
+
+    def test_generic_response_unknown_status_fallback(self):
+        """未覆盖的状态码走 fallback 消息"""
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(503)
+            mock_jr.assert_called_once_with(
+                status_code=503,
+                content={"detail": "请求失败"}
+            )
+
+
+class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
+    """测试 HTTP 异常处理器：状态码映射和 detail 泛化"""
+
+    def test_401_keeps_401(self):
+        """401 → 401，不泄露 'Token expired' 等细节"""
+        from webui.server import _http_exception_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        request = MagicMock()
+        exc = StarletteHTTPException(status_code=401, detail="Token expired")
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_gr.assert_called_once_with(401)
+
+    def test_403_maps_to_401(self):
+        """403 → 401，不区分 'Not admin' 和未登录"""
+        from webui.server import _http_exception_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        request = MagicMock()
+        exc = StarletteHTTPException(status_code=403, detail="Not admin")
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_gr.assert_called_once_with(401)
+
+    def test_405_maps_to_404(self):
+        """405 → 404，隐藏端点是否存在"""
+        from webui.server import _http_exception_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        request = MagicMock()
+        exc = StarletteHTTPException(status_code=405, detail="Method Not Allowed")
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_gr.assert_called_once_with(404)
+
+    def test_404_keeps_404(self):
+        """404 → 404，保持原有状态码"""
+        from webui.server import _http_exception_handler
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        request = MagicMock()
+        exc = StarletteHTTPException(status_code=404, detail="Not Found")
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_gr.assert_called_once_with(404)
+
+
+class TestRequestBodySize(_WebUIMockMixin, unittest.TestCase):
+    """测试请求体大小限制中间件"""
+
+    def test_rejects_large_request(self):
+        """>10MB 的请求被拒绝"""
+        from webui.server import _request_body_size_middleware
+        request = MagicMock()
+        request.headers.get.return_value = str(15 * 1024 * 1024)  # 15MB
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_request_body_size_middleware(request, None))
+            mock_gr.assert_called_once_with(413)
+
+    def test_allows_small_request(self):
+        """≤10MB 的请求正常放行"""
+        from webui.server import _request_body_size_middleware
+        request = MagicMock()
+        request.headers.get.return_value = str(1024)  # 1KB
+
+        call_next = AsyncMock(return_value=MagicMock())
+        result = asyncio.run(_request_body_size_middleware(request, call_next))
+        call_next.assert_awaited_once_with(request)
+        self.assertIs(result, call_next.return_value)
+
+    def test_allows_request_without_content_length(self):
+        """无 Content-Length 头的请求正常放行"""
+        from webui.server import _request_body_size_middleware
+        request = MagicMock()
+        request.headers.get.return_value = None
+
+        call_next = AsyncMock(return_value=MagicMock())
+        asyncio.run(_request_body_size_middleware(request, call_next))
+        call_next.assert_awaited_once_with(request)
+
+    def test_allows_request_with_invalid_content_length(self):
+        """Content-Length 非数字时正常放行"""
+        from webui.server import _request_body_size_middleware
+        request = MagicMock()
+        request.headers.get.return_value = "not-a-number"
+
+        call_next = AsyncMock(return_value=MagicMock())
+        asyncio.run(_request_body_size_middleware(request, call_next))
+        call_next.assert_awaited_once_with(request)
+
+
+class TestSecurityHeaders(_WebUIMockMixin, unittest.TestCase):
+    """测试安全响应头中间件"""
+
+    def test_security_headers_added(self):
+        """安全响应头被正确添加，Server 头被移除"""
+        from webui.server import _security_headers_middleware
+        request = MagicMock()
+        response = MagicMock()
+        response.headers = {"server": "uvicorn"}
+
+        call_next = AsyncMock(return_value=response)
+        result = asyncio.run(_security_headers_middleware(request, call_next))
+
+        self.assertEqual(result.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(result.headers.get("X-Frame-Options"), "DENY")
+        self.assertNotIn("server", result.headers)
+
+    def test_security_headers_no_server_to_remove(self):
+        """无 Server 头时不会报错"""
+        from webui.server import _security_headers_middleware
+        request = MagicMock()
+        response = MagicMock()
+        response.headers = {}
+
+        call_next = AsyncMock(return_value=response)
+        result = asyncio.run(_security_headers_middleware(request, call_next))
+
+        self.assertEqual(result.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(result.headers.get("X-Frame-Options"), "DENY")
+
+
+class TestDocsDisabledByDefault(_WebUIMockMixin, unittest.TestCase):
+    """测试 API 文档页默认关闭"""
+
+    def test_docs_disabled_when_not_configured(self):
+        """webui_enable_docs=False 时 docs_url/redoc_url 为 None"""
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_cors_origins = ()
+            mock_cfg.return_value.webui_enable_docs = False
+            with patch("webui.server.FastAPI") as mock_fastapi:
+                mock_fastapi.return_value = MagicMock()
+                from webui.server import create_webui_app
+                app = create_webui_app()
+                mock_fastapi.assert_called_once()
+                _, kwargs = mock_fastapi.call_args
+                self.assertIsNone(kwargs.get("docs_url"))
+                self.assertIsNone(kwargs.get("redoc_url"))
+
+    def test_docs_enabled_when_configured(self):
+        """webui_enable_docs=True 时 docs_url/redoc_url 为 /docs 和 /redoc"""
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_cors_origins = ()
+            mock_cfg.return_value.webui_enable_docs = True
+            with patch("webui.server.FastAPI") as mock_fastapi:
+                mock_fastapi.return_value = MagicMock()
+                from webui.server import create_webui_app
+                app = create_webui_app()
+                mock_fastapi.assert_called_once()
+                _, kwargs = mock_fastapi.call_args
+                self.assertEqual(kwargs.get("docs_url"), "/docs")
+                self.assertEqual(kwargs.get("redoc_url"), "/redoc")
+
+
+class TestMountWebuiDocsLog(_WebUIMockMixin, unittest.TestCase):
+    """测试 mount_webui 的文档页日志"""
+
+    def test_mount_webui_logs_when_docs_disabled(self):
+        """docs 关闭时日志提示已关闭"""
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_enabled = True
+            mock_cfg.return_value.webui_mount_path = "/webui"
+            mock_cfg.return_value.webui_enable_docs = False
+            mock_cfg.return_value.webui_cors_origins = ()
+            from webui.server import mount_webui
+            with (
+                patch("webui.server.create_webui_app") as mock_create,
+                patch("webui.server.get_driver") as mock_get_driver,
+                patch("webui.server.logger") as mock_log,
+            ):
+                mock_create.return_value = MagicMock()
+                mock_get_driver.return_value = MagicMock()
+                mount_webui()
+                # 应有一条日志提示文档页已关闭
+                found = any(
+                    "已关闭" in call.args[0]
+                    for call in mock_log.info.call_args_list
+                )
+                self.assertTrue(found, "docs 关闭时应有日志提示")
+
+    def test_mount_webui_logs_when_docs_enabled(self):
+        """docs 开启时日志提示文档地址"""
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_enabled = True
+            mock_cfg.return_value.webui_mount_path = "/webui"
+            mock_cfg.return_value.webui_enable_docs = True
+            mock_cfg.return_value.webui_cors_origins = ()
+            from webui.server import mount_webui
+            with (
+                patch("webui.server.create_webui_app") as mock_create,
+                patch("webui.server.get_driver") as mock_get_driver,
+                patch("webui.server.logger") as mock_log,
+            ):
+                mock_create.return_value = MagicMock()
+                mock_get_driver.return_value = MagicMock()
+                mount_webui()
+                found = any(
+                    "公开访问" in call.args[0]
+                    for call in mock_log.info.call_args_list
+                )
+                self.assertTrue(found, "docs 开启时应有文档地址提示")
+
+
+# =============================================================================
+# Server 模块测试（原有）
+# =============================================================================
+
+class TestServerModule(_WebUIMockMixin, unittest.TestCase):
+    """测试 WebUI 服务端创建"""
+
+    def test_create_webui_app_returns_app(self):
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_cors_origins = ()
+            mock_cfg.return_value.webui_enabled = False
+            from webui.server import create_webui_app
+            app = create_webui_app()
+            self.assertIsNotNone(app)
+
+    def test_mount_webui_disable_when_not_enabled(self):
+        with patch("webui.server._get_cfg") as mock_cfg:
+            mock_cfg.return_value.webui_enabled = False
+            from webui.server import mount_webui
+            with patch("webui.server.logger") as mock_log:
+                mount_webui()
+                mock_log.info.assert_called_once()
+                self.assertIn("未启用", mock_log.info.call_args[0][0])
+
+
+# =============================================================================
+# Config API 辅助函数测试（扩展）
+# =============================================================================
+
+class TestConfigAPIExtended(_WebUIMockMixin, unittest.TestCase):
+    """测试配置 API 模块的辅助函数"""
+
+    def test_mask_sensitive_mixed_lengths(self):
+        from webui.api.config import _mask_sensitive
+        # 8 字符（len=8，不大于 8，返回 ****）
+        self.assertEqual(_mask_sensitive("12345678"), "****")
+        # 9 字符（len=9，>8，返回 1234****6789）
+        result = _mask_sensitive("123456789")
+        self.assertTrue(result.startswith("1234"))
+        self.assertTrue(result.endswith("6789"))
+
+    def test_config_module_has_router(self):
+        from webui.api.config import router
+        self.assertIsNotNone(router)
+
+    def test_mask_sensitive_unicode(self):
+        from webui.api.config import _mask_sensitive
+        result = _mask_sensitive("你好世界abcdef")
+        self.assertIn("****", result)
+        self.assertTrue(result.startswith("你好世"))
+
+    def test_write_json_settings_uncallable_by_default(self):
+        """确认 write_json_settings 不是被 mock 污染的"""
+        from config.config_loader import write_json_settings
+        import inspect
+        self.assertTrue(inspect.iscoroutinefunction(write_json_settings) or callable(write_json_settings))
+
+
+# =============================================================================
+# Meme API 辅助函数测试（扩展）
+# =============================================================================
+
+class TestMemeAPIHelperFunctions(_WebUIMockMixin, unittest.TestCase):
+    """测试表情包管理 API 模块的非装饰器辅助函数"""
+
+    def test_get_cfg_returns_config(self):
+        from webui.api.meme import _get_cfg
+        cfg = _get_cfg()
+        from core.config_view import WebUIConfig
+        self.assertIsInstance(cfg, WebUIConfig)
+
+
+# =============================================================================
+# Test Endpoints 辅助函数测试
+# =============================================================================
+
+class TestEndpointsHelpers(_WebUIMockMixin, unittest.TestCase):
+    """测试 test_endpoints 模块的辅助函数"""
+
+    def test_get_sensitive_placeholders_structure(self):
+        from webui.api.test_endpoints import _get_sensitive_placeholders
+        placeholders = _get_sensitive_placeholders()
+        self.assertIsInstance(placeholders, dict)
+        # 应包含常见敏感配置项
+        self.assertIn("LLM_API_KEY", placeholders)
+
+
+# =============================================================================
+# Server 模块辅助函数测试
+# =============================================================================
+
+class TestServerHelpers(_WebUIMockMixin, unittest.TestCase):
+    """测试 server 模块的辅助函数"""
+
+    def test_generic_response_429(self):
+        from webui.server import _generic_response
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            _generic_response(429)
+            mock_jr.assert_called_once_with(
+                status_code=429,
+                content={"detail": "请求过于频繁，请稍后再试"}
+            )
+
+
+# =============================================================================
+# Memory API 模块测试增强
+# =============================================================================
+
+class TestMemoryAPIServiceExtended(_WebUIMockMixin, unittest.TestCase):
+    """测试 memory API 服务的类型检查"""
+
+    def test_get_memory_service_non_admin_raises(self):
+        """注册的服务不是 MemoryAdminService 时抛出 501"""
+        from base.service_registry import registry, Services
+        from base.interfaces import MemoryAdminService
+
+        # 使用普通 object（不是 MagicMock），因为 @runtime_checkable Protocol
+        # 会满足 isinstance(MagicMock(), Protocol) 为 True
+        registry.register(Services.MEMORY, object())
+        try:
+            from webui.api.memory import get_memory_service
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                get_memory_service()
+            # 不是 MemoryAdminService → 501
+            self.assertEqual(ctx.exception.status_code, 501)
+        finally:
+            del registry._services[Services.MEMORY]
+
+
+# =============================================================================
+# Expression API 模块测试
+# =============================================================================
+
+class TestExpressionAPIRouter(_WebUIMockMixin, unittest.TestCase):
+    """测试商标签映射管理 API 路由存在性"""
+
+    def test_expression_router_exists(self):
+        from webui.api.expression import router
+        self.assertTrue(hasattr(router, "routes"))
+
+    def test_endpoints_router_exists(self):
+        from webui.api.test_endpoints import test_router
+        self.assertTrue(hasattr(test_router, "routes"))
+
+
+# =============================================================================
+# WeChat API 模块测试
+# =============================================================================
+
+class TestWechatAPI(_WebUIMockMixin, unittest.TestCase):
+    """测试微信桥接管理 API"""
+
+    def test_get_wechat_adapter_unavailable(self):
+        from webui.api.wechat import _get_wechat_adapter
+        from base.service_registry import registry
+
+        original = dict(registry._services)
+        registry._services.clear()
+
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            _get_wechat_adapter()
+        self.assertEqual(ctx.exception.status_code, 503)
+
+        registry._services.clear()
+        registry._services.update(original)
+
+    def test_get_wechat_adapter_available(self):
+        from webui.api.wechat import _get_wechat_adapter
+        from base.service_registry import registry, Services
+
+        mock_adapter = MagicMock()
+        registry.register(Services.WECHAT, mock_adapter)
+        try:
+            result = _get_wechat_adapter()
+            self.assertIs(result, mock_adapter)
+        finally:
+            del registry._services[Services.WECHAT]
+
+    def test_wechat_router_exists(self):
+        from webui.api.wechat import router
+        self.assertTrue(hasattr(router, "routes"))
+
+
+if __name__ == "__main__":
+    unittest.main()

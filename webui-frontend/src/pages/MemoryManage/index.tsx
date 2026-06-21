@@ -1,0 +1,384 @@
+// src/pages/MemoryManage/index.tsx
+// 长期记忆管理页面（会话筛选 + 记忆表格 + 搜索/编辑/删除）
+// 调整：内容预览列移除 Tooltip，仅保留单行省略
+
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Card,
+  Table,
+  Tag,
+  Button,
+  Space,
+  Input,
+  Select,
+  Modal,
+  Form,
+  Popconfirm,
+  Typography,
+  Row,
+  Col,
+  Spin,
+  App,
+  Tooltip,
+  Pagination,
+} from 'antd';
+import {
+  SearchOutlined,
+  ReloadOutlined,
+  EditOutlined,
+  DeleteOutlined,
+} from '@ant-design/icons';
+import {
+  getConversations,
+  getMemoryList,
+  deleteMemory,
+  updateMemory,
+} from '../../services/memory';
+import type { ConversationInfo, MemoryItem } from '../../types';
+import { useTableHeight } from '../../hooks/useTableHeight';
+
+const { Text } = Typography;
+
+const MemoryManage: React.FC = () => {
+  const { message } = App.useApp();
+
+  const [conversations, setConversations] = useState<ConversationInfo[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [selectedConversation, setSelectedConversation] = useState<string | undefined>(undefined);
+
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<MemoryItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  const [keyword, setKeyword] = useState('');
+  const [roleFilter, setRoleFilter] = useState<string | undefined>(undefined);
+
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [editingMemory, setEditingMemory] = useState<MemoryItem | null>(null);
+  const [editForm] = Form.useForm();
+
+  const [expandedRowKeys, setExpandedRowKeys] = useState<readonly React.Key[]>([]);
+  const { tableWrapperRef, scrollY } = useTableHeight({ loading, deps: [data] });
+
+  const fetchConversations = useCallback(async () => {
+    setConversationsLoading(true);
+    try {
+      const res = await getConversations();
+      setConversations(res);
+    } catch {
+      message.error('获取会话列表失败');
+    } finally {
+      setConversationsLoading(false);
+    }
+  }, [message]);
+
+  const fetchMemoryList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await getMemoryList({
+        conversation_id: selectedConversation,
+        page,
+        page_size: pageSize,
+        keyword: keyword || undefined,
+        role: roleFilter,
+      });
+      setData(res.items);
+      setTotal(res.total);
+    } catch {
+      message.error('加载记忆失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedConversation, page, keyword, roleFilter, message]);
+
+  useEffect(() => {
+    fetchConversations();
+  }, [fetchConversations]);
+
+  useEffect(() => {
+    fetchMemoryList();
+  }, [fetchMemoryList]);
+
+  const handleConversationChange = (convId: string | undefined) => {
+    setSelectedConversation(convId);
+    setPage(1);
+  };
+
+  const handleSearch = useCallback((value: string) => {
+    setKeyword(value);
+    setPage(1);
+  }, []);
+
+  const handleDelete = async (memoryId: string) => {
+    try {
+      await deleteMemory(memoryId);
+      message.success('已删除');
+      if (data.length === 1 && page > 1) {
+        setPage(page - 1);
+      } else {
+        fetchMemoryList();
+      }
+    } catch {
+      message.error('删除失败');
+    }
+  };
+
+  const openEditModal = (item: MemoryItem) => {
+    setEditingMemory(item);
+    editForm.setFieldsValue({ content: item.content });
+    setEditModalVisible(true);
+  };
+
+  const handleEditSave = async () => {
+    if (!editingMemory) return;
+    try {
+      const values = await editForm.validateFields();
+      await updateMemory(editingMemory.id, values.content);
+      message.success('记忆已更新');
+      setEditModalVisible(false);
+      fetchMemoryList();
+    } catch (err: any) {
+      if (err.errorFields) return;
+      message.error('更新失败');
+    }
+  };
+
+  const columns = [
+    {
+      title: '角色',
+      dataIndex: ['metadata', 'role'],
+      width: 70,
+      align: 'center' as const,
+      render: (role: string) => {
+        const color = role === 'user' ? 'blue' : role === 'assistant' ? 'green' : 'orange';
+        const label = role === 'user' ? '用户' : role === 'assistant' ? '助手' : '摘要';
+        return <Tag color={color} style={{ fontSize: 11 }}>{label}</Tag>;
+      },
+    },
+    {
+      title: '内容预览',
+      dataIndex: ['metadata', 'content_preview'],
+      render: (text: string) => {
+        const safeText = (text || '').replace(/\s+/g, ' ');
+        return (
+          <span
+            style={{
+              display: 'block',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {safeText}
+          </span>
+        );
+      },
+    },
+    {
+      title: '时间',
+      dataIndex: ['metadata', 'timestamp'],
+      width: 135,
+      align: 'center' as const,
+      render: (ts: number) => {
+        if (!ts) return '-';
+        const date = new Date(ts * 1000);
+        const month = (date.getMonth() + 1).toString().padStart(2, '0');
+        const day = date.getDate().toString().padStart(2, '0');
+        const hour = date.getHours().toString().padStart(2, '0');
+        const minute = date.getMinutes().toString().padStart(2, '0');
+        const timeStr = `${month}-${day} ${hour}:${minute}`;
+        return (
+          <Tooltip title={date.toLocaleString()}>
+            <Text style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{timeStr}</Text>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: '操作',
+      width: 90,
+      align: 'center' as const,
+      render: (_: any, record: MemoryItem) => (
+        <Space size={4}>
+          <Tooltip title="编辑">
+            <Button
+              type="text"
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => openEditModal(record)}
+            />
+          </Tooltip>
+          <Popconfirm
+            title="确认删除该记忆？"
+            onConfirm={() => handleDelete(record.id)}
+          >
+            <Tooltip title="删除">
+              <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+            </Tooltip>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const expandedRowRender = (record: MemoryItem) => (
+    <div style={{ padding: '8px 24px', background: '#fafafa' }}>
+      <Text strong>完整内容：</Text>
+      <div style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{record.content}</div>
+    </div>
+  );
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <Row gutter={16} style={{ flex: 1, minHeight: 0 }}>
+        <Col span={4}>
+          <Card
+            title="会话列表"
+            size="small"
+            extra={
+              <Button
+                type="text"
+                icon={<ReloadOutlined />}
+                loading={conversationsLoading}
+                onClick={fetchConversations}
+              />
+            }
+            style={{ height: '100%' }}
+            styles={{ body: { padding: 0, maxHeight: 'calc(100vh - 240px)', overflow: 'auto' } }}
+          >
+            {conversationsLoading ? (
+              <Spin style={{ display: 'block', margin: '20px auto' }} />
+            ) : (
+              <div>
+                <div
+                  onClick={() => handleConversationChange(undefined)}
+                  style={{
+                    padding: '6px 12px',
+                    cursor: 'pointer',
+                    background: !selectedConversation ? '#e6f7ff' : undefined,
+                    borderBottom: '1px solid #f0f0f0',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <Text strong style={{ fontSize: 12 }}>全部会话</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    {conversations.reduce((sum, c) => sum + c.count, 0)} 条
+                  </Text>
+                </div>
+                {conversations.map((conv) => (
+                  <div
+                    key={conv.conversation_id}
+                    onClick={() => handleConversationChange(conv.conversation_id)}
+                    style={{
+                      padding: '6px 12px',
+                      cursor: 'pointer',
+                      background: selectedConversation === conv.conversation_id ? '#e6f7ff' : undefined,
+                      borderBottom: '1px solid #f0f0f0',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={{ fontSize: 12, wordBreak: 'break-all' }} ellipsis={{ tooltip: conv.conversation_id }}>
+                        {conv.conversation_id}
+                      </Text>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+                      <Text type="secondary" style={{ fontSize: 11 }}>{conv.count} 条记忆</Text>
+                      <Text type="secondary" style={{ fontSize: 10 }}>
+                        {new Date(conv.latest_ts * 1000).toLocaleDateString()}
+                      </Text>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </Col>
+
+        <Col span={20}>
+          <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <Space wrap>
+                <Input.Search
+                  placeholder="搜索记忆内容"
+                  allowClear
+                  onSearch={handleSearch}
+                  style={{ width: 260 }}
+                  prefix={<SearchOutlined />}
+                />
+                <Select
+                  placeholder="角色筛选"
+                  allowClear
+                  style={{ width: 120 }}
+                  value={roleFilter}
+                  onChange={(value) => { setRoleFilter(value); setPage(1); }}
+                >
+                  <Select.Option value="user">用户</Select.Option>
+                  <Select.Option value="assistant">助手</Select.Option>
+                  <Select.Option value="summary">摘要</Select.Option>
+                </Select>
+                <Button icon={<ReloadOutlined />} onClick={() => fetchMemoryList()}>刷新</Button>
+              </Space>
+              <Pagination
+                current={page}
+                total={total}
+                pageSize={pageSize}
+                showSizeChanger={false}
+                showTotal={(total) => `共 ${total} 条`}
+                onChange={(p) => setPage(p)}
+                size="small"
+              />
+            </div>
+
+            <div ref={tableWrapperRef} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+              <Table
+                className="memory-table"
+                loading={loading}
+                dataSource={data}
+                columns={columns}
+                rowKey="id"
+                scroll={{ y: scrollY }}
+                pagination={false}
+                expandable={{
+                  expandedRowRender,
+                  expandedRowKeys,
+                  onExpandedRowsChange: setExpandedRowKeys,
+                  rowExpandable: () => true,
+                }}
+                size="small"
+              />
+            </div>
+          </div>
+        </Col>
+      </Row>
+
+      <Modal
+        title="编辑记忆内容"
+        open={editModalVisible}
+        onCancel={() => setEditModalVisible(false)}
+        onOk={handleEditSave}
+        okText="保存"
+        cancelText="取消"
+        width={640}
+        destroyOnHidden
+      >
+        <Form form={editForm} layout="vertical">
+          <Form.Item name="content" label="记忆内容" rules={[{ required: true, message: '请输入内容' }]}>
+            <Input.TextArea rows={10} style={{ fontFamily: 'monospace', fontSize: 13 }} />
+          </Form.Item>
+        </Form>
+        {editingMemory && (
+          <div style={{ marginTop: 8 }}>
+            <Text type="secondary">
+              角色：{editingMemory.metadata.role} ｜ 时间：{new Date(editingMemory.metadata.timestamp * 1000).toLocaleString()}
+            </Text>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
+
+export default MemoryManage;

@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+# tests/test_fetch_url.py
+"""
+测试 FetchUrlTool（URL 原始 HTML 获取工具）
+
+覆盖：
+  - URL 校验（空、非法协议）
+  - curl_cffi 主路径（Cloudflare 绕过）
+  - httpx 降级路径（含 403 重试）
+  - 各类 HTTP 错误处理
+  - max_chars 参数边界
+  - 请求头构建
+"""
+
+import sys
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.tools.fetch_url import FetchUrlTool, _CloudflareBlockError, HAS_CURL_CFFI
+
+
+SAMPLE_HTML = """<!DOCTYPE html>
+<html><head><title>Test</title></head><body><h1>OK</h1></body></html>"""
+
+
+# ── 辅助函数：创建模拟的 curl_cffi response ────────────────
+
+def _mock_curl_ok(text=SAMPLE_HTML, status=200):
+    resp = MagicMock()
+    resp.ok = status < 400
+    resp.status_code = status
+    resp.text = text
+    resp.content = text.encode("utf-8")
+    return resp
+
+
+# ── 辅助函数：创建模拟的 httpx response ────────────────────
+
+def _mock_httpx_resp(status_code=200, text=SAMPLE_HTML, headers=None):
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.text = text
+    resp.content = text.encode("utf-8")
+    resp.headers = headers or {"content-type": "text/html"}
+    resp.is_success = status_code < 400
+    if status_code >= 400:
+        resp.raise_for_status.side_effect = __import__("httpx").HTTPStatusError(
+            f"{status_code}", request=MagicMock(), response=resp
+        )
+    else:
+        resp.raise_for_status = MagicMock()
+    return resp
+
+
+# ═══════════════════════════════════════════════════════════
+# 校验
+# ═══════════════════════════════════════════════════════════
+
+class TestFetchUrlToolValidation(unittest.TestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    def test_tool_name(self):
+        self.assertEqual(self.tool.name, "fetch_url")
+
+    def test_tool_parameters(self):
+        self.assertIn("url", self.tool.parameters["required"])
+        self.assertIn("max_chars", self.tool.parameters["properties"])
+
+    def test_enable_rtk_false(self):
+        self.assertFalse(self.tool.enable_rtk)
+
+
+# ═══════════════════════════════════════════════════════════
+# curl_cffi 主路径
+# ═══════════════════════════════════════════════════════════
+
+@patch("core.tools.fetch_url.HAS_CURL_CFFI", True)
+class TestFetchUrlToolCurl(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    @patch("core.tools.fetch_url.CurlSession")
+    async def test_curl_success(self, MockSession):
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        MockSession.return_value.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.get = AsyncMock(return_value=_mock_curl_ok())
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("Test", result)
+        self.assertIn("方式: curl_cffi", result)
+
+    @patch("core.tools.fetch_url.CurlSession")
+    @patch("core.tools.fetch_url.FetchUrlTool._fetch_via_httpx")
+    async def test_curl_fails_falls_to_httpx(self, mock_httpx, MockSession):
+        """curl_cffi 失败后自动降级到 httpx"""
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        MockSession.return_value.__aexit__ = AsyncMock(return_value=None)
+        # curl_cffi returns 403
+        MockSession.return_value.get = AsyncMock(return_value=_mock_curl_ok(status=403))
+
+        mock_httpx.return_value = b"<html>httpx fallback</html>"
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("httpx fallback", result)
+        mock_httpx.assert_awaited_once()
+
+    @patch("core.tools.fetch_url.CurlSession")
+    @patch("core.tools.fetch_url.FetchUrlTool._fetch_via_httpx")
+    async def test_curl_exception_falls_to_httpx(self, mock_httpx, MockSession):
+        """curl_cffi 抛异常后降级到 httpx"""
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        MockSession.return_value.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.get = AsyncMock(side_effect=RuntimeError("curl error"))
+
+        mock_httpx.return_value = b"<html>fallback ok</html>"
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("fallback ok", result)
+        mock_httpx.assert_awaited_once()
+
+
+# ═══════════════════════════════════════════════════════════
+# httpx 降级路径（curl_cffi 不可用或失败）
+# ═══════════════════════════════════════════════════════════
+
+@patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
+class TestFetchUrlToolHttpx(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    async def test_empty_url(self):
+        result = await self.tool.execute(url="")
+        self.assertIn("不能为空", result)
+
+    async def test_empty_url_whitespace(self):
+        result = await self.tool.execute(url="   ")
+        self.assertIn("不能为空", result)
+
+    async def test_invalid_protocol_ftp(self):
+        result = await self.tool.execute(url="ftp://example.com")
+        self.assertIn("仅支持 http", result)
+
+    async def test_invalid_protocol_file(self):
+        result = await self.tool.execute(url="file:///etc/passwd")
+        self.assertIn("仅支持 http", result)
+
+    async def test_no_protocol(self):
+        result = await self.tool.execute(url="example.com")
+        self.assertIn("仅支持 http", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_fetch_simple_html(self, mock_client_class):
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(200))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("方式: httpx", result)
+        self.assertIn("OK", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_fetch_truncates_large_content(self, mock_client_class):
+        long_html = "<html>" + "A" * 20000 + "</html>"
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(200, text=long_html))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/large", max_chars=500)
+        self.assertIn("已截断", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_fetch_no_truncation(self, mock_client_class):
+        short = "<html>Short</html>"
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(200, text=short))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertNotIn("已截断", result)
+        self.assertIn("Short", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_max_chars_clamped_low(self, mock_client_class):
+        """max_chars < 100 时自动修正"""
+        long_html = "<html>" + "C" * 10000 + "</html>"
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(200, text=long_html))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com", max_chars=1)
+        self.assertIn("已截断", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_http_404_error(self, mock_client_class):
+        """非 403 的 HTTP 错误直接返回"""
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(404))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/notfound")
+        self.assertIn("404", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_http_500_error(self, mock_client_class):
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(500))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/error")
+        self.assertIn("500", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_timeout_error(self, mock_client_class):
+        import httpx
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(side_effect=httpx.TimeoutException("timeout"))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/slow")
+        self.assertIn("超时", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_connection_error(self, mock_client_class):
+        import httpx
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(side_effect=httpx.ConnectError("refused"))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/refused")
+        self.assertIn("无法连接", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_output_contains_total_size(self, mock_client_class):
+        text = "<html>Size</html>"
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(200, text=text))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("原始大小", result)
+
+
+# ═══════════════════════════════════════════════════════════
+# 403 重试 / Cloudflare 拦截
+# ═══════════════════════════════════════════════════════════
+
+@patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
+class TestFetchUrlToolRetry(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    @patch("httpx.AsyncClient")
+    async def test_403_then_200(self, mock_client_class):
+        """403 → 换 UA → 200"""
+        mock_client = MagicMock()
+        # 第1次返回 403
+        mock_client.get = AsyncMock()
+        mock_client.get.side_effect = [
+            _mock_httpx_resp(403),
+            _mock_httpx_resp(200, text="<html>Success</html>"),
+        ]
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/wiki")
+        self.assertIn("Success", result)
+        self.assertEqual(mock_client.get.call_count, 2)
+
+    @patch("httpx.AsyncClient")
+    async def test_403_always_fails_shows_cloudflare_msg(self, mock_client_class):
+        """连续 403 → Cloudflare 拦截提示"""
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(403))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/wiki")
+        self.assertIn("Cloudflare", result)
+        self.assertIn("oni_rag_search", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_403_three_tries_then_200(self, mock_client_class):
+        """403, 403, 200 — 重试耗尽后成功"""
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock()
+        mock_client.get.side_effect = [
+            _mock_httpx_resp(403),
+            _mock_httpx_resp(403),
+            _mock_httpx_resp(200, text="<html>Finally</html>"),
+        ]
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/wiki")
+        self.assertIn("Finally", result)
+        self.assertEqual(mock_client.get.call_count, 3)
+
+
+# ═══════════════════════════════════════════════════════════
+# 请求头
+# ═══════════════════════════════════════════════════════════
+
+class TestFetchUrlToolHeaders(unittest.TestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    def test_build_headers_default(self):
+        headers = self.tool._build_headers()
+        self.assertIn("Chrome/120", headers["User-Agent"])
+        self.assertIn("Accept", headers)
+        self.assertIn("Sec-Fetch-Dest", headers)
+
+    def test_build_headers_custom_ua(self):
+        headers = self.tool._build_headers(user_agent="CustomUA/1.0")
+        self.assertEqual(headers["User-Agent"], "CustomUA/1.0")
+
+    def test_referer_wiki_gg(self):
+        self.assertEqual(
+            self.tool._get_referer("https://oxygennotincluded.wiki.gg/wiki/Test"),
+            "https://www.google.com/",
+        )
+
+    def test_referer_fandom(self):
+        self.assertEqual(
+            self.tool._get_referer("https://oxygennotincluded.fandom.com/zh/wiki/Test"),
+            "https://www.google.com/",
+        )
+
+    def test_referer_bilibili(self):
+        self.assertEqual(
+            self.tool._get_referer("https://wiki.bilibili.com/test"),
+            "https://www.bilibili.com/",
+        )
+
+    def test_referer_huijiwiki(self):
+        self.assertEqual(
+            self.tool._get_referer("https://oni.huijiwiki.com/wiki/分类:食物"),
+            "https://www.google.com/",
+        )
+
+    def test_referer_default(self):
+        self.assertEqual(
+            self.tool._get_referer("https://example.com/page"),
+            "https://www.google.com/",
+        )
+
+    def test_extract_root_domain_normal(self):
+        self.assertEqual(
+            self.tool._extract_root_domain("https://oxygennotincluded.wiki.gg/zh/wiki/食物"),
+            "https://oxygennotincluded.wiki.gg",
+        )
+
+    def test_extract_root_domain_root_itself(self):
+        self.assertEqual(
+            self.tool._extract_root_domain("https://example.com"),
+            "https://example.com",
+        )
+
+    def test_extract_root_domain_invalid(self):
+        self.assertIsNone(self.tool._extract_root_domain(""))
+
+
+if __name__ == "__main__":
+    unittest.main()

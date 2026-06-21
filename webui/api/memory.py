@@ -1,0 +1,96 @@
+# webui/api/memory.py
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from typing import Optional
+from datetime import datetime, timezone
+from base.service_registry import Services
+from base.interfaces import MemoryAdminService
+from .auth import verify_admin
+from utils.infra.logger import logger
+
+router = APIRouter()
+
+
+def get_memory_service():
+    service = Services.memory()
+    if service is None:
+        raise HTTPException(status_code=503, detail="Memory service not available")
+    if not isinstance(service, MemoryAdminService):
+        raise HTTPException(501, detail="Memory service does not support admin operations")
+    return service
+
+
+@router.get("/conversations")
+async def list_conversations(_=Depends(verify_admin)):
+    service = get_memory_service()
+    logger.debug(f"记忆服务类型: {type(service).__module__}.{type(service).__qualname__}")
+    return await service.get_conversation_ids()
+
+
+@router.get("/timeline")
+async def memory_timeline(
+    conversation_id: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    _=Depends(verify_admin)
+):
+    service = get_memory_service()
+    result = await service.list_memories(
+        conversation_id=conversation_id,
+        page=1,
+        page_size=limit,
+        sort_order="desc"
+    )
+    items = []
+    for item in result.get("items", []):
+        meta = item.get("metadata", {})
+        ts = meta.get("timestamp", 0)
+        items.append({
+            "id": item["id"],
+            "content": item["content"][:100] + "..." if len(item["content"]) > 100 else item["content"],
+            "role": meta.get("role", ""),
+            "source_type": meta.get("type", ""),
+            "timestamp": ts,
+            "date": datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else "",
+        })
+    return {"items": items, "total": result.get("total", 0)}
+
+
+@router.get("/")
+async def list_memories(
+    conversation_id: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, le=100),
+    keyword: Optional[str] = Query(None),
+    role: Optional[str] = Query(None),
+    _=Depends(verify_admin)
+):
+    service = get_memory_service()
+    logger.debug(f"记忆服务类型: {type(service).__module__}.{type(service).__qualname__}")
+    return await service.list_memories(
+        conversation_id=conversation_id,
+        page=page,
+        page_size=page_size,
+        keyword=keyword,
+        role=role
+    )
+
+
+@router.delete("/{memory_id}")
+async def delete_memory(memory_id: str, _=Depends(verify_admin)):
+    service = get_memory_service()
+    success = await service.delete_memory(memory_id)
+    if not success:
+        raise HTTPException(500, detail="Delete failed")
+    return {"message": "Memory deleted"}
+
+
+@router.put("/{memory_id}")
+async def update_memory(
+    memory_id: str,
+    content: str = Body(..., embed=True),
+    _=Depends(verify_admin)
+):
+    service = get_memory_service()
+    success = await service.update_memory(memory_id, content)
+    if not success:
+        raise HTTPException(500, detail="Update failed")
+    return {"message": "Memory updated"}

@@ -1,0 +1,84 @@
+"""
+戳一戳通知处理器。
+
+当机器人被戳时，根据配置回应（回戳 / 回复消息）。
+
+本文件是纯函数模块，不包含任何 nonebot 模块级导入。
+注册由 core/event_bindings.py 中的绑定层完成。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Callable, Awaitable
+
+from utils.infra.logger import logger
+from utils.text.text_utils import mask_qq
+from base.message import OutgoingMessage
+
+if TYPE_CHECKING:
+    from base.events import NoticeEvent
+    from base.bot_protocol import BotProtocol
+
+
+async def handle_poke_notice(
+    event: "NoticeEvent",
+    adapter: "BotProtocol",
+    send_func: Callable[..., Awaitable[None]],
+    finish_func: Callable[..., Awaitable[None]],
+) -> None:
+    """处理戳一戳通知事件。"""
+    logger.info(
+        f"[戳一戳] 收到戳一戳: target={mask_qq(str(event.target_id)) if event.target_id else 'None'}, "
+        f"self={mask_qq(event.self_id)}, "
+        f"group={mask_qq(str(event.group_id)) if event.group_id else 'None'}, "
+        f"user={mask_qq(event.user_id)}"
+    )
+
+    try:
+        # 只处理戳机器人自己的事件
+        target_id = int(event.target_id) if event.target_id else None
+        self_id = int(event.self_id) if event.self_id else None
+        if target_id != self_id:
+            logger.debug("戳一戳目标不是自己，忽略")
+            return
+
+        from core.config_view import HandlerConfig
+        cfg = HandlerConfig.from_global()
+
+        user_id = int(event.user_id)
+        group_id = int(event.group_id) if event.group_id else None
+
+        # 群聊黑/白名单检查
+        if group_id:
+            if group_id not in cfg.allowed_group_ids:
+                logger.info(f"[戳一戳] 群 {mask_qq(group_id)} 不在白名单，忽略")
+                return
+        else:
+            in_list = user_id in cfg.allowed_friend_ids
+            if cfg.private_chat_list_mode == "blacklist":
+                if in_list:
+                    logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 在黑名单中，忽略")
+                    return
+            else:
+                if not in_list:
+                    logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 不在白名单，忽略")
+                    return
+
+        if not cfg.poke_response_enable:
+            logger.debug("戳一戳响应未启用")
+            return
+
+        target = str(group_id) if group_id else str(user_id)
+        if cfg.poke_response_mode == "poke_back":
+            logger.info(f"[戳一戳] 回戳用户 {mask_qq(user_id)}")
+            await adapter.send_poke(
+                target=target,
+                user_id=str(user_id),
+                is_group=bool(group_id),
+            )
+        elif cfg.poke_response_mode == "reply_message":
+            logger.info(f"[戳一戳] 回复消息: {cfg.poke_response_message}")
+            await send_func(OutgoingMessage.text(cfg.poke_response_message))
+
+    except Exception as e:
+        logger.error(f"戳一戳错误: {type(e).__name__}: {e}", exc_info=True)

@@ -1,0 +1,284 @@
+# pipeline/steps/reply_generation.py
+"""
+回复生成步骤
+
+集成了：
+  - P0: 消息序列稳定化（确保 [system][compressed_summary][workspace] 固定顺序）
+  - P0: 缓存穿透防护（会话切换时清除本地缓存）
+  - P0: 系统提示词缓存失效
+"""
+
+import base64
+from typing import TYPE_CHECKING, List, Tuple, Optional, Dict, Any
+
+from openai import OpenAIError
+
+from utils.infra.logger import logger
+from pipeline.manager import get_context_messages, get_agent_history, clear_compressed_session
+from utils.state.conversation_store import get_context as _get_conversation_context
+from utils.infra.errors import RateLimitExceeded
+from utils.text.text_utils import markdown_to_text
+from .memory_steps import retrieve_memories
+
+if TYPE_CHECKING:
+    from pipeline.message_context import MessageContext
+
+
+async def generate_reply(
+    ctx: "MessageContext",
+    use_agent: bool,
+    complexity: int,
+    send_func=None,
+) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+    """
+    生成 LLM 回复。
+
+    两种模式：
+    - Agent 模式（use_agent=True）：启用工具调用循环，返回 (回复, 待提交的 Agent 历史)
+    - 普通对话模式（use_agent=False）：直接调用 LLM，返回 (回复, None)
+
+    Args:
+        use_agent: 是否启用 Agent 工具调用模式
+        complexity: 复杂度等级，用于选择模型
+        send_func: 发送回调，传给 Agent 用于在思考过程中回复
+
+    Returns:
+        (LLM 生成的回复文本, 待提交的 Agent 历史列表或 None)
+        Agent 历史将通过 commit_agent_history() 在 send_reply 成功后提交。
+    """
+    context_messages = await get_context_messages(ctx.conversation_id)
+    long_term_memories = await retrieve_memories(ctx, complexity)
+
+    memory_messages = await _build_memory_messages(ctx, long_term_memories)
+
+    from config.prompts import get_prompt_registry, setup_default_sections
+    registry = get_prompt_registry()
+    if registry.section_count == 0:
+        setup_default_sections(ctx._cfg.system_prompt.strip())
+    enhanced_system_prompt = registry.assemble()
+
+    user_msg = _build_user_message(ctx)
+
+    if use_agent:
+        reply, pending_history = await _agent_reply(
+            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, send_func
+        )
+    else:
+        reply = await _direct_reply(
+            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, complexity
+        )
+        pending_history = None
+
+    # Markdown → 纯文本（保留 [表情:XX] 标识符）
+    reply = markdown_to_text(reply)
+
+    return reply, pending_history
+
+
+async def _build_memory_messages(ctx: "MessageContext", long_term_memories: List[str]) -> list:
+    """构建记忆相关的辅助消息。"""
+    memory_messages = []
+    if long_term_memories:
+        truncated_memories = []
+        MAX_MEM_LEN = 300
+        HEAD_KEEP = 200
+        TAIL_KEEP = 100
+        for mem in long_term_memories:
+            if len(mem) > MAX_MEM_LEN:
+                head = mem[:HEAD_KEEP]
+                tail = mem[-TAIL_KEEP:] if TAIL_KEEP > 0 else ""
+                mem = f"{head}……[中间部分省略]……{tail}"
+            truncated_memories.append(mem)
+        memory_block = "\n\n---\n\n".join(truncated_memories)
+        memory_messages.append({
+            "role": "assistant",
+            "name": "historical_context",
+            "content": f"【历史背景参考】\n{memory_block}",
+        })
+
+    if ctx.memory_service and ctx.memory_service.supports_personality:
+        try:
+            personality_text = await ctx.memory_service.get_personality_text(user_id=str(ctx.user_id))
+            if personality_text:
+                memory_messages.append({
+                    "role": "assistant",
+                    "name": "persona_context",
+                    "content": f"【长期记忆人格参考】\n{personality_text}",
+                })
+        except Exception as e:
+            logger.error(f"读取人格文件失败: {e}")
+
+    return memory_messages
+
+
+def _build_user_message(ctx: "MessageContext") -> dict:
+    """
+    构造用户消息。
+    多模态模式下将图片以 base64 形式嵌入，
+    纯文本模式下直接使用 final_text。
+    """
+    if ctx._cfg.enable_vision and ctx.images_data:
+        content_parts = []
+        if ctx.final_text:
+            content_parts.append({"type": "text", "text": ctx.final_text})
+        for img_bytes in ctx.images_data:
+            img_base64 = base64.b64encode(img_bytes).decode("utf-8")
+            content_parts.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/jpeg;base64,{img_base64}"
+                }
+            })
+        return {"role": "user", "name": ctx.user_name, "content": content_parts}
+    else:
+        return {"role": "user", "name": ctx.user_name, "content": ctx.final_text}
+
+
+def _build_agent_messages(
+    system_prompt: str,
+    memory_messages: list,
+    context_messages: list,
+    user_msg: dict,
+    conversation_id: str,
+) -> list:
+    """
+    按标准顺序构建 Agent 消息列表，确保每次调用前缀一致。
+
+    顺序规则：[system][memory][compressed_summary][workspace_history][user_msg]
+
+    Args:
+        system_prompt: 系统提示词
+        memory_messages: 长期记忆辅助消息
+        context_messages: 短期上下文消息
+        user_msg: 用户当前消息
+        conversation_id: 会话 ID
+
+    Returns:
+        按标准顺序排列的消息列表
+    """
+    # 1. system prompt 始终在首位
+    agent_messages = [{"role": "system", "content": system_prompt}]
+
+    # 2. 记忆消息
+    agent_messages.extend(memory_messages)
+
+    # 3. 压缩摘要（P0: 从会话上下文读取）
+    ctx_data = _get_conversation_context().get(conversation_id)
+    if ctx_data:
+        compressed = ctx_data.get("compressed_session", [])
+        agent_messages.extend(compressed)
+
+    # 4. Agent 历史（不含 system）
+    agent_history = get_agent_history(conversation_id)
+    if agent_history:
+        agent_messages.extend(agent_history)
+        existing_ids = {id(msg) for msg in agent_history}
+        # 补充未在历史中的新消息
+        new_msgs = [
+            m for m in context_messages
+            if m.get("role") != "system"
+            and _msg_key(m) not in {_msg_key(h) for h in agent_history}
+        ]
+        agent_messages.extend(new_msgs)
+    else:
+        # 无历史时，从上下文消息中取
+        for msg in context_messages:
+            if msg.get("role") != "system":
+                agent_messages.append(msg)
+
+    # 5. 用户当前消息始终在末尾
+    agent_messages.append(user_msg)
+
+    return agent_messages
+
+
+def _msg_key(msg: dict) -> str:
+    """生成消息的唯一键，用于去重"""
+    role = msg.get("role", "")
+    content = msg.get("content", "")
+    name = msg.get("name", "")
+    return f"{role}|{name}|{content[:100]}"
+
+
+async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, send_func) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+    """Agent 模式回复生成。
+
+    Agent 运行时在本地维护历史副本，不直接写入全局 agent_history。
+    待 sender_reply 成功后，由调用方通过 commit_agent_history() 提交。
+
+    Returns:
+        (reply_text, pending_history) 元组
+        pending_history = [user_msg, {"role": "assistant", "content": result}]
+        或 None（Agent 执行失败时）
+    """
+    from core.services.agent import agent_service
+
+    # P0: 消息序列稳定化 — 按 [system][memory][compressed][history][user] 顺序构建
+    agent_messages = _build_agent_messages(
+        system_prompt, memory_messages, context_messages, user_msg, ctx.conversation_id
+    )
+
+    try:
+        # agent_service.run() 内部会进一步调用 _sync_messages 确保缓存前缀一致
+        result = await agent_service.run(
+            initial_messages=agent_messages,
+            conversation_id=ctx.conversation_id,
+            send_func=send_func,
+            max_iterations=ctx._cfg.agent_max_iterations,
+            timeout=ctx._cfg.agent_timeout,
+        )
+
+        # ⚠ P0: 不再立即写入全局 agent_history（避免并发覆盖）
+        # 改为返回本地 pending_history，由 handle_message 在 send_reply 成功后
+        # 通过 commit_agent_history() 以 append 方式安全提交。
+        pending_history = [
+            user_msg,
+            {"role": "assistant", "content": result},
+        ]
+        return result, pending_history
+    except Exception as e:
+        logger.error(f"Agent 执行失败: {e}")
+        return "Agent 处理失败，请稍后再试", None
+
+
+async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, complexity) -> str:
+    """普通对话模式回复生成。"""
+    current_messages = [{"role": "system", "content": system_prompt}]
+    current_messages.extend(memory_messages)
+
+    # P0: 插入压缩摘要（如有）
+    ctx_data = _get_conversation_context().get(ctx.conversation_id)
+    if ctx_data:
+        compressed = ctx_data.get("compressed_session", [])
+        current_messages.extend(compressed)
+
+    for msg in context_messages:
+        if msg["role"] != "system":
+            if msg["role"] == "user" and "name" in msg:
+                current_messages.append(
+                    {"role": "user", "name": msg["name"], "content": msg["content"]}
+                )
+            else:
+                current_messages.append(
+                    {"role": msg["role"], "content": msg["content"]}
+                )
+    current_messages.append(user_msg)
+
+    model_to_use = (
+        ctx._cfg.deepseek_reasoner_model if complexity >= 1 else ctx._cfg.llm_model
+    )
+    try:
+        if not ctx.llm_service:
+            return "AI服务不可用，请稍后再试"
+        reply = await ctx.llm_service.call(
+            model=model_to_use,
+            messages=current_messages,
+            temperature=0.7,
+            timeout=ctx._cfg.llm_timeout,
+        )
+        return reply if reply else "（模型返回了空内容）"
+    except RateLimitExceeded:
+        raise
+    except OpenAIError as e:
+        logger.error(f"LLM 调用失败: {e}")
+        return "AI服务暂时不可用，请稍后再试"

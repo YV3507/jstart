@@ -1,0 +1,107 @@
+#!/bin/bash
+# NoneBot2 机器人便捷操作脚本
+# 前端 WebUI 由 Nginx 直接托管，无需单独服务管理
+# 用法：./botctl start|stop|restart|status|logs|errlogs|export-memory [输出文件]
+#       ./botctl chroma-start|chroma-stop|chroma-restart|chroma-status|chroma-logs
+
+SERVICE_NAME="jstart.service"
+CHROMA_SERVICE_NAME="jstart-chromadb.service"
+
+BOT_LOG="/home/ecs-user/jstart/logs/console.log"
+BOT_ERR_LOG="/home/ecs-user/jstart/logs/console.error.log"
+CHROMA_LOG="/home/ecs-user/jstart/logs/chromadb.log"
+PROJECT_DIR="/home/ecs-user/jstart"
+VENV_DIR="/home/ecs-user/jstart/venv"
+
+case "$1" in
+    # ==================== 后端机器人管理 ====================
+    start)
+        echo "启动机器人..."
+        sudo systemctl start $SERVICE_NAME
+        echo "启动完成，状态："
+        sudo systemctl status $SERVICE_NAME --no-pager
+        ;;
+    stop)
+        echo "停止机器人..."
+        sudo systemctl stop $SERVICE_NAME
+        echo "停止完成，状态："
+        sudo systemctl status $SERVICE_NAME --no-pager
+        ;;
+    restart)
+        echo "重启机器人..."
+        sudo systemctl restart $SERVICE_NAME
+        echo "重启完成，状态："
+        sudo systemctl status $SERVICE_NAME --no-pager
+        ;;
+    status)
+        echo "机器人当前状态："
+        sudo systemctl status $SERVICE_NAME --no-pager
+        ;;
+    logs)
+        echo "查看机器人运行日志（实时更新，按 Ctrl+C 退出）："
+        tail -f $BOT_LOG
+        ;;
+    errlogs)
+        echo "查看机器人错误日志（实时更新，按 Ctrl+C 退出）："
+        tail -f $BOT_ERR_LOG
+        ;;
+    export-memory)
+        echo "导出长期记忆..."
+        cd $PROJECT_DIR
+        source $VENV_DIR/bin/activate
+        output="${2:-memory_export.jsonl}"
+        python scripts/export_memory.py "$output"
+        ;;
+
+    # ==================== ChromaDB 容器管理（可选后端）====================
+    chroma-start)
+        echo "启动 ChromaDB 容器..."
+        sudo systemctl start $CHROMA_SERVICE_NAME
+        echo "启动完成，状态："
+        sudo systemctl status $CHROMA_SERVICE_NAME --no-pager
+        ;;
+    chroma-stop)
+        echo "停止 ChromaDB 容器..."
+        sudo systemctl stop $CHROMA_SERVICE_NAME
+        echo "停止完成，状态："
+        sudo systemctl status $CHROMA_SERVICE_NAME --no-pager
+        ;;
+    chroma-restart)
+        echo "重启 ChromaDB 容器..."
+        sudo systemctl restart $CHROMA_SERVICE_NAME
+        echo "重启完成，状态："
+        sudo systemctl status $CHROMA_SERVICE_NAME --no-pager
+        ;;
+    chroma-status)
+        echo "ChromaDB 容器当前状态："
+        sudo systemctl status $CHROMA_SERVICE_NAME --no-pager
+        ;;
+    chroma-logs)
+        echo "查看 ChromaDB 日志（实时更新，按 Ctrl+C 退出）："
+        tail -f $CHROMA_LOG 2>/dev/null || echo "日志文件 $CHROMA_LOG 不存在，容器可能尚未输出日志。"
+        ;;
+
+    *)
+        echo "用法错误！正确用法："
+        echo ""
+        echo "【机器人管理】"
+        echo "  ./botctl start            - 启动机器人"
+        echo "  ./botctl stop             - 停止机器人"
+        echo "  ./botctl restart          - 重启机器人"
+        echo "  ./botctl status           - 查看运行状态"
+        echo "  ./botctl logs             - 查看实时运行日志"
+        echo "  ./botctl errlogs          - 查看实时错误日志"
+        echo "  ./botctl export-memory [输出文件] - 导出长期记忆"
+        echo ""
+        echo "【ChromaDB 容器管理（可选后端）】"
+        echo "  ./botctl chroma-start     - 启动 ChromaDB 容器"
+        echo "  ./botctl chroma-stop      - 停止 ChromaDB 容器"
+        echo "  ./botctl chroma-restart   - 重启 ChromaDB 容器"
+        echo "  ./botctl chroma-status    - 查看 ChromaDB 运行状态"
+        echo "  ./botctl chroma-logs      - 查看 ChromaDB 实时日志"
+        echo ""
+        echo "注意：前端 WebUI 由 Nginx 直接托管，无需单独管理。"
+        echo "      ChromaDB 为可选后端，未部署时 chroma-* 命令会报错但不影响主项目。"
+        echo "      默认使用文件记忆方案（memory_backend=file），无需外部服务。"
+        ;;
+esac

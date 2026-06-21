@@ -1,0 +1,151 @@
+// src/pages/ConnectionTest/index.tsx
+import React, { useEffect, useState, useCallback } from 'react';
+import { Tabs, Spin, App } from 'antd';
+import {
+  ApiOutlined,
+  CodeOutlined,
+  LinkOutlined,
+  KeyOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { getConfigs } from '../../services/config';
+import LLMTestPanel from './panels/LLMTestPanel';
+import EmbeddingTestPanel from './panels/EmbeddingTestPanel';
+import RerankTestPanel from './panels/RerankTestPanel';
+import ProxyTestPanel from './panels/ProxyTestPanel';
+import BaiduServicePanel from './panels/BaiduServicePanel';
+import IQSTestPanel from './panels/IQSTestPanel';   // 新增
+import type { TestResult } from '../../types';
+
+
+const ConnectionTest: React.FC = () => {
+  const [configMap, setConfigMap] = useState<Record<string, any> | null>(null);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [activeTab, setActiveTab] = useState('llm');
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<TestResult | null>(null);
+
+  const { message } = App.useApp();
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const configs = await getConfigs();
+        const map: Record<string, any> = {};
+        for (const [key, item] of Object.entries(configs.items)) {
+          map[key] = item.value;
+        }
+        setConfigMap(map);
+      } catch {
+        message.error('获取配置失败');
+      } finally {
+        setLoadingConfig(false);
+      }
+    })();
+  }, [message]);
+
+  const handleTestStart = useCallback(() => {
+    setTesting(true);
+    setResult(null);
+  }, []);
+
+  const handleTestEnd = useCallback((res: TestResult) => {
+    setResult(res);
+    setTesting(false);
+  }, []);
+
+  if (loadingConfig) return <Spin size="large" style={{ display: 'block', margin: '100px auto' }} />;
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        type="card"
+        style={{ flex: 1, display: 'flex', flexDirection: 'column' }}
+        tabBarStyle={{ marginBottom: 16 }}
+        items={[
+          {
+            key: 'llm',
+            label: <span style={{ fontWeight: 500 }}><ApiOutlined /> LLM 模型</span>,
+            children: (
+              <LLMTestPanel
+                defaultModel={configMap?.llm_model || ''}
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+          {
+            key: 'embedding',
+            label: <span style={{ fontWeight: 500 }}><CodeOutlined /> 嵌入模型</span>,
+            children: (
+              <EmbeddingTestPanel
+                defaultModel={configMap?.dashscope_embedding_model || ''}
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+          {
+            key: 'rerank',
+            label: <span style={{ fontWeight: 500 }}><ApiOutlined /> 重排序模型</span>,
+            children: (
+              <RerankTestPanel
+                defaultModel={configMap?.rerank_model || ''}
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+          {
+            key: 'iqs',
+            label: <span style={{ fontWeight: 500 }}><SearchOutlined /> 阿里云IQS</span>,
+            children: (
+              <IQSTestPanel
+                defaultEndpoint={configMap?.aliyun_iqs_endpoint || 'https://cloud-iqs.aliyuncs.com'}
+                defaultEngineType={configMap?.aliyun_iqs_engine_type || 'LiteAdvanced'}
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+          {
+            key: 'baidu',
+            label: <span style={{ fontWeight: 500 }}><KeyOutlined /> 百度服务</span>,
+            children: (
+              <BaiduServicePanel
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+          {
+            key: 'proxy',
+            label: <span style={{ fontWeight: 500 }}><LinkOutlined /> 通用代理</span>,
+            children: (
+              <ProxyTestPanel
+                testing={testing}
+                result={result}
+                onTestStart={handleTestStart}
+                onTestEnd={handleTestEnd}
+              />
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+};
+
+export default ConnectionTest;

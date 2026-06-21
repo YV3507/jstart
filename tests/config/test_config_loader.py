@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# tests/test_config_loader.py
+"""
+测试配置加载器 (config/config_loader.py) 的功能
+使用环境变量模拟，避免修改只读的全局 config 对象。
+"""
+
+import sys
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from config.config_loader import Settings, validate_config
+
+_DEFAULT_ENV = {
+    'ADMIN_IDS': '123456',
+    'LLM_API_KEY': 'sk-real-key',
+    'ENABLE_LONG_TERM_MEMORY': 'false',
+    'ENABLE_ADAPTIVE_ROUTING': 'true',
+    'ROUTING_MODEL': 'deepseek-chat',
+    'LLM_MODEL': 'deepseek-chat',
+    'RAG_ENABLE_RERANK': 'false',
+    'RERANK_API_KEY': '',
+    'IMAGE_CAPTION_PROVIDER': 'mock',
+    'BAIDU_OCR_API_KEY': 'your_ocr_api_key',
+    'BAIDU_IMAGE_CAPTION_API_KEY': '',
+    'DASHSCOPE_API_KEY': '',
+    'ENABLE_AGENT': 'false',
+    'WEB_SEARCH_API_TYPE': 'aliyun_iqs',
+    'ALIYUN_IQS_API_KEY': '',
+    'CONTEXT_MAX_TURNS': '5',
+    'MAX_CONTEXT_LENGTH': '2000',
+    'AGENT_MAX_ITERATIONS': '10',
+    'POKE_RESPONSE_MODE': 'poke_back',
+    'AUDIT_SUSPICIOUS_ACTION': 'reject',
+    'ALIYUN_IMAGE_CAPTION_APP_ID': '',
+    'ALLOWED_GROUP_IDS': '111',
+    'ALLOWED_FRIEND_IDS': '222',
+    'ENABLE_WEB_SEARCH': 'false',
+}
+
+
+class TestConfigLoader(unittest.TestCase):
+
+    def test_parse_admin_ids_from_env(self):
+        """测试从环境变量解析 admin_ids 列表"""
+        with patch.dict('os.environ', {'ADMIN_IDS': '123456,  789012'}):
+            settings = Settings()
+            self.assertEqual(settings.admin_ids, [123456, 789012])
+
+    def test_parse_allowed_group_ids_from_env(self):
+        """测试从环境变量解析 allowed_group_ids（返回 set 类型）"""
+        with patch.dict('os.environ', {'ALLOWED_GROUP_IDS': '111, 222,333'}):
+            settings = Settings()
+            self.assertEqual(settings.allowed_group_ids, {111, 222, 333})
+
+    def test_parse_empty_group_ids(self):
+        """测试空的环境变量（返回空 set）"""
+        with patch.dict('os.environ', {'ALLOWED_GROUP_IDS': ''}):
+            settings = Settings()
+            self.assertEqual(settings.allowed_group_ids, set())
+
+    def test_settings_defaults(self):
+        """测试 Settings 默认值"""
+        with patch.dict('os.environ', _DEFAULT_ENV):
+            settings = Settings()
+            self.assertEqual(settings.host, "0.0.0.0")
+            self.assertEqual(settings.port, 8080)
+            self.assertFalse(settings.enable_long_term_memory)
+            self.assertEqual(settings.llm_model, "deepseek-chat")
+
+    def test_validate_default_admin_warning(self):
+        """测试配置校验能发现 admin_ids 仍为默认值 [987654321]"""
+        env = dict(_DEFAULT_ENV)
+        env['ADMIN_IDS'] = '987654321'
+        with patch.dict('os.environ', env):
+            settings = Settings()
+            issues = validate_config(settings)
+            error_issues = [i for i in issues if i.level == "error" and "ADMIN_IDS" in i.field]
+            self.assertTrue(len(error_issues) > 0, "应该检测到默认管理员ID错误")
+
+    def test_validate_missing_llm_key_error(self):
+        """测试缺失 LLM API Key 时应报错"""
+        env = dict(_DEFAULT_ENV)
+        env['LLM_API_KEY'] = 'sk-XXX'  # 占位符值
+        with patch.dict('os.environ', env):
+            settings = Settings()
+            issues = validate_config(settings)
+            llm_errors = [i for i in issues if i.level == "error" and "LLM_API_KEY" in i.field]
+            self.assertTrue(len(llm_errors) > 0, "LLM API Key 为占位符时应报错")
+
+    def test_validate_empty_llm_key_no_error(self):
+        """空 LLM_KEY 但环境变量提供了真实值时不报错"""
+        env = dict(_DEFAULT_ENV)
+        env['LLM_API_KEY'] = 'sk-a-really-long-real-key-12345'
+        with patch.dict('os.environ', env):
+            settings = Settings()
+            issues = validate_config(settings)
+            llm_errors = [i for i in issues if i.level == "error" and "LLM_API_KEY" in i.field]
+            self.assertEqual(len(llm_errors), 0)
+
+    def test_validate_no_warnings_with_good_config(self):
+        """良好的配置不应产生 error 级别的问题"""
+        env = dict(_DEFAULT_ENV)
+        env['LLM_API_KEY'] = 'sk-real-deepseek-key-1234567890'
+        with patch.dict('os.environ', env):
+            settings = Settings()
+            issues = validate_config(settings)
+            error_issues = [i for i in issues if i.level == "error"]
+            # ADMIN_IDS 是真实的 123456，LLM_KEY 是真实的，不应有 error
+            admin_errors = [i for i in error_issues if "ADMIN" in i.field]
+            llm_errors = [i for i in error_issues if "API" in i.field]
+            self.assertEqual(len(admin_errors), 0)
+            self.assertEqual(len(llm_errors), 0)
+
+    def test_parse_bool_env_vars(self):
+        """测试布尔类型环境变量的解析"""
+        with patch.dict('os.environ', {
+            'ENABLE_LONG_TERM_MEMORY': 'true',
+            'ENABLE_AGENT': 'true',
+            'ENABLE_VISION': 'false',
+        }):
+            settings = Settings()
+            self.assertTrue(settings.enable_long_term_memory)
+            self.assertTrue(settings.enable_agent)
+
+    def test_parse_int_env_vars(self):
+        """测试整数类型环境变量的解析"""
+        with patch.dict('os.environ', {
+            'PORT': '9090',
+            'LLM_TIMEOUT': '120',
+            'CONTEXT_MAX_TURNS': '10',
+        }):
+            settings = Settings()
+            self.assertEqual(settings.port, 9090)
+            self.assertEqual(settings.llm_timeout, 120)
+            self.assertEqual(settings.context_max_turns, 10)
+
+    def test_create_settings_from_env(self):
+        """测试 Settings 从环境变量读取配置"""
+        with patch('config.config_loader.dotenv_values', return_value={}), \
+             patch.dict('os.environ', {'LLM_MODEL': 'gpt-4'}):
+            s = Settings()
+            self.assertEqual(s.llm_model, 'gpt-4')
+
+    def test_get_settings_singleton(self):
+        """测试 get_settings 返回同一实例"""
+        from config.config_loader import get_settings
+        s1 = get_settings()
+        s2 = get_settings()
+        self.assertIs(s1, s2)
+
+if __name__ == "__main__":
+    unittest.main()

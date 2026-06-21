@@ -1,0 +1,82 @@
+"""
+普通用户动作类命令（戳一戳等）。
+
+这些命令不限于管理员，但需在白名单群或好友列表内使用。
+
+本文件是纯函数模块，不包含任何 nonebot 模块级导入。
+注册由 core/event_bindings.py 中的绑定层完成。
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Callable, Awaitable, Optional
+
+from utils.infra.logger import logger
+from utils.text.text_utils import mask_qq
+from utils.infra.decorators import check_whitelist
+from .actions_base import parse_poke_targets
+
+if TYPE_CHECKING:
+    from core.config_view import HandlerConfig
+    from base.events import MessageEvent
+    from base.bot_protocol import BotProtocol
+
+
+async def handle_poke(
+    event: "MessageEvent",
+    adapter: "BotProtocol",
+    send_func: Callable[..., Awaitable[None]],
+    finish_func: Callable[..., Awaitable[None]],
+) -> None:
+    """
+    戳一戳指定用户（支持数字参数、@多人、去重）。
+
+    不通过 dispatcher 注册为命令，而是直接由 event_bindings 绑定到 NoneBot，
+    因为此 handler 需要直接访问 bot.call_api 来执行戳操作。
+    """
+    # ── 权限检查 ──
+    group_id = int(event.group_id) if event.group_id and event.is_group else None
+    if not await check_whitelist(int(event.user_id), group_id, event.is_group, finish_func):
+        return
+
+    # ── 解析 @ 目标 ──
+    from core.config_view import HandlerConfig
+    cfg = HandlerConfig.from_global()
+
+    at_targets_str = event.message.get_at_targets()
+    at_targets = [int(uid) for uid in at_targets_str if uid.isdigit() and uid != "all"]
+
+    plain_text = event.get_plaintext()
+    self_id = int(event.self_id)
+
+    prefixes = cfg.command_start
+    if not isinstance(prefixes, (set, list, tuple)):
+        prefixes = {prefixes}
+
+    target_ids, message = parse_poke_targets(
+        plain_text=plain_text,
+        at_targets=at_targets,
+        self_id=self_id,
+        sender_id=int(event.user_id),
+        command_starts=tuple(prefixes),
+    )
+
+    if message:
+        await send_func(message)
+        if not target_ids:
+            return
+
+    if not target_ids:
+        return
+
+    # ── 执行戳一戳 ──
+    for target in target_ids:
+        try:
+            await adapter.send_poke(
+                target=str(group_id) if event.is_group else str(event.user_id),
+                user_id=str(target),
+                is_group=event.is_group,
+            )
+            logger.info(f"用户 {mask_qq(event.user_id)} 戳了 {mask_qq(target)}")
+        except Exception as e:
+            logger.error(f"戳 {mask_qq(target)} 失败: {e}")

@@ -1,0 +1,262 @@
+# utils/parser/bwiki_api_parser.py
+"""
+缺氧 Wiki (bwiki) MediaWiki API 解析器（稳定增强版）。
+获取页面 Wikitext 转换为纯文本摘要，同时通过 HTML 解析提取信息框中的结构化数据。
+"""
+
+import asyncio
+import re
+import urllib.parse
+from typing import Optional, Dict, List, Tuple
+
+import httpx
+from bs4 import BeautifulSoup
+
+from utils.infra.logger import logger
+
+
+class BWikiAPIError(Exception):
+    pass
+
+
+async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+    api_url = f"{site_url.rstrip('/')}/api.php"
+    params = {
+        "action": "query",
+        "titles": page_title,
+        "prop": "revisions",
+        "rvprop": "content",
+        "format": "json",
+        "redirects": "1",
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Referer": site_url,
+    }
+    logger.info(f"[BWiki API] 请求页面: {page_title}, URL: {api_url}")
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        try:
+            resp = await client.get(api_url, params=params, headers=headers)
+            if resp.status_code != 200:
+                raise BWikiAPIError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+        except Exception as e:
+            logger.error(f"[BWiki API] 请求失败: {e}")
+            raise BWikiAPIError(f"API 请求失败: {e}")
+    if "error" in data:
+        error_info = data["error"]
+        if "missingtitle" in str(error_info):
+            logger.warning(f"[BWiki API] 页面不存在: {page_title}")
+            return None
+        raise BWikiAPIError(f"API 错误: {error_info}")
+    pages = data.get("query", {}).get("pages", {})
+    for page_id, page_info in pages.items():
+        if page_id == "-1":
+            logger.warning(f"[BWiki API] 页面不存在 (ID -1): {page_title}")
+            return None
+        revisions = page_info.get("revisions", [])
+        if revisions and "*" in revisions[0]:
+            wikitext = revisions[0]["*"]
+            logger.info(f"[BWiki API] 成功获取 Wikitext，长度 {len(wikitext)} 字符")
+            return wikitext
+    logger.warning(f"[BWiki API] 未找到页面内容: {page_title}")
+    return None
+
+
+async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+    api_url = f"{site_url.rstrip('/')}/api.php"
+    params = {
+        "action": "parse",
+        "page": page_title,
+        "format": "json",
+        "prop": "text",
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/json",
+    }
+    logger.info(f"[BWiki API] 请求页面 HTML: {page_title}")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(api_url, params=params, headers=headers)
+            if resp.status_code != 200:
+                logger.warning(f"[BWiki API] HTML 请求失败: HTTP {resp.status_code}")
+                return None
+            data = resp.json()
+            if "error" in data:
+                logger.warning(f"[BWiki API] HTML 解析错误: {data['error']}")
+                return None
+            html = data["parse"]["text"]["*"]
+            logger.info(f"[BWiki API] 成功获取 HTML，长度 {len(html)} 字符")
+            return html
+    except Exception as e:
+        logger.error(f"[BWiki API] 获取 HTML 异常: {e}")
+        return None
+
+
+def extract_infobox_from_html(html: Optional[str]) -> Dict[str, str]:
+    if not html:
+        return {}
+    soup = BeautifulSoup(html, 'html.parser')
+    infobox = soup.find('table', class_='infobox')
+    if not infobox:
+        logger.debug("[BWiki API] 未找到 .infobox 表格")
+        return {}
+    result = {}
+    for tr in infobox.find_all('tr'):
+        th = tr.find('th', class_='infobox-th')
+        td = tr.find('td', class_='infobox-td')
+        if th and td:
+            key = th.get_text(strip=True)
+            key = re.sub(r'\n.*', '', key).strip()
+            value = td.get_text(strip=True)
+            if key and value:
+                result[key] = value
+    grid_rows = infobox.select('div[style*="display:grid"]')
+    for row in grid_rows:
+        th = row.find('div', class_='infobox-th')
+        td = row.find('div', class_='infobox-td')
+        if th and td:
+            key = th.get_text(strip=True)
+            key = re.sub(r'\n.*', '', key).strip()
+            if not key:
+                continue
+            value = td.get_text(strip=True)
+            value = re.sub(r'\s+', ' ', value).strip()
+            if value:
+                result[key] = value
+    logger.info(f"[BWiki API] 从 HTML 提取到 {len(result)} 个信息框属性")
+    if result:
+        logger.debug(f"[BWiki API] 属性示例: {list(result.items())[:3]}")
+    return result
+
+
+def extract_title_from_wikitext(wikitext: str, fallback_title: str = "") -> str:
+    match = re.search(r'^\s*=\s*([^=]+?)\s*=\s*$', wikitext, re.MULTILINE)
+    if match:
+        return match.group(1).strip()
+    match = re.search(r"'''(.+?)'''", wikitext)
+    if match:
+        return match.group(1).strip()
+    return fallback_title
+
+
+def extract_description(wikitext: str, max_length: int = 200) -> str:
+    text = re.sub(r'{{[^{}]*}}', '', wikitext)
+    text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
+    text = re.sub(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', r'\1', text)
+    text = re.sub(r"'''(.+?)'''", r'\1', text)
+    text = re.sub(r"''(.+?)''", r'\1', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    for punct in ('。', '？', '！'):
+        idx = text.find(punct)
+        if idx != -1:
+            text = text[:idx+1]
+            break
+    if len(text) > max_length:
+        text = text[:max_length] + "..."
+    return text if text else "无描述"
+
+
+def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
+    text = wikitext
+    text = re.sub(r'{{[^{}]*}}', '', text)
+    text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
+    text = re.sub(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', r'\1', text)
+    text = re.sub(r"'''''(.+?)'''''", r'\1', text)
+    text = re.sub(r"'''(.+?)'''", r'\1', text)
+    text = re.sub(r"''(.+?)''", r'\1', text)
+    text = re.sub(r'\n\s*==+\s*(.+?)\s*==+\s*\n', r'\n【\1】\n', text)
+    text = re.sub(r'={2,}', '', text)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = re.sub(r'^\s*\*+\s+', r'\n- ', text, flags=re.MULTILINE)
+    text = re.sub(r'\n\s*\n', '\n', text)
+    text = re.sub(r'[ \t]+', ' ', text)
+    text = text.strip()
+    if len(text) > max_length:
+        text = text[:max_length] + "..."
+    return text
+
+
+async def parse_bwiki_page_by_api(page_title: str, site_url: str = "https://wiki.biligame.com/oni", max_length: int = 1500) -> str:
+    logger.info(f"[BWiki API] 开始解析页面: {page_title}")
+    try:
+        wikitext = await fetch_wikitext(page_title, site_url)
+        if not wikitext:
+            return f"页面「{page_title}」不存在"
+        title = extract_title_from_wikitext(wikitext, page_title)
+        html = await fetch_page_html(page_title, site_url)
+        infobox_dict = extract_infobox_from_html(html) if html else {}
+        infobox_text = ""
+        if infobox_dict:
+            lines = [f"【{k}】: {v}" for k, v in infobox_dict.items()]
+            infobox_text = "\n" + "-" * 20 + "\n" + "\n".join(lines) + "\n" + "-" * 20 + "\n"
+        content = wikitext_to_plain_text(wikitext, max_length=max_length)
+        result = f"【{title}】\n{infobox_text}\n{content}"
+        result = re.sub(r'\n{3,}', '\n\n', result).strip()
+        logger.info(f"[BWiki API] 解析完成，标题: {title}, 总长度 {len(result)}")
+        return result
+    except BWikiAPIError as e:
+        logger.error(f"[BWiki API] 解析失败: {e}")
+        return f"Wiki API 查询失败: {e}"
+    except Exception as e:
+        logger.error(f"[BWiki API] 解析异常: {e}", exc_info=True)
+        return f"解析页面时发生未知错误: {e}"
+
+
+async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame.com/oni", limit: int = 5) -> List[Tuple[str, str]]:
+    """
+    使用 opensearch API 搜索 bwiki 页面。
+
+    Args:
+        keyword: 搜索关键词
+        site_url: bwiki 站点地址
+        limit: 返回结果数量
+
+    Returns:
+        [(title, url), ...] 列表，空列表表示无结果
+    """
+    api_url = f"{site_url.rstrip('/')}/api.php"
+    params = {
+        "action": "opensearch",
+        "search": keyword,
+        "format": "json",
+        "limit": limit,
+        "redirects": "resolve",
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    }
+    logger.info(f"[BWiki API] opensearch 搜索: {keyword}")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(api_url, params=params, headers=headers)
+            if resp.status_code != 200:
+                logger.warning(f"[BWiki API] 搜索 HTTP {resp.status_code}")
+                return []
+            data = resp.json()
+            # opensearch 返回 [query, [titles], [descriptions], [urls]]
+            titles = data[1] if len(data) > 1 else []
+            urls = data[3] if len(data) > 3 else []
+            results = list(zip(titles, urls))
+            logger.info(f"[BWiki API] 搜索到 {len(results)} 个结果: {titles}")
+            return results
+    except Exception as e:
+        logger.error(f"[BWiki API] 搜索异常: {e}")
+        return []
+
+
+async def parse_bwiki_page_from_url(url: str, max_length: int = 1500) -> str:
+    logger.info(f"[BWiki API] 从 URL 解析: {url}")
+    path = url.split('?')[0].split('#')[0]
+    title_encoded = path.rstrip('/').split('/')[-1]
+    page_title = urllib.parse.unquote(title_encoded)
+    parts = url.split('/')
+    try:
+        oni_index = parts.index('oni')
+        site_url = '/'.join(parts[:oni_index+1])
+    except ValueError:
+        site_url = url
+    return await parse_bwiki_page_by_api(page_title, site_url, max_length)

@@ -1,0 +1,91 @@
+# commands/actions_base.py
+"""
+动作命令业务逻辑层（协议无关）
+
+提取自 commands/actions.py 的核心逻辑，便于测试。
+不含任何 OneBot 或 NoneBot 特定依赖。
+"""
+
+from typing import List, Tuple, Set
+
+
+def parse_poke_targets(
+    plain_text: str,
+    at_targets: List[int],
+    self_id: int,
+    sender_id: int,
+    command_starts: Tuple[str, ...],
+) -> Tuple[List[int], str]:
+    """
+    解析 /戳 命令的目标 QQ 列表。
+
+    Args:
+        plain_text: 去除命令前缀后的纯文本
+        at_targets: 从消息中解析出的 @ 目标列表
+        self_id: 机器人自身的 QQ
+        sender_id: 发送者的 QQ
+        command_starts: 命令前缀集合
+
+    Returns:
+        (合并去重后的目标列表, 操作结果消息)
+        结果消息为空字符串表示无需额外说明，为空字符串但列表为空时需要结束处理
+    """
+    param_text = _strip_command_prefix(plain_text, "戳", command_starts)
+
+    number_targets = _extract_number_targets(param_text)
+
+    if _has_invalid_token(param_text) and not at_targets and not number_targets:
+        return [], "QQ号必须为数字，或直接 @ 要戳的人"
+
+    all_targets = at_targets + number_targets
+    target_ids = list(dict.fromkeys(all_targets))
+
+    has_self = self_id in target_ids
+    target_ids = [uid for uid in target_ids if uid != self_id]
+
+    msg_parts = []
+    if has_self:
+        msg_parts.append("不能戳自己哦")
+
+    if not target_ids and not has_self and not at_targets and not number_targets:
+        target_ids.append(sender_id)
+
+    return target_ids, " ".join(msg_parts)
+
+
+def _strip_command_prefix(text: str, command_name: str, prefixes: Tuple[str, ...]) -> str:
+    """去除命令前缀，提取参数文本"""
+    for prefix in prefixes:
+        if text.startswith(prefix):
+            after = text[len(prefix):].lstrip()
+            if after.startswith(command_name):
+                return after[len(command_name):].lstrip()
+            return after
+    if text.startswith(command_name):
+        return text[len(command_name):].lstrip()
+    return text
+
+
+def _extract_number_targets(param_text: str) -> List[int]:
+    """从参数文本中提取数字 QQ"""
+    if not param_text:
+        return []
+    targets = []
+    for token in param_text.split():
+        try:
+            targets.append(int(token))
+        except ValueError:
+            continue
+    return targets
+
+
+def _has_invalid_token(param_text: str) -> bool:
+    """检查参数中是否有非数字 token"""
+    if not param_text:
+        return False
+    for token in param_text.split():
+        try:
+            int(token)
+        except ValueError:
+            return True
+    return False

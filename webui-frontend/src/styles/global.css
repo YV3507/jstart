@@ -1,0 +1,90 @@
+/* ===========================
+   全局样式定义
+   集中管理之前散落在组件内的内联样式，减少冗余并避免冲突
+   =========================== */
+
+/* -- AppLayout 侧边栏深色主题 -- */
+.custom-sider .ant-layout-sider {
+  background: #1e1e2f;
+}
+.custom-sider .ant-menu {
+  background: transparent;
+}
+.custom-sider .ant-menu-item,
+.custom-sider .ant-menu-submenu-title {
+  border-radius: 12px;
+  margin: 4px 12px;
+  width: calc(100% - 24px);
+  transition: all 0.2s;
+  color: #a0a0b0;
+}
+.custom-sider .ant-menu-item:hover,
+.custom-sider .ant-menu-submenu-title:hover {
+  background: #2a2a3a;
+  color: #fff;
+}
+.custom-sider .ant-menu-item-selected {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
+}
+.custom-sider .ant-menu-item-selected::after {
+  display: none;
+}
+
+/* -- 日志表格 -- */
+.logs-table-wrapper {
+  width: 100%;
+  /* 高度与滚动由页面内部 flex 容器决定 */
+}
+.logs-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.logs-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fafafa;
+  border-bottom: 1px solid #f0f0f0;
+  user-select: none;
+  font-weight: 500;
+  color: rgba(0,0,0,.85);
+  padding: 8px 6px;
+  /* 移除固定 text-align，改为由组件内联样式控制 */
+}
+.logs-table td {
+  border-bottom: 1px solid #f0f0f0;
+  padding: 8px 6px;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 移除固定 text-align */
+}
+
+/* 可拖拽列分割线 */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+  background: transparent;
+  transition: background-color 0.2s;
+}
+.resize-handle:hover,
+.resize-handle.dragging {
+  background-color: #4096ff;
+  opacity: 0.5;
+}
+body.resizing {
+  user-select: none;
+}
+
+/* 记忆管理表格：强制隐藏横向滚动条 */
+.memory-table .ant-table-body {
+  overflow-x: hidden !important;
+}

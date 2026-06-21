@@ -1,0 +1,176 @@
+"""
+NoneBot 事件绑定层 — 项目中唯一直接导入 nonebot 的地方。
+
+职责：
+  1. 将所有 handler 函数注册到 dispatcher（仅元数据，无副作用）
+  2. 提供 bind_all() 函数，在 bot.py 启动时创建 NoneBot matchers 并绑定 handler
+
+此文件的 module-level 代码（dispatcher.register_xxx）仅操作纯数据，
+不产生任何 NoneBot 副作用，可在测试环境中安全导入。
+"""
+
+from typing import Any
+
+from core.dispatcher import dispatcher
+from base.message import OutgoingMessage
+
+# ══════════════════════════════════════════════════════════════════
+# 导入 handler 函数（纯函数模块，无 nonebot 副作用）
+# ══════════════════════════════════════════════════════════════════
+
+# commands
+from commands.meme_admin import (
+    handle_view_tags,
+    handle_update_tags,
+    handle_add_meme,
+    handle_list_memes,
+    handle_delete_meme,
+)
+from commands.meme_user import handle_send_meme
+from commands.others_admin import (
+    handle_test,
+    handle_hot_reload,
+    handle_reload_config,
+)
+
+# handlers
+from handlers.collector import handle_collect_meme
+from handlers.poke import handle_poke_notice
+
+# ══════════════════════════════════════════════════════════════════
+# 注册到 dispatcher（零副作用）
+# ══════════════════════════════════════════════════════════════════
+
+# ── 管理员命令（meme_admin） ──
+dispatcher.register_command("查看标签", handle_view_tags,
+                            aliases={"查看表情包标签"}, priority=10, block=True)
+dispatcher.register_command("修改标签", handle_update_tags,
+                            aliases={"更新标签"}, priority=10, block=True)
+dispatcher.register_command("添加表情包", handle_add_meme,
+                            aliases={"上传表情包"}, priority=10, block=True)
+dispatcher.register_command("列出表情", handle_list_memes,
+                            aliases={"表情列表"}, priority=10, block=True)
+dispatcher.register_command("删除表情", handle_delete_meme,
+                            aliases={"删除表情包"}, priority=10, block=True)
+
+# ── 用户命令（meme_user） ──
+dispatcher.register_command("发", handle_send_meme,
+                            aliases={"发送", "表情", "随机表情", "发个表情", "说"},
+                            priority=10, block=True)
+
+# ── 管理员系统命令（others_admin） ──
+dispatcher.register_command("测试", handle_test, priority=5, block=True)
+dispatcher.register_command("重启", handle_hot_reload,
+                            aliases={"重启机器人"}, priority=5, block=True)
+dispatcher.register_command("重载服务", handle_reload_config,
+                            aliases={"热重载"}, priority=5, block=True)
+
+# ── 消息处理器 ──
+dispatcher.register_message_handler(handle_collect_meme, priority=99, block=False)
+
+# ── 通知处理器 ──
+dispatcher.register_notice_handler(handle_poke_notice, notice_type="poke")
+
+
+# ══════════════════════════════════════════════════════════════════
+# bind_all() — 绑定到 NoneBot（需在 nonebot.init() 之后调用）
+# ══════════════════════════════════════════════════════════════════
+
+
+def _make_send_func(matcher: Any) -> Any:
+    """为 NoneBot matcher 创建 send_func / finish_func。"""
+
+    async def send_func(message):
+        if isinstance(message, OutgoingMessage):
+            from adapters.onebot_v11.message import outgoing_to_onebot
+            onebot_msg = outgoing_to_onebot(message)
+            # 只有一个段时，直接发送段让 OneBot 处理更自然
+            await matcher.send(onebot_msg)
+        else:
+            await matcher.send(message)
+
+    async def finish_func(message=""):
+        if isinstance(message, OutgoingMessage):
+            from adapters.onebot_v11.message import outgoing_to_onebot
+            onebot_msg = outgoing_to_onebot(message)
+            await matcher.finish(onebot_msg)
+        elif message:
+            await matcher.finish(message)
+        else:
+            await matcher.finish()
+
+    return send_func, finish_func
+
+
+def _bind_command(name: str, defn: Any) -> None:
+    """将单个命令绑定到 NoneBot on_command。"""
+    from nonebot import on_command
+    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, MessageEvent as OneBotMsgEvent
+    from adapters.onebot_v11.event import message_event_from_onebot
+    from adapters.onebot_v11.bot import OneBotBotAdapter
+
+    aliases = set(defn.aliases) if defn.aliases else set()
+    cmd = on_command(name, aliases=aliases, priority=defn.priority, block=defn.block)
+
+    send_func, finish_func = _make_send_func(cmd)
+
+    @cmd.handle()
+    async def _wrapped(bot: OneBotBot, event: OneBotMsgEvent):
+        base_event = message_event_from_onebot(event, str(bot.self_id))
+        adapter = OneBotBotAdapter(bot)
+        await defn.handler(base_event, adapter, send_func, finish_func)
+
+
+def _bind_message_handler(defn: Any) -> None:
+    """将单个消息处理器绑定到 NoneBot on_message。"""
+    from nonebot import on_message
+    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, MessageEvent as OneBotMsgEvent
+    from adapters.onebot_v11.event import message_event_from_onebot
+    from adapters.onebot_v11.bot import OneBotBotAdapter
+
+    matcher = on_message(priority=defn.priority, block=defn.block)
+    send_func, finish_func = _make_send_func(matcher)
+
+    @matcher.handle()
+    async def _wrapped(bot: OneBotBot, event: OneBotMsgEvent):
+        base_event = message_event_from_onebot(event, str(bot.self_id))
+        adapter = OneBotBotAdapter(bot)
+        await defn.handler(base_event, adapter, send_func, finish_func)
+
+
+def _bind_notice_handler(defn: Any) -> None:
+    """将单个通知处理器绑定到 NoneBot on_notice。"""
+    from nonebot import on_notice
+    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, PokeNotifyEvent
+    from adapters.onebot_v11.event import notice_event_from_onebot
+    from adapters.onebot_v11.bot import OneBotBotAdapter
+
+    matcher = on_notice()
+    send_func, finish_func = _make_send_func(matcher)
+
+    @matcher.handle()
+    async def _wrapped(event: PokeNotifyEvent, bot: OneBotBot):
+        base_event = notice_event_from_onebot(event, str(bot.self_id))
+        adapter = OneBotBotAdapter(bot)
+        await defn.handler(base_event, adapter, send_func, finish_func)
+
+
+def bind_all() -> None:
+    """
+    将 dispatcher 中所有注册的 handler 绑定到 NoneBot 装饰器。
+
+    必须在 nonebot.init() 和 adapter 注册之后、nonebot.run() 之前调用。
+    bot.py 中的入口流程：
+        1. nonebot.init(...)
+        2. driver.register_adapter(ONEBOT_V11_ADAPTER)
+        3. bind_all()        ← 在这里
+        4. nonebot.run()
+    """
+    for name, defn in dispatcher.commands.items():
+        _bind_command(name, defn)
+
+    for defn in dispatcher.message_handlers:
+        _bind_message_handler(defn)
+
+    for defn in dispatcher.notice_handlers:
+        _bind_notice_handler(defn)

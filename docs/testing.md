@@ -1,0 +1,100 @@
+# 测试指南
+
+测试套件位于 `tests/` 目录，**外部依赖全 Mock，跨平台兼容**。
+
+---
+
+## 一、运行方式
+
+```bash
+# 全量测试（推荐）
+python -m pytest tests/ --benchmark-skip
+
+# 带详细输出
+python -m pytest tests/ --benchmark-skip -v
+
+# 仅运行特定模块
+python -m pytest tests/webui/test_webui_api.py tests/memory/test_file_memory_backend.py -v
+
+# 子进程隔离运行
+python tests/run_all_tests.py
+
+# 带覆盖率报告
+python -m pytest tests/ --cov=jstart --cov-report=term
+
+# 仅基准测试
+python -m pytest tests/test_benchmarks.py -v
+```
+
+## 二、测试覆盖范围
+
+| 类别 | 说明 |
+|------|------|
+| **核心逻辑** | 配置加载、限流、熔断器、路由、上下文管理、消息管线编排、管线回滚、启动生命周期 |
+| **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
+| **Agent 工具** | 本地 RAG、URL 获取、工具注册表 |
+| **记忆系统** | FTS5 全文检索、实体提取、叙事摘要、事实缓冲、备份维护 |
+| **协议适配** | OneBot 核心方法、消息编解码、协议前置通路 |
+| **WebUI** | 32+ 项无外部依赖的 API 端点测试 |
+| **集成测试** | 端到端流程、协议前置通路 |
+| **命令模块** | 动作命令、表情包 CRUD、管理员命令、事件注册中心 |
+| **事件处理器** | 戳一戳响应、表情包自动收集、消息去重 |
+| **管线步骤** | 审核/图像处理/路由/记忆步骤、上下文安全扫描 |
+| **配置** | 预设完整性、ConfigView 字段覆盖 |
+| **外部契约** | 离线 schema 校验（LLM/Embedding/OCR 请求格式） |
+| **基准测试** | FTS5 检索延迟、并发吞吐量、热重载耗时 |
+
+## 三、编写新测试
+
+### 基本原则
+
+1. **文件命名**：`tests/test_<module_name>.py`
+2. **测试函数命名**：`async def test_function_scenario()` 或 `def test_function_edge_case()`
+3. **Mock 所有外部依赖**：不依赖真实网络、数据库或 OneBot 实现
+4. **配置注入**：使用 `Configurable` 混入类的构造函数注入 Mock 配置
+
+### 测试配置注入示例
+
+```python
+from core.config_view import MyServiceConfig
+from core.services.my_service import MyService
+
+def test_with_custom_config():
+    cfg = MyServiceConfig(api_key="test-key", timeout=10)
+    service = MyService(cfg=cfg)  # 注入配置，不依赖全局
+```
+
+### ServiceRegistry 隔离测试
+
+```python
+from base.service_registry import registry, Services
+
+def test_isolated_registry():
+    with registry.isolate():  # 上下文管理器自动保存/恢复
+        registry.register(Services.LLM, mock_llm)
+        assert Services.llm() is mock_llm
+    assert Services.llm() is None  # 已恢复
+```
+
+### 跨平台注意事项
+
+- **路径分隔符**：使用 `Path` 而非字符串拼接
+- **文件编码**：显式指定 `encoding="utf-8"`
+- **异步超时**：`asyncio.wait_for` 行为与 Windows/Ubuntu 一致
+
+---
+
+## 四、基准测试
+
+`test_benchmarks.py` 包含性能断言，可在 CI 中防止回归：
+
+| 基准项 | 阈值 |
+|--------|------|
+| FTS5 检索延迟（1K/10K/100K） | < 100ms / < 500ms / < 2s |
+| 并发消息吞吐量（10/50/100 并发） | > 50 / > 100 msg/s |
+| 热重载耗时 | < 5s |
+| RTK 过滤延迟 | < 50ms |
+
+---
+
+> 详细的 Mock 工具、conftest 机制、数据工厂函数等请阅读 `tests/base.py` 和 `tests/conftest.py` 源码。

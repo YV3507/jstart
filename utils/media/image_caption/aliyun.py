@@ -1,0 +1,58 @@
+# utils/media/image_caption/aliyun.py
+import base64
+
+import httpx
+
+from base.interfaces import ImageCaptionService
+from utils.infra.logger import logger
+from utils.throttle import common_retry_with_5xx
+
+
+class AliyunImageCaptionService(ImageCaptionService):
+    def __init__(self, app_id: str, api_key: str, timeout: int = 15):
+        self.app_id = app_id
+        self.api_key = api_key
+        self.timeout = timeout
+        self.api_url = "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
+        logger.info(f"阿里云图像描述服务已初始化，App ID: {app_id}")
+
+    @common_retry_with_5xx
+    async def caption_image(self, image_data: bytes, question: str = "请用简洁的中文描述这张图片的内容") -> str | None:
+        try:
+            img_base64 = base64.b64encode(image_data).decode("utf-8")
+            payload = {
+                "model": "multimodal-dialog",
+                "input": {"directive": "Request", "app_id": self.app_id, "text": ""},
+                "parameters": {
+                    "images": [{"type": "base64", "value": img_base64}],
+                    "client_info": {"user_id": "jstart", "device": {"uuid": "jstart_default"}},
+                    "biz_params": {
+                        "commands": [{"name": "agent_command", "exec_params": {"app_id": "visual_qa", "intent": "open_visual_qa"}}]
+                    },
+                },
+            }
+            headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+            }
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(self.api_url, json=payload, headers=headers)
+                if resp.status_code != 200:
+                    logger.error(f"阿里云图像描述 API 错误: {resp.status_code} - {resp.text}")
+                    return None
+                result = resp.json()
+                output = result.get("output", {})
+                if output.get("finished"):
+                    description = output.get("text", "").strip()
+                    if description:
+                        return description
+                if "text" in output:
+                    return output["text"].strip()
+                logger.warning(f"阿里云图像描述返回格式异常: {result}")
+                return None
+        except httpx.TimeoutException:
+            logger.error("阿里云图像描述 API 超时")
+            return None
+        except Exception as e:
+            logger.error(f"阿里云图像描述调用异常: {e}")
+            return None

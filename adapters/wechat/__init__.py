@@ -1,0 +1,59 @@
+# adapters/wechat/__init__.py
+"""
+微信协议适配器 — adapters/wechat/
+
+职责：
+  将 WeChatBot SDK 的消息/发送接口适配为协议前置抽象
+  （base.events.MessageEvent / base.bot_protocol.BotProtocol），
+  使得微信用户的消息像 QQ 用户的一样进入相同的处理管线。
+
+架构位置：
+  adapters/wechat/                  ← 协议适配器（当前文件）
+  ├── __init__.py                   ← 统一导出（本文件）
+  ├── message.py                    ← SDK 消息 ↔ 文本降级转换
+  ├── event.py                      ← SDK 消息 → base.events.MessageEvent
+  ├── bot.py                        ← WeChatBotAdapter（BotProtocol 实现）
+  └── heartbeat.py                  ← 22h 心跳保活
+
+与 adapters/onebot_v11/ 的关系：
+  - 同层同级，共享 base/ 中定义的协议抽象
+  - 实现细节不同（微信只有纯文本，QQ 有丰富的消息段类型）
+  - MessageContext 对两者完全透明
+
+身份映射（方案 A — 伪 QQ）：
+  微信用户被分配伪 QQ 号，详见 adapters/wechat/event.py 中的详细注释。
+"""
+
+from .message import (
+    wechat_to_text,
+    onebot_message_to_text,
+)
+from .event import (
+    wechat_message_to_base_event,
+    get_or_create_fake_qq,
+    get_wx_user_id,
+    set_bot_fake_qq,
+    compute_fake_qq,
+)
+from .bot import WeChatBotAdapter
+from .heartbeat import (
+    update_last_active,
+    get_expired_users,
+    mark_no_reply,
+    is_passive,
+)
+
+__all__ = [
+    "wechat_to_text",
+    "onebot_message_to_text",
+    "wechat_message_to_base_event",
+    "get_or_create_fake_qq",
+    "get_wx_user_id",
+    "set_bot_fake_qq",
+    "compute_fake_qq",
+    "WeChatBotAdapter",
+    "update_last_active",
+    "get_expired_users",
+    "mark_no_reply",
+    "is_passive",
+]
