@@ -1,4 +1,5 @@
-# tests/test_cache_optimization.py
+#!/usr/bin/env python3
+# tests/utils/test_cache_optimization.py
 """
 缓存优化功能全量测试
 

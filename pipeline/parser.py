@@ -110,6 +110,14 @@ async def _fetch_msg_with_semaphore(bot: Bot, message_id: int) -> dict:
     finally:
         # 清理请求合并表中的条目（只清理当前 Future 对应的，避免并发竞争）
         _pending_get_msg.pop(message_id, None)
+        # 消费未来被其他协程 await 的 Future 异常：
+        # 如果 Future 设置了异常但没有任何并发等待者通过 await 检索，
+        # 事件循环会发出 "Future exception was never retrieved" 警告。
+        # 此处显式检索并记录异常，消除此警告。
+        if future.done() and not future.cancelled():
+            exc = future.exception()
+            if exc:
+                logger.debug(f"已消费未检索的 Future 异常: {exc}")
 
 
 async def _extract_text_from_message(
@@ -322,6 +330,7 @@ async def extract_full_message_context(
     """从事件中提取完整上下文（当前消息 + 引用消息 + 转发消息）"""
     if max_depth is None:
         max_depth = _get_cfg().reply_max_depth
+    assert max_depth is not None  # 窄化类型，消除 basedpyright int | None 错误
     if depth > max_depth:
         return "（消息引用层数过深，已省略）"
 

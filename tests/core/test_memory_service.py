@@ -1,4 +1,8 @@
-# tests/test_memory_service.py
+#!/usr/bin/env python3
+# tests/core/test_memory_service.py
+"""
+测试记忆服务初始化
+"""
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock

@@ -81,6 +81,23 @@ class ChromaMemoryBackend(MemoryBackend):
             self._initialized = True
 
     async def _async_init(self):
+        """
+        异步初始化 ChromaDB 后端。
+
+        连接策略：
+          - 指数退避重试：最多 5 次尝试，间隔 2s（固定间隔而非指数退避，
+            因为 chromadb.HttpClient 建立连接本身耗时，缩短总等待时间）
+          - 惰性初始化：不在 __init__ 中调用，推迟到第一次操作时触发
+            （由 _ensure_initialized() 双检锁调用）
+          - 熔断保护：连接成功后初始化两个熔断器（chromadb / dashscope）
+            — 见 __init__ 中的 self._chromadb_cb / self._dashscope_cb
+
+        嵌入缓存策略：
+          - 使用 TTLCache（见 _get_embedding_cache()）
+          - key = 原始文本（精确匹配），value = 嵌入向量
+          - 缓存大小和 TTL 由 ChromaMemoryConfig.embedding_cache_size / ttl 控制
+          - 热重载时通过 register_cache_cleaner 注册的 _clear_embedding_cache 清理
+        """
         cfg = self._get_cfg()
         if self._db_path:
             os.makedirs(self._db_path, exist_ok=True)
@@ -411,7 +428,7 @@ class ChromaMemoryBackend(MemoryBackend):
         except Exception:
             return 0
 
-    async def get_personality_text(self, _user_id: str = "") -> str:
+    async def get_personality_text(self, user_id: str = "") -> str:
         return ""
 
     def export_all(self) -> List[Dict[str, Any]]:

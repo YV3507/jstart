@@ -1,4 +1,23 @@
 # webui/api/config.py
+"""
+系统配置管理 API — 后端驱动渲染配置页面。
+
+职责：
+  提供运行时配置的读取和写入端点：
+  - GET /：返回全部配置字段的 sections 结构（含可见性/类型/默认值/标签）
+    前端据此动态渲染配置页面，新增配置项无需改前端代码
+  - PUT /：批量保存可读写字段（read_write 类型）
+  - PUT /apikeys：单独保存敏感字段（write_only 类型，响应脱敏）
+
+visibility 四级可见性系统详见 config/constants.py 中的 FIELD_VISIBILITY 定义。
+
+关联文档：
+  - 配置加载架构：config/config_loader.py（Settings 元类）
+  - 字段可见性定义：config/constants.py（FIELD_VISIBILITY）
+  - ConfigView 基类：base/config_view_base.py
+  - 前端配置页面：webui-frontend/src/pages/Settings/
+"""
+
 from fastapi import APIRouter, Depends, HTTPException, Body
 from typing import Any, Dict
 

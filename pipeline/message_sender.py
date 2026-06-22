@@ -1,3 +1,4 @@
+# pipeline/message_sender.py
 """
 消息发送模块
 

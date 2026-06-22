@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_message_pipeline.py
+# tests/pipeline/test_message_pipeline.py
 """
 集成测试：消息处理管线
 

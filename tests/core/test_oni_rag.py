@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_oni_rag.py
+# tests/core/test_oni_rag.py
 """
 测试 OniRagSearchTool（本地 RAG 知识库搜索工具）
 

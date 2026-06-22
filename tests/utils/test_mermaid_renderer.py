@@ -1,7 +1,12 @@
-"""Mermaid 渲染模块纯函数测试"""
+#!/usr/bin/env python3
+# tests/utils/test_mermaid_renderer.py
+"""
+测试Mermaid 渲染模块纯函数模块
+"""
 
 import pytest
 from pathlib import Path
+import re
 from utils.text.mermaid_renderer import (
     _MERMAID_BLOCK_RE,
     _MERMAID_TAG_RE,
@@ -94,8 +99,8 @@ class TestProcessMermaidBlocks:
         assert get_mermaid_image_path(uuid) == str(fake_img.absolute())
 
     @pytest.mark.asyncio
-    async def test_enabled_without_cache_falls_back_to_text(self):
-        """无缓存 + 渲染服务不可达 → 回退为纯文本。"""
+    async def test_enabled_without_cache_immediate_tag(self):
+        """无缓存 → 立即标记为 [mermaid:UUID]（后台异步渲染，不阻塞）。"""
         _cache.clear()
         code = "graph LR; A-->B;"
         text = f"```mermaid\n{code}\n```"
@@ -106,10 +111,12 @@ class TestProcessMermaidBlocks:
             timeout=1,
         )
 
-        # 应回退为纯文本（因为 HTTP 请求会失败）
-        assert "[Mermaid 图表]" in result
-        assert code in result
-        assert "[/Mermaid]" in result
+        # 新行为：立即返回 [mermaid:UUID] 占位符，后台异步渲染
+        assert re.search(r'\[mermaid:[a-f0-9]{16}\]', result), (
+            f"应为 [mermaid:UUID] 占位符，实际: {result}"
+        )
+        # 代码不应出现在最终结果中（已被占位符替换）
+        assert code not in result
 
     @pytest.mark.asyncio
     async def test_multiple_blocks_disabled(self):

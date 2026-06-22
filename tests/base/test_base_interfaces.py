@@ -1,4 +1,5 @@
-# tests/test_base_interfaces.py
+#!/usr/bin/env python3
+# tests/base/test_base_interfaces.py
 """
 测试 base/ 模块的核心接口和抽象类。
 

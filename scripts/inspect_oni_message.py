@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# scripts/inspect_oni_message.py
 """
 OniChat 消息格式检查脚本
 

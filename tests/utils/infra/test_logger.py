@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/infra/test_logger.py
-"""日志配置测试 — 操作前后恢复全局 logger 状态，不污染其他测试"""
+"""
+日志配置测试 — 操作前后恢复全局 logger 状态，不污染其他测试
+"""
 
 import sys
 import io

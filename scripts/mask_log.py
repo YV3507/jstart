@@ -1,5 +1,5 @@
-# scripts/mask_log.py
 #!/usr/bin/env python3
+# scripts/mask_log.py
 """
 智能脱敏脚本：针对 NoneBot 日志格式，精确替换敏感数字（QQ号、群号、消息ID等），
 保留前三位和后三位，中间用星号填充，避免误伤其他数字（端口号、文件大小等）。

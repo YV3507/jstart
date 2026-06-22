@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/pipeline/test_pipeline_rollback.py
 """
 测试 Pipeline 事务性回滚机制。
 

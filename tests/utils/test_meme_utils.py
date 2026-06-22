@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_meme_utils.py
+# tests/utils/test_meme_utils.py
 """
 测试表情包工具模块 (utils/meme_utils.py) 中的纯函数。
 

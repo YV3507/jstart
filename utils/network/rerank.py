@@ -41,6 +41,7 @@ async def rerank_documents(
 
     if top_k is None:
         top_k = cfg.rerank_top_k
+    assert top_k is not None  # 窄化类型，消除 basedpyright int | None 错误
 
     if len(documents) <= top_k:
         return documents

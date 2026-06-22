@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/core/test_dispatcher.py
 """
 测试 core/dispatcher.py 事件注册中心。
 """

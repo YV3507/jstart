@@ -1,4 +1,22 @@
 # webui/api/status.py
+"""
+系统状态查询 API — 仪表盘数据源。
+
+职责：
+  提供机器人运行时状态查询接口，包括：
+  - 系统信息（CPU / 内存 / 磁盘 / 平台）
+  - 各服务注册状态
+  - 熔断器健康状态
+  - 实时日志 SSE 流
+
+无外部依赖，所有数据通过 psutil / ServiceRegistry / driver 本地获取。
+
+关联文档：
+  - WebUI 前端仪表盘：webui-frontend/src/pages/Dashboard/
+  - 服务注册表：base/service_registry.py
+  - 熔断器实现：utils/infra/circuit_breaker.py
+"""
+
 import time
 import psutil
 import platform

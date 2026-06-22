@@ -1,3 +1,4 @@
+# core/dispatcher.py
 """
 事件分发注册中心（协议无关）
 

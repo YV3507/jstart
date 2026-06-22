@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/run_all_tests.py
+# tests/utils/run_all_tests.py
 """
 统一测试运行器
 - 自动发现当前目录下所有 test_*.py 脚本

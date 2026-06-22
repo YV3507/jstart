@@ -1,4 +1,23 @@
 # webui/api/meme.py
+"""
+表情包管理 API — 表情包 CRUD + 上传 + 图片预览。
+
+职责：
+  提供表情包的 WebUI 管理端点，包括：
+  - 分页查询列表
+  - 上传新表情包（文件 + 标签）
+  - 编辑/删除表情包
+  - 图片预览（直接返回文件流）
+
+依赖 MemeService（通过 ServiceRegistry 获取），
+不可用时返回 503。
+
+关联文档：
+  - 表情包服务实现：core/services/meme.py
+  - 标签解析工具：utils/text/meme_utils.py
+  - 前端页面：webui-frontend/src/pages/MemeManage/
+"""
+
 import shutil
 from pathlib import Path
 from typing import Optional, List

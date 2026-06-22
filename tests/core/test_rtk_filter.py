@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_rtk_filter.py
+# tests/core/test_rtk_filter.py
 """
 测试 RTK (Real-Time Tokenization Filter)
 

@@ -1,11 +1,10 @@
-# tests/test_protocol_first.py
+#!/usr/bin/env python3
+# tests/base/test_protocol_first.py
 """
 协议前置（Protocol-First）集成测试
 
 验证协议无关的抽象层（base/）和 OneBot 适配器（adapters/onebot_v11/）
 以及 MessageContext.from_base() 协议前置通路的正确性。
-
-执行方式：cd 项目根目录 && .venv/Scripts/python -m pytest tests/test_protocol_first.py -x -v
 """
 import sys
 import unittest
@@ -668,6 +667,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
         raw_text_before = ctx.raw_text
         await ctx.initialize()
+        # ⚡ 延迟 await 后台引用解析，确保 user_text 已更新
+        await ctx.ensure_enhanced_message()
 
         # user_text 应包含被引用的消息内容
         self.assertNotEqual(ctx.user_text, raw_text_before,
@@ -762,6 +763,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         # 不应抛出异常，initialize 应始终返回 True
         result = await ctx.initialize()
         self.assertTrue(result)
+        # ⚡ 延迟 await 后台引用解析，确保 user_text 已更新
+        await ctx.ensure_enhanced_message()
         # 异常时 user_text 包含当前消息 + 引用解析失败的标记（而非抛出异常）
         self.assertIn("你好", ctx.user_text, "当前消息文本应保留")
         self.assertIn("获取消息内容时出错", ctx.user_text, "引用解析失败应有错误提示")
@@ -814,6 +817,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
         raw_text_before = ctx.raw_text
         await ctx.initialize()
+        # ⚡ 延迟 await 后台转发解析，确保 user_text 已更新
+        await ctx.ensure_enhanced_message()
 
         # user_text 应包含转发的消息内容
         self.assertNotEqual(ctx.user_text, raw_text_before,

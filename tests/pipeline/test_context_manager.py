@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_context_manager.py
+# tests/pipeline/test_context_manager.py
 """
 测试短期上下文管理 (utils/context/manager.py)：
 - 添加上下文
@@ -149,7 +149,7 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
 
         await commit_agent_history(conv_id, pending)
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 4, "追加后应有 4 条记录")
         self.assertEqual(history[0]["content"], "早上好")
         self.assertEqual(history[2]["content"], "今天天气真好")
@@ -163,13 +163,17 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
 
         await commit_agent_history(conv_id, [])
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 1)
 
     async def test_commit_to_nonexistent_conversation_does_not_crash(self):
-        """不存在的会话应静默跳过。"""
-        await commit_agent_history("nonexistent_conv", [{"role": "user", "content": "test"}])
-        # 不应抛出异常
+        """向不存在的会话提交不应崩溃。"""
+        conv_id = "nonexistent_test"
+        pending = [{"role": "user", "content": "hello"}]
+        await commit_agent_history(conv_id, pending)
+
+        history = await get_agent_history(conv_id)
+        self.assertEqual(len(history), 0)
 
     async def test_commit_preserves_order(self):
         """验证多轮提交的历史保持时间顺序。"""
@@ -186,7 +190,7 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
                    {"role": "assistant", "content": "第二轮助理"}]
         await commit_agent_history(conv_id, round2)
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 4)
         self.assertEqual(history[0]["content"], "第一轮用户")
         self.assertEqual(history[2]["content"], "第二轮用户")
@@ -215,7 +219,7 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(results), 3)
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 6, "3 轮 × 2 条 = 6 条，全部应被保留")
 
         contents = [m["content"] for m in history]
@@ -241,7 +245,7 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
                 {"role": "assistant", "content": f"msg_{i}_assistant"},
             ])
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertLessEqual(len(history), max_msgs, f"历史长度不应超过 {max_msgs}")
         # 验证截断保留的是最后几条
         self.assertEqual(history[-1]["content"], f"msg_{(overflow_count // 2) - 1}_assistant",
@@ -439,7 +443,7 @@ class TestSetAgentHistory(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "content": "回复2"},
         ])
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 2, "第一轮数据已被完全覆盖，只剩 2 条")
         self.assertEqual(history[0]["content"], "第二轮")
         self.assertEqual(history[1]["content"], "回复2")
@@ -453,7 +457,7 @@ class TestSetAgentHistory(unittest.IsolatedAsyncioTestCase):
             {"role": "user", "content": "你好"},
         ])
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["content"], "你好")
 
@@ -468,7 +472,7 @@ class TestSetAgentHistory(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "content": "你好呀"},
         ])
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 2, "system 消息应被过滤")
         for msg in history:
             self.assertNotEqual(msg["role"], "system")
@@ -484,7 +488,7 @@ class TestSetAgentHistory(unittest.IsolatedAsyncioTestCase):
         overflow = [{"role": "user", "content": f"msg_{i}"} for i in range(max_msgs + 10)]
         await set_agent_history(conv_id, overflow)
 
-        history = get_agent_history(conv_id)
+        history = await get_agent_history(conv_id)
         self.assertLessEqual(len(history), max_msgs)
         self.assertEqual(history[-1]["content"], f"msg_{max_msgs + 9}")
 
@@ -644,6 +648,56 @@ def _get_context_lock(conv_id: str):
     # 懒导入避免循环
     from pipeline.manager import _get_context_lock as _inner
     return _inner(conv_id)
+
+
+class TestCommitAgentHistorySafety(unittest.IsolatedAsyncioTestCase):
+    """测试 commit_agent_history 的并发安全保护。
+
+    覆盖：
+      - entry 在 commit 中间被删除时不抛 KeyError
+      - 空 pending_messages 跳过
+    """
+
+    async def asyncSetUp(self):
+        from pipeline.manager import conversation_context, context_lock
+        async with context_lock:
+            conversation_context.clear()
+
+    async def test_commit_with_deleted_entry_no_keyerror(self):
+        """entry 在 commit 中被 clear_conversation_context 删除 → 不抛 KeyError"""
+        from pipeline.manager import commit_agent_history, clear_conversation_context
+        conv_id = "group_keyerror_test"
+
+        # 先建立 context entry
+        from pipeline.manager import update_context
+        await update_context(conv_id, "user", "你好", cfg=_UNLIMITED_CFG)
+
+        async def safe_commit():
+            await commit_agent_history(conv_id, [
+                {"role": "user", "content": "测试"},
+                {"role": "assistant", "content": "回复"},
+            ])
+
+        # 并发删除 context（两把锁独立，可同时持有）
+        async def delete_context():
+            await clear_conversation_context(conv_id)
+
+        _, _ = await asyncio.gather(safe_commit(), delete_context())
+        # 不应抛异常，到达这里即通过
+
+    async def test_empty_pending_skips(self):
+        """空 pending_messages → 无操作。"""
+        from pipeline.manager import commit_agent_history
+        # 不应抛异常
+        await commit_agent_history("does_not_exist", [])
+
+    async def test_commit_non_existent_conv_no_error(self):
+        """不存在的会话 → 无操作，不抛异常。"""
+        from pipeline.manager import commit_agent_history
+        await commit_agent_history("does_not_exist", [
+            {"role": "user", "content": "测试"},
+        ])
+        # 不抛异常即通过
 
 
 if __name__ == "__main__":

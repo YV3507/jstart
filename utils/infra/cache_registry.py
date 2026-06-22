@@ -1,9 +1,29 @@
 # utils/infra/cache_registry.py
 """
-全局缓存注册表
-用于管理所有需要在热重载时清理的全局缓存/状态。
-各缓存模块在初始化时注册清理回调，热重载时统一调用。
-委托到 utils.state.cache_cleaners 模块。
+全局缓存注册表（热重载清理入口）。
+
+职责：
+  管理所有需要在热重载时清理的全局缓存/状态。
+  各缓存模块在初始化时注册清理回调（如 _clear_parsed_cache、_clear_conversation_context 等），
+  热重载时由 clear_all_caches() 统一调用，确保旧状态不残留。
+
+与 utils.state.cache_cleaners 的关系：
+  - cache_registry.py 是缓存清理的 **对外 API 层**，提供 register_cache_cleaner() / clear_all_caches()
+  - cache_cleaners.py 是缓存清理的 **数据层**，维护 cleaners 列表并提供 register / clear_all / reset
+  - cache_registry.py 内部委托给 cache_cleaners.py 的 cleaners 列表，在其基础上增加日志记录
+  - 两者职责独立但共享同一 cleaners 列表（通过 get_cleaners() 获取引用）
+  - 新模块应使用 cache_registry.py 的 API 注册清理器，而非直接操作 cache_cleaners
+
+热重载流程：
+  1. 各模块在模块级代码中调用 register_cache_cleaner(_clear_xxx) 注册
+  2. 热重载触发 → ServiceRegistry 重新初始化 → clear_all_caches() 被调用
+  3. 所有注册的 cleaner 按注册顺序依次执行（失败不阻断后续）
+  4. 最后执行 gc.collect() 回收
+
+注意：
+  cache_cleaners.py 的 reset() 会清空整个 cleaners 列表，
+  通常在热重载完成后由模块重新注册。clear_all_caches() 不修改 cleaners 列表，
+  仅执行一次性的清理回调。
 """
 
 from typing import Callable

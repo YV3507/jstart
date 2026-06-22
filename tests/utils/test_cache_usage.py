@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_cache_usage.py
-"""LLM 缓存用量追踪测试"""
+"""
+测试缓存用量追踪测试
+"""
 
 import pytest
 from utils.state.cache_usage import _CacheUsageTracker

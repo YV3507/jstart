@@ -1,5 +1,7 @@
+#!/usr/bin/env python3
 # tests/core/test_search_memory_tool.py
-"""记忆搜索工具测试"""
+"""
+记忆搜索工具测试"""
 
 import sys
 import unittest

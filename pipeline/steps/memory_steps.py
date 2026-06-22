@@ -1,4 +1,17 @@
 # pipeline/steps/memory_steps.py
+"""
+记忆处理步骤 — 消息管线的记忆相关步骤。
+
+职责：
+  - retrieve_memories：从长期记忆中检索与当前消息相关的历史上下文
+  - store_memories：将处理后的消息存储到短期和长期记忆
+
+设计原则：
+  - Adaptive RAG：根据路由复杂度动态调整检索深度
+  - 存储分离：短期记忆（上下文管理）和长期记忆（持久化存储）独立处理
+  - 异步非阻塞：记忆存储不阻塞消息回复流程
+"""
+
 import asyncio
 from typing import TYPE_CHECKING, List
 
@@ -59,12 +72,18 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
             )
             logger.info("长期记忆已存储本次对话")
 
-            asyncio.create_task(
+            fact_task = asyncio.create_task(
                 ctx.memory_service.append_user_fact(
                     user_id=str(ctx.user_id),
                     user_name=ctx.user_name,
                     content=ctx.final_text,
                 )
+            )
+            # add_done_callback 零阻塞：记录异常但不等待，避免 "Task exception was never retrieved"
+            fact_task.add_done_callback(
+                lambda t: logger.error(
+                    "append_user_fact 失败", exc_info=t.exception()
+                ) if t.exception() else None
             )
         except Exception as e:
             logger.error(f"长期记忆存储失败: {e}")

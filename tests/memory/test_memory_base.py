@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_memory_base.py
+# tests/memory/test_memory_base.py
 """
 测试记忆后端抽象层共享函数
 

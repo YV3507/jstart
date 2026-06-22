@@ -1,4 +1,8 @@
-# tests/conftest.py
+#!/usr/bin/env python3
+# tests/utils/conftest.py
+"""
+测试配置文件
+"""
 import sys
 import pytest
 from pathlib import Path

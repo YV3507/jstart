@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/core/test_external_contracts.py
 """
 外部服务契约测试
 

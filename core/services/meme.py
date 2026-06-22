@@ -1,4 +1,32 @@
 # core/services/meme.py
+"""
+表情包管理服务实现 — MemeService。
+
+职责：
+  管理机器人表情包的完整生命周期，包括存储、检索、标签管理和使用统计。
+  所有表情包数据存储在 SQLite 数据库中，图片文件存储在本地磁盘。
+
+核心能力：
+  1. 增删查改 — 完整的表情包 CRUD 操作
+  2. 标签系统 — 多标签关联、模糊匹配、多标签交集查询
+  3. 自动收集 — 监听群消息中的图片，自动去重入库
+  4. 随机抽取 — 使用随机偏移优化代替 ORDER BY RANDOM()，提高查询性能
+  5. 使用统计 — 记录每个表情包的使用次数和最后使用时间
+
+设计原则：
+  - SQLite 本地存储：零外部依赖，启动即用
+  - 标签去重：添加和更新标签时自动去重（区分大小写，统一转小写）
+  - 事务保护：所有写操作在事务内完成，失败自动回滚
+  - 性能优化：随机查询使用偏移量而非 ORDER BY RANDOM()，大数据量下查询稳定
+
+关联文档：
+  - 表情包服务接口：base/interfaces.py
+  - 图片工具：utils/media/media.py
+  - 表情包工具：utils/text/meme_utils.py
+  - 命令实现：commands/meme_admin.py, commands/meme_user.py
+  - 表情包解析：utils/text/meme_utils.py（五级回退链解析）
+"""
+
 import aiosqlite
 import random
 from pathlib import Path
@@ -8,7 +36,31 @@ from utils.text.meme_utils import calculate_file_hash
 from utils.infra.logger import logger
 
 class MemeService:
+    """
+    表情包管理服务。
+
+    提供表情包的数据库存储、标签管理、随机抽取和 CRUD 操作。
+    使用 SQLite 存储元数据，文件系统存储图片数据。
+
+    使用方式：
+        service = MemeService(db_path=Path("data/memes.db"),
+                              storage_path=Path("data/memes"))
+        meme_path = await service.get_meme_by_tag("开心")
+
+    Attributes:
+        db_path: SQLite 数据库文件路径
+        storage_path: 表情包图片文件存储目录
+    """
     def __init__(self, db_path: Path, storage_path: Path):
+        """
+        初始化表情包服务。
+
+        自动创建数据库目录和存储目录，同步初始化数据库表结构。
+
+        Args:
+            db_path: SQLite 数据库文件路径（如 "data/memes.db"）
+            storage_path: 表情包图片文件存储目录路径
+        """
         self.db_path = db_path
         self.storage_path = storage_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -16,7 +68,16 @@ class MemeService:
         self._init_db_sync()  # 同步初始化表
 
     def _init_db_sync(self):
-        """同步初始化数据库表（只在启动时调用一次）"""
+        """
+        同步初始化数据库表（只在启动时调用一次）。
+
+        创建三张表：
+          - memes：表情包主表（id, file_hash, file_path, source, group_id, user_id, ...）
+          - tags：标签表（id, name），name 唯一索引
+          - meme_tags：表情包-标签关联表（多对多）
+
+        同时设置 SQLite PRAGMA 参数优化性能（cache_size, temp_store）。
+        """
         import sqlite3
         from core.config_view import MemoryServiceConfig
         _cfg = MemoryServiceConfig.from_global()
@@ -61,6 +122,24 @@ class MemeService:
     async def add_meme(self, file_hash: str, file_path: str, source: str,
                     group_id: Optional[int] = None, user_id: Optional[int] = None,
                     tags: Optional[List[str]] = None) -> int:
+        """
+        添加一条表情包记录到数据库。
+
+        事务性操作：先插入 memes 表，再建立标签关联。
+        如果 tags 中有新标签名，自动插入 tags 表。
+        哈希冲突时（IntegrityError）返回 -1。
+
+        Args:
+            file_hash: 文件 SHA256 哈希值（唯一约束，用于去重）
+            file_path: 表情包文件的存储路径
+            source: 来源标识（如 "auto_collect"、"manual_add"）
+            group_id: 来源群号（私聊时为 None）
+            user_id: 上传用户 QQ 号
+            tags: 关联标签名称列表（自动去重并转小写）
+
+        Returns:
+            新增表情包的 ID，失败（哈希重复或异常）时返回 -1
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             try:
                 await conn.execute("BEGIN")
@@ -92,47 +171,76 @@ class MemeService:
 
     async def add_meme_from_url(self, url: str, source: str, user_id: Optional[int] = None,
                                     group_id: Optional[int] = None, tags: Optional[List[str]] = None) -> int:
-            # 下载图片数据
-            img_data = await download_image(url, timeout=10.0)
-            if not img_data:
-                logger.error("添加表情包：图片下载失败")
-                return -1
+        """
+        从 URL 下载图片并添加为表情包。
 
-            # 保存到临时文件
-            temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}.jpg"
-            try:
-                temp_path.write_bytes(img_data)  # 直接写入二进制数据
+        处理流程：
+          1. 下载图片二进制数据
+          2. 保存到临时文件，计算 SHA256 哈希
+          3. 检查哈希是否已存在（去重）
+          4. 移动到正式存储目录（文件名为 hash.ext）
+          5. 添加数据库记录
+          6. 清理临时文件（finally 块保证）
 
-                file_hash = calculate_file_hash(temp_path)
-                if not file_hash:
-                    return -1
+        Args:
+            url: 图片下载 URL
+            source: 来源标识
+            user_id: 上传用户 QQ 号
+            group_id: 来源群号
+            tags: 关联标签列表
 
-                if await self.check_hash_exists(file_hash):
-                    logger.debug(f"图片哈希重复：{file_hash}")
-                    return -1
-
-                # 确定文件扩展名并移动文件
-                ext = Path(url).suffix or ".jpg"
-                new_path = self.storage_path / f"{file_hash}{ext}"
-                temp_path.rename(new_path)
-
-                # 添加记录到数据库
-                meme_id = await self.add_meme(
-                    file_hash=file_hash,
-                    file_path=str(new_path),
-                    source=source,
-                    group_id=group_id,
-                    user_id=user_id,
-                    tags=tags
-                )
-                return meme_id
-            finally:
-                # 确保临时文件被清理
-                if temp_path.exists():
-                    temp_path.unlink(missing_ok=True)
+        Returns:
+            新增表情包的 ID，失败时返回 -1
+        """
+        # 下载图片数据
+        img_data = await download_image(url, timeout=10.0)
+        if not img_data:
+            logger.error("添加表情包：图片下载失败")
             return -1
 
+        # 保存到临时文件
+        temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}.jpg"
+        try:
+            temp_path.write_bytes(img_data)  # 直接写入二进制数据
+
+            file_hash = calculate_file_hash(temp_path)
+            if not file_hash:
+                return -1
+
+            if await self.check_hash_exists(file_hash):
+                logger.debug(f"图片哈希重复：{file_hash}")
+                return -1
+
+            # 确定文件扩展名并移动文件
+            ext = Path(url).suffix or ".jpg"
+            new_path = self.storage_path / f"{file_hash}{ext}"
+            temp_path.rename(new_path)
+
+            # 添加记录到数据库
+            meme_id = await self.add_meme(
+                file_hash=file_hash,
+                file_path=str(new_path),
+                source=source,
+                group_id=group_id,
+                user_id=user_id,
+                tags=tags
+            )
+            return meme_id
+        finally:
+            # 确保临时文件被清理
+            if temp_path.exists():
+                temp_path.unlink(missing_ok=True)
+        return -1
+
     async def check_hash_exists(self, file_hash: str) -> bool:
+        """检查文件哈希是否已存在（用于去重）。
+
+        Args:
+            file_hash: 文件 SHA256 哈希值
+
+        Returns:
+            True 表示已存在，False 表示不存在
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             cursor = await conn.execute("SELECT id FROM memes WHERE file_hash = ?", (file_hash,))
             exists = await cursor.fetchone() is not None
@@ -205,6 +313,18 @@ class MemeService:
             return row[0] if row else None
 
     async def get_meme_by_tag_fuzzy(self, tag: str) -> Optional[str]:
+        """
+        模糊匹配标签查找表情包。
+
+        当精确匹配失败时，使用 LIKE 模糊查询作为降级策略。
+        支持逗号分隔的多标签，对每个标签分别做模糊匹配。
+
+        Args:
+            tag: 模糊标签名（如 "开心"、"开心,搞笑"）
+
+        Returns:
+            匹配的表情包文件路径，未找到时返回 None
+        """
         result = await self.get_meme_by_tag(tag)
         if result is not None:
             return result
@@ -230,6 +350,16 @@ class MemeService:
         return None
 
     async def get_meme_info(self, meme_id: int) -> Optional[dict]:
+        """获取单个表情包的完整信息（含标签列表）。
+
+        Args:
+            meme_id: 表情包 ID
+
+        Returns:
+            包含 id, file_hash, file_path, source, group_id, user_id,
+            created_at, usage_count, last_used, tags 的字典，
+            不存在时返回 None
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             cursor = await conn.execute("""
                 SELECT id, file_hash, file_path, source, group_id, user_id,
@@ -260,6 +390,17 @@ class MemeService:
             }
 
     async def update_tags(self, meme_id: int, new_tags: List[str]):
+        """
+        覆盖更新表情包的标签。
+
+        事务性操作：先删除旧标签关联，再插入新标签关联。
+        新标签中不存在的标签名自动插入 tags 表。
+        如果 new_tags 为空列表，仅删除旧关联不插入新标签。
+
+        Args:
+            meme_id: 表情包 ID
+            new_tags: 新标签名称列表（自动去重并转小写）
+        """
         # 去重（保持顺序）
         new_tags = list(dict.fromkeys([t.strip().lower() for t in new_tags if t.strip()]))
         if not new_tags:
@@ -290,6 +431,11 @@ class MemeService:
                 raise
 
     async def increment_usage(self, file_path: str):
+        """增加表情包的使用次数并更新最后使用时间。
+
+        Args:
+            file_path: 表情包文件路径（用于定位记录）
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute("""
                 UPDATE memes
@@ -299,9 +445,28 @@ class MemeService:
             await conn.commit()  # 可选，因为自动提交模式下也会提交
 
     async def random_meme(self) -> Optional[str]:
+        """随机返回一个表情包的文件路径。
+
+        委托给 get_meme_by_tag("随机")，使用随机偏移优化。
+
+        Returns:
+            表情包文件路径，无可用表情包时返回 None
+        """
         return await self.get_meme_by_tag("随机")
 
     async def delete_meme(self, meme_id: int, delete_file: bool = False) -> bool:
+        """删除表情包记录，可选同时删除磁盘文件。
+
+        事务性操作：先查询文件路径（如需删除文件），再删除数据库记录。
+        删除文件失败不阻断数据库操作。
+
+        Args:
+            meme_id: 表情包 ID
+            delete_file: 是否同时删除磁盘上的图片文件，默认 False
+
+        Returns:
+            True 表示删除成功，False 表示失败
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             try:
                 await conn.execute("BEGIN")
@@ -324,6 +489,20 @@ class MemeService:
                 return False
 
     async def list_memes(self, page: int = 1, page_size: int = 10, tag_filter: Optional[str] = None) -> Tuple[List[dict], int]:
+        """
+        分页查询表情包列表，支持按标签过滤。
+
+        每项包含 id、file_path、tags（逗号分隔转列表）、usage_count。
+        可选参数 tag_filter 用于按精确标签名过滤（非模糊匹配）。
+
+        Args:
+            page: 页码（从 1 开始），默认 1
+            page_size: 每页条数，默认 10
+            tag_filter: 可选，按标签精确过滤
+
+        Returns:
+            (表情包列表, 总记录数)
+        """
         offset = (page - 1) * page_size
         async with aiosqlite.connect(self.db_path) as conn:
             if tag_filter:
@@ -376,6 +555,12 @@ class MemeService:
             return memes, total
 
     async def export_all(self) -> dict:
+        """导出所有表情包记录（用于备份/迁移）。
+
+        Returns:
+            {"memes": [(id, file_hash, file_path, source, group_id, user_id,
+                        created_at, usage_count, last_used), ...]}
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             cursor = await conn.execute("SELECT id, file_hash, file_path, source, group_id, user_id, created_at, usage_count, last_used FROM memes")
             rows = await cursor.fetchall()

@@ -1,4 +1,8 @@
-# tests/test_audit_service.py
+#!/usr/bin/env python3
+# tests/core/test_audit_service.py
+"""
+审核服务测试
+"""
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch

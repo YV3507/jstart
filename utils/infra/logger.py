@@ -1,3 +1,4 @@
+# utils/infra/logger.py
 """
 全局 logger 配置与自定义级别
 
@@ -26,6 +27,16 @@ logging.addLevelName(SUCCESS, "SUCCESS")
 
 class CustomLogger(logging.Logger):
     def success(self, msg, *args, **kwargs):
+        """记录 SUCCESS 级别日志（自定义级别 25，介于 INFO 与 WARNING 之间）。
+
+        用于标记关键的成功事件（如服务注册成功、机器人连接成功），
+        在终端中以区别于普通 INFO 的颜色显示。
+
+        Args:
+            msg: 日志消息文本
+            *args: 位置参数（用于 % 格式化）
+            **kwargs: 关键字参数，支持 extra 字典注入自定义字段
+        """
         if self.isEnabledFor(SUCCESS):
             self._log(SUCCESS, msg, args, **kwargs)
 

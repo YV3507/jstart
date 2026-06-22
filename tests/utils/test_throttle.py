@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_throttle.py
+# tests/utils/test_throttle.py
 """
 测试限流模块 (utils/throttle/throttle.py)
 

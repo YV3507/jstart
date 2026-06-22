@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/handlers/test_handlers_collector.py
 """
 测试 handlers/collector.py 的表情包自动收集逻辑。
 

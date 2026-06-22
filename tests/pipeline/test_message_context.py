@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_message_context.py
+# tests/pipeline/test_message_context.py
 """
 测试消息处理上下文 (utils/context/message_context.py) 的关键方法。
 

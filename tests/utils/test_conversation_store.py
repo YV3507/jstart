@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_conversation_store.py
-"""会话上下文存储测试"""
+"""
+测试会话上下文存储测试
+"""
 
 import pytest
 from utils.state import conversation_store

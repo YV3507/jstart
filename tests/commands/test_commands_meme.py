@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/commands/test_commands_meme.py
 """
 测试 commands/meme_user.py 和 commands/meme_admin.py 的核心业务逻辑。
 

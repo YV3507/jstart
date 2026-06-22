@@ -1,3 +1,4 @@
+# handlers/collector.py
 """
 表情包自动收集处理器。
 

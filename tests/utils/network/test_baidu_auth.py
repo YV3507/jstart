@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/network/test_baidu_auth.py
-"""百度 Token 管理器测试 — mock httpx 调用，不依赖网络"""
+"""
+百度 Token 管理器测试 — mock httpx 调用，不依赖网络
+"""
 
 import sys
 import time

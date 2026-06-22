@@ -1,3 +1,4 @@
+# core/event_bindings.py
 """
 NoneBot 事件绑定层 — 项目中唯一直接导入 nonebot 的地方。
 
@@ -32,6 +33,7 @@ from commands.others_admin import (
     handle_hot_reload,
     handle_reload_config,
 )
+from commands.actions import handle_poke
 
 # handlers
 from handlers.collector import handle_collect_meme
@@ -57,6 +59,9 @@ dispatcher.register_command("删除表情", handle_delete_meme,
 dispatcher.register_command("发", handle_send_meme,
                             aliases={"发送", "表情", "随机表情", "发个表情", "说"},
                             priority=10, block=True)
+
+# ── 用户动作命令（actions） ──
+dispatcher.register_command("戳", handle_poke, priority=10, block=True)
 
 # ── 管理员系统命令（others_admin） ──
 dispatcher.register_command("测试", handle_test, priority=5, block=True)

@@ -1,5 +1,7 @@
+#!/usr/bin/env python3
 # tests/pipeline/steps/test_reply_generation.py
-"""回复生成步骤测试 — 测试纯函数及 mock 化后的核心逻辑
+"""
+复议生成步骤测试 — 测试纯函数及 mock 化后的核心逻辑
 
 跨平台兼容：
   - 所有外部依赖（llm_service, agent_service, 配置文件等）均通过 mock 提供
@@ -135,11 +137,13 @@ class TestMsgKey(unittest.TestCase):
         self.assertLess(len(key), 150)
 
 
-class TestBuildAgentMessages(unittest.TestCase):
+class TestBuildAgentMessages(unittest.IsolatedAsyncioTestCase):
     """测试 _build_agent_messages 消息序列构建"""
 
-    def test_basic_structure(self):
+    async def test_basic_structure(self):
         from pipeline.steps.reply_generation import _build_agent_messages
+        from unittest.mock import AsyncMock
+
         system_prompt = "你是助手"
         memory_msgs = [{"role": "assistant", "name": "historical_context", "content": "记忆"}]
         context_msgs = [
@@ -147,9 +151,14 @@ class TestBuildAgentMessages(unittest.TestCase):
         ]
         user_msg = {"role": "user", "name": "user1", "content": "你好"}
 
-        result = _build_agent_messages(
-            system_prompt, memory_msgs, context_msgs, user_msg, "conv_test"
-        )
+        with patch("pipeline.steps.reply_generation.get_agent_history", new_callable=AsyncMock) as mock_history, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []
+            mock_history.return_value = []
+
+            result = await _build_agent_messages(
+                system_prompt, memory_msgs, context_msgs, user_msg, "conv_test"
+            )
 
         # 顺序: system → memory → compressed → history → user
         self.assertEqual(result[0]["role"], "system")
@@ -157,9 +166,9 @@ class TestBuildAgentMessages(unittest.TestCase):
         # 最后一条是当前用户消息
         self.assertEqual(result[-1], user_msg)
 
-    def test_with_agent_history(self):
+    async def test_with_agent_history(self):
         from pipeline.steps.reply_generation import _build_agent_messages
-        from unittest.mock import patch
+        from unittest.mock import AsyncMock, patch
 
         system_prompt = "你是助手"
         memory_msgs = []
@@ -168,15 +177,15 @@ class TestBuildAgentMessages(unittest.TestCase):
         ]
         user_msg = {"role": "user", "name": "u1", "content": "继续"}
 
-        with patch("pipeline.steps.reply_generation.get_agent_history") as mock_history, \
-             patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            mock_ctx.return_value = {}  # 没有压缩摘要
+        with patch("pipeline.steps.reply_generation.get_agent_history", new_callable=AsyncMock) as mock_history, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []  # 没有压缩摘要
             mock_history.return_value = [
                 {"role": "user", "content": "之前对话"},
                 {"role": "assistant", "content": "之前回复"},
             ]
 
-            result = _build_agent_messages(
+            result = await _build_agent_messages(
                 system_prompt, memory_msgs, context_msgs, user_msg, "conv_test"
             )
 
@@ -185,24 +194,21 @@ class TestBuildAgentMessages(unittest.TestCase):
         self.assertEqual(result[0]["role"], "system")
         self.assertEqual(len(result), 5)  # system + 2 history + 1 new_msg + user
 
-    def test_with_compressed_summary(self):
+    async def test_with_compressed_summary(self):
         from pipeline.steps.reply_generation import _build_agent_messages
-        from unittest.mock import patch
+        from unittest.mock import AsyncMock, patch
 
         system_prompt = "你是助手"
         memory_msgs = []
         context_msgs = [{"role": "user", "content": "hi", "name": "u1"}]
         user_msg = {"role": "user", "name": "u1", "content": "继续"}
 
-        with patch("pipeline.steps.reply_generation.get_agent_history") as mock_history, \
-             patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            # _get_conversation_context() 返回 {conversation_id: data} 映射表
-            mock_ctx.return_value = {
-                "conv_test": {"compressed_session": [{"role": "assistant", "content": "之前的摘要"}]}
-            }
+        with patch("pipeline.steps.reply_generation.get_agent_history", new_callable=AsyncMock) as mock_history, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = [{"role": "assistant", "content": "之前的摘要"}]
             mock_history.return_value = []
 
-            result = _build_agent_messages(
+            result = await _build_agent_messages(
                 system_prompt, memory_msgs, context_msgs, user_msg, "conv_test"
             )
 
@@ -220,8 +226,8 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
         ctx = _make_ctx()
         ctx.llm_service.call = AsyncMock(return_value="你好，测试回复")
 
-        with patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            mock_ctx.return_value = {}
+        with patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []
             result = await _direct_reply(
                 ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, 0
             )
@@ -233,8 +239,8 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
         ctx = _make_ctx()
         ctx.llm_service = None
 
-        with patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            mock_ctx.return_value = {}
+        with patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []
             result = await _direct_reply(
                 ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, 0
             )
@@ -246,8 +252,8 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
         ctx = _make_ctx()
         ctx.llm_service.call = AsyncMock(return_value="")
 
-        with patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            mock_ctx.return_value = {}
+        with patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []
             result = await _direct_reply(
                 ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, 0
             )
@@ -260,8 +266,8 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
         call_mock = AsyncMock(return_value="推理回复")
         ctx.llm_service.call = call_mock
 
-        with patch("pipeline.steps.reply_generation._get_conversation_context") as mock_ctx:
-            mock_ctx.return_value = {}
+        with patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
+            mock_compressed.return_value = []
             await _direct_reply(
                 ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, 1
             )
@@ -280,14 +286,14 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
 
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
-             patch("pipeline.steps.reply_generation._get_conversation_context") as mock_conv_ctx, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
              patch("config.prompts.setup_default_sections"), \
              patch("config.prompts.get_prompt_registry") as mock_registry, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 
             mock_get_ctx.return_value = []
             mock_retrieve.return_value = []
-            mock_conv_ctx.return_value = {}
+            mock_compressed.return_value = []
             mock_registry.return_value.section_count = 5
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
             mock_md.side_effect = lambda x: x
@@ -303,7 +309,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
 
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
-             patch("pipeline.steps.reply_generation._get_conversation_context") as mock_conv_ctx, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
              patch("config.prompts.setup_default_sections"), \
              patch("config.prompts.get_prompt_registry") as mock_registry, \
              patch("core.services.agent.agent_service") as mock_agent, \
@@ -311,7 +317,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
 
             mock_get_ctx.return_value = []
             mock_retrieve.return_value = []
-            mock_conv_ctx.return_value = {}
+            mock_compressed.return_value = []
             mock_registry.return_value.section_count = 5
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
             mock_agent.run = AsyncMock(return_value="Agent回复内容")
@@ -329,7 +335,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
 
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
-             patch("pipeline.steps.reply_generation._get_conversation_context") as mock_conv_ctx, \
+             patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
              patch("config.prompts.setup_default_sections"), \
              patch("config.prompts.get_prompt_registry") as mock_registry, \
              patch("core.services.agent.agent_service") as mock_agent, \
@@ -337,7 +343,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
 
             mock_get_ctx.return_value = []
             mock_retrieve.return_value = []
-            mock_conv_ctx.return_value = {}
+            mock_compressed.return_value = []
             mock_registry.return_value.section_count = 5
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
             mock_agent.run = AsyncMock(side_effect=Exception("agent error"))

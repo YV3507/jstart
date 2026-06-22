@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_auto_blacklist.py
+# tests/utils/test_auto_blacklist.py
 """
 自动黑名单模块全量测试
 

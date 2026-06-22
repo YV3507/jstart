@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/memory/test_file_personality.py
-"""人格文件生成与实体提取测试"""
+"""
+人格文件生成与实体提取测试
+"""
 
 import sys
 import unittest

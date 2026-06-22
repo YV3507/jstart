@@ -352,9 +352,38 @@ def _get_agent_history_max_msgs() -> int:
     return ContextManagerConfig.from_global().agent_history_max_msgs
 
 
-def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
+async def get_compressed_session(conversation_id: str) -> list:
+    """
+    获取会话的压缩摘要消息列表。
+
+    在 context_lock 保护下读取，与 update_context 的写路径使用相同锁层级，
+    防止读取过程中被 clear_conversation_context 并发删除。
+
+    Args:
+        conversation_id: 会话 ID
+
+    Returns:
+        压缩摘要消息列表（可能为空）
+    """
+    async with context_lock:
+        ctx = conversation_context.get(conversation_id)
+        if ctx is None:
+            return []
+        # 浅复制：返回的快照不受并发修改影响
+        return list(ctx.get("compressed_session", []))
+
+
+async def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
     """
     获取会话的 Agent 消息历史（不含 system prompt）。
+
+    在 _get_history_lock（per-conversation 锁）保护下读取，
+    与 commit_agent_history() 的写路径使用同一锁，实现双向锁保护。
+
+    使用 per-conversation 锁而非全局 context_lock 的原因：
+      - 不同会话的读操作互不阻塞，提高并发度
+      - 与写路径 (commit_agent_history) 锁对称，消除读-写竞态窗口
+      - 配合 .get() 防御，即使并发删除 entry 也不会崩溃
 
     用于在下一次 Agent 调用时重建消息前缀，确保 Provider 前缀缓存命中。
 
@@ -364,10 +393,12 @@ def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
     Returns:
         Agent 历史消息列表
     """
-    ctx = conversation_context.get(conversation_id)
-    if ctx is None:
-        return []
-    return ctx.get("agent_history", [])
+    async with _get_history_lock(conversation_id):
+        ctx = conversation_context.get(conversation_id)
+        if ctx is None:
+            return []
+        # 浅复制：返回的快照不受并发 append 影响
+        return list(ctx.get("agent_history", []))
 
 
 async def set_agent_history(conversation_id: str, messages: List[Dict[str, Any]]) -> None:
@@ -499,13 +530,15 @@ async def commit_agent_history(conversation_id: str, pending_messages: List[Dict
 
     max_msgs = _get_agent_history_max_msgs()
     async with _get_history_lock(conversation_id):
-        if conversation_id not in conversation_context:
+        # 使用 .get() 而非下标：clear_conversation_context 可能在 in 检查后删除 entry
+        ctx = conversation_context.get(conversation_id)
+        if ctx is None:
             return
-        current = conversation_context[conversation_id].get("agent_history", [])
+        current = ctx.get("agent_history", [])
         updated = current + list(pending_messages)
         if len(updated) > max_msgs:
             updated = updated[-max_msgs:]
-        conversation_context[conversation_id]["agent_history"] = updated
+        ctx["agent_history"] = updated
 
 
 __all__ = [
@@ -517,6 +550,7 @@ __all__ = [
     "clear_conversation_context",
     "clear_compressed_session",
     "get_agent_history",
+    "get_compressed_session",
     "set_agent_history",
     "commit_agent_history",
 ]

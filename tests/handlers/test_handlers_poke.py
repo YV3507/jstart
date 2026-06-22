@@ -1,4 +1,5 @@
-# tests/test_handlers_poke.py
+#!/usr/bin/env python3
+# tests/handlers/test_handlers_poke.py
 """
 测试 handlers/poke.py 的戳一戳处理逻辑。
 

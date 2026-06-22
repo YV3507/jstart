@@ -1,3 +1,4 @@
+# utils/infra/token_counter.py
 """
 本地 token 估算工具
 

@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING, List, Tuple, Optional, Dict, Any
 from openai import OpenAIError
 
 from utils.infra.logger import logger
-from pipeline.manager import get_context_messages, get_agent_history
-from utils.state.conversation_store import get_context as _get_conversation_context
+from pipeline.manager import get_context_messages, get_agent_history, get_compressed_session
 from utils.infra.errors import RateLimitExceeded
 from utils.text.text_utils import markdown_to_text
 from utils.text.mermaid_renderer import process_mermaid_blocks, mermaid_tags_to_code
@@ -90,7 +89,21 @@ async def generate_reply(
 
 
 async def _build_memory_messages(ctx: "MessageContext", long_term_memories: List[str]) -> list:
-    """构建记忆相关的辅助消息。"""
+    """构建记忆相关的辅助消息，作为 system prompt 后的上下文注入。
+
+    构建两类辅助消息：
+      1. 【历史背景参考】— 长期记忆检索结果，每条截断至 300 字符
+      2. 【长期记忆人格参考】— 用户人格设定（如 core_facts.md），需后端 supports_personality
+
+    截断策略：保留头部 200 字符 + 尾部 100 字符，中间以 …… 替代。
+
+    Args:
+        ctx: 消息处理上下文
+        long_term_memories: 从长期记忆检索到的相关文本列表
+
+    Returns:
+        辅助消息列表，每条为 {"role": "assistant", "name": "...", "content": "..."} 格式
+    """
     memory_messages = []
     if long_term_memories:
         truncated_memories = []
@@ -127,9 +140,17 @@ async def _build_memory_messages(ctx: "MessageContext", long_term_memories: List
 
 def _build_user_message(ctx: "MessageContext") -> dict:
     """
-    构造用户消息。
-    多模态模式下将图片以 base64 形式嵌入，
-    纯文本模式下直接使用 final_text。
+    构造用户消息字典。
+
+    根据是否启用多模态视觉（enable_vision）决定消息格式：
+      - 多模态模式：content 为 text + image_url 数组，图片以 base64 内嵌
+      - 纯文本模式：content 为 final_text 字符串
+
+    Args:
+        ctx: 消息处理上下文
+
+    Returns:
+        用户消息字典，格式为 {"role": "user", "name": str, "content": str | list}
     """
     if ctx._cfg.enable_vision and ctx.images_data:
         content_parts = []
@@ -148,7 +169,7 @@ def _build_user_message(ctx: "MessageContext") -> dict:
         return {"role": "user", "name": ctx.user_name, "content": ctx.final_text}
 
 
-def _build_agent_messages(
+async def _build_agent_messages(
     system_prompt: str,
     memory_messages: list,
     context_messages: list,
@@ -177,13 +198,12 @@ def _build_agent_messages(
     agent_messages.extend(memory_messages)
 
     # 3. 压缩摘要（P0: 从会话上下文读取）
-    ctx_data = _get_conversation_context().get(conversation_id)
-    if ctx_data:
-        compressed = ctx_data.get("compressed_session", [])
+    compressed = await get_compressed_session(conversation_id)
+    if compressed:
         agent_messages.extend(compressed)
 
     # 4. Agent 历史（不含 system）
-    agent_history = get_agent_history(conversation_id)
+    agent_history = await get_agent_history(conversation_id)
     if agent_history:
         agent_messages.extend(agent_history)
         # 补充未在历史中的新消息
@@ -206,7 +226,17 @@ def _build_agent_messages(
 
 
 def _msg_key(msg: dict) -> str:
-    """生成消息的唯一键，用于去重"""
+    """生成消息的唯一键，用于在 Agent 历史中去重。
+
+    以 role + name + content 前 100 字符的拼接作为唯一标识，
+    避免同一内容的消息在上下文切换时被重复追加。
+
+    Args:
+        msg: 消息字典，包含 role / content / name 等字段
+
+    Returns:
+        去重标识字符串
+    """
     role = msg.get("role", "")
     content = msg.get("content", "")
     name = msg.get("name", "")
@@ -227,7 +257,7 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
     from core.services.agent import agent_service
 
     # P0: 消息序列稳定化 — 按 [system][memory][compressed][history][user] 顺序构建
-    agent_messages = _build_agent_messages(
+    agent_messages = await _build_agent_messages(
         system_prompt, memory_messages, context_messages, user_msg, ctx.conversation_id
     )
 
@@ -260,9 +290,8 @@ async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, u
     current_messages.extend(memory_messages)
 
     # P0: 插入压缩摘要（如有）
-    ctx_data = _get_conversation_context().get(ctx.conversation_id)
-    if ctx_data:
-        compressed = ctx_data.get("compressed_session", [])
+    compressed = await get_compressed_session(ctx.conversation_id)
+    if compressed:
         current_messages.extend(compressed)
 
     for msg in context_messages:

@@ -1,4 +1,5 @@
-# tests/test_agent_service.py
+#!/usr/bin/env python3
+# tests/core/test_agent_service.py
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch

@@ -38,11 +38,16 @@ async def is_context_safe(
     if not cfg.enable_context_security_scan:
         return True, ""
 
+    # ── Phase 1: 锁内读取消息快照 + scan_count ──
     async with context_lock:
         if conversation_id not in conversation_context:
             return True, ""
-        messages = conversation_context[conversation_id]["messages"]
+        ctx = conversation_context[conversation_id]
+        # 浅复制：列表本身是新的，内部的 dict 不会被并发修改（store_memories 只 append 新 dict）
+        messages = list(ctx["messages"])
+        scan_count = ctx.get("scan_count", 0)
 
+    # ── 锁外处理：纯内存操作，不阻塞其他会话 ──
     user_messages = [m["content"] for m in messages if m["role"] == "user"]
     if current_user_message:
         user_messages.append(current_user_message)
@@ -51,16 +56,15 @@ async def is_context_safe(
         return True, ""
 
     if check_interval > 0:
-        scan_count = conversation_context[conversation_id].get("scan_count", 0)
         if len(user_messages) - scan_count < check_interval:
             return True, "未达到扫描间隔"
-        conversation_context[conversation_id]["scan_count"] = len(user_messages)
 
     recent_messages = user_messages[-cfg.context_security_scan_message_count:]
     messages_text = "\n".join(f"{i+1}. {msg}" for i, msg in enumerate(recent_messages))
 
     prompt = cfg.context_security_scan_prompt.format(messages=messages_text)
 
+    # ── LLM 调用（锁外，不阻塞全局） ──
     try:
         result = await llm_service.call(
             model=cfg.context_security_scan_model,
@@ -68,12 +72,19 @@ async def is_context_safe(
             temperature=0.0,
             timeout=5,
         )
-        if "1" in result.strip():
-            return False, "检测到多轮语义安全风险"
-        return True, ""
     except Exception as e:
         logger.error(f"上下文安全扫描异常: {e}")
         return True, ""
+
+    # ── Phase 2: 锁内写入 scan_count（仅若 entry 仍然存在） ──
+    if check_interval > 0:
+        async with context_lock:
+            if conversation_id in conversation_context:
+                conversation_context[conversation_id]["scan_count"] = len(user_messages)
+
+    if "1" in result.strip():
+        return False, "检测到多轮语义安全风险"
+    return True, ""
 
 
 async def handle_context_security_breach(
@@ -107,11 +118,17 @@ async def handle_context_security_breach(
 
     action = getattr(cfg, "context_security_action", "block")
     if action == "reset":
-        from .manager import conversation_context, context_lock, clear_compressed_session
+        from .manager import (
+            conversation_context, context_lock,
+            clear_compressed_session, _get_history_lock,
+        )
+        # 在全局锁 + per-conversation 锁保护下清理并删除 entry，
+        # 防止与 commit_agent_history 并发写 agent_history 后 entry 被删除导致数据丢失。
         async with context_lock:
-            if conversation_id in conversation_context:
-                del conversation_context[conversation_id]
-        clear_compressed_session(conversation_id)
+            async with _get_history_lock(conversation_id):
+                clear_compressed_session(conversation_id)
+                if conversation_id in conversation_context:
+                    del conversation_context[conversation_id]
         reject_msg = getattr(cfg, "context_security_reject_message", "")
         if reject_msg:
             await finish_func(reject_msg)

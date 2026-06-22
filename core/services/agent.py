@@ -1,5 +1,31 @@
 # core/services/agent.py
-"""Agent 服务，负责处理工具调用循环"""
+"""
+Agent 服务 — 工具调用循环与多步推理引擎。
+
+职责：
+  在 LLM 对话基础上附加工具调用能力，使机器人能够自主执行联网搜索、
+  知识库查询、记忆检索等操作以回答用户问题。
+
+核心循环（agent_run_loop）：
+  1. LLM 生成回复（可能含 tool_calls 请求）
+  2. 若有工具调用 → 执行工具 → 将结果追加到消息序列 → 跳回步骤 1
+  3. 若无工具调用 → 返回最终回复文本
+
+功能特性：
+  - 工具注册：通过 ToolRegistry 管理所有可用工具，按需启用/禁用
+  - 水位检测：监控上下文 token 使用量，黄色水位回收工具对，红色水位自动压缩
+  - 结果卸载：工具返回结果过长时自动裁剪（LLM 已读确认）
+  - 缓存预热：对工具调用回复做预填充，提高 LLM 缓存命中率
+  - 并发安全：Agent 历史采用延迟提交（本地副本 + per-conversation 锁 append）
+
+关联文档：
+  - 工具系统基类：core/tools/base.py
+  - Agent 压缩逻辑：core/services/agent_compaction.py
+  - Agent 配置：config/fields/llm.py（AGENT_* 系列）
+  - RTK 裁剪：core/tools/rtk_filter.py
+"""
+
+from __future__ import annotations
 import json
 import asyncio
 from pathlib import Path  # noqa: F401 — 保留引自用测试 patch('core.services.agent.Path.cwd', ...)
@@ -19,6 +45,23 @@ from utils.state.cache_usage import tracker as _cache_tracker
 from utils.state import compaction as _compaction
 from .agent_compaction import AgentCompactionMixin
 
+# ── 全局工具注册表 ──────────────────────────────────────────────
+# 内置 6 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
+#   - enable_rtk: bool          — 是否启用 RTK 实时冗余裁剪（工具输出过长时自动压缩）
+#   - output_filter: callable   — RTK 裁剪函数，接受 str 返回 (str, saved_chars)
+#   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
+#   - warm_cache: bool          — 是否支持缓存预热（Agent 在工具结果注入量大时预填充 LLM 缓存）
+#
+# 工具的启用/禁用由 ToolConfig 控制（config/fields/llm.py 的 TOOL_ENABLE_* 系列），
+# 在 get_tools() 中根据配置过滤返回。新增工具只需在此注册 + 在 ToolConfig 加开关。
+#
+# 当前注册的工具列表：
+#   SearchMemoryTool  — 语义检索长期记忆（需 conversation_id）
+#   WebSearchTool     — 联网搜索（阿里云 IQS / Brave / Tavily 多供应商）
+#   OniWikiTool       — 缺氧 Wiki 知识库查询（通过 MediaWiki API）
+#   OniRagSearchTool  — 缺氧 RAG 检索增强查询（结合向量库）
+#   FetchUrlTool      — 通用 URL 内容获取
+#   SystemTimeTool    — 获取当前系统时间（零外部依赖）
 _tool_registry = ToolRegistry()
 _tool_registry.register(SearchMemoryTool())
 _tool_registry.register(WebSearchTool())

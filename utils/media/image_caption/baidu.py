@@ -8,7 +8,7 @@ from utils.throttle import common_retry_with_5xx
 
 
 class BaiduImageCaptionService(ImageCaptionService):
-    def __init__(self, api_key: str, secret_key: str, timeout: int = 15, poll_interval: float = 0.5):
+    def __init__(self, api_key: str, secret_key: str, timeout: float = 15, poll_interval: float = 0.5):
         self.api_key = api_key
         self.secret_key = secret_key
         self.timeout = timeout

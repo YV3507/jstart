@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_decorators.py
-"""权限检查纯函数测试"""
+"""
+测试权限检查纯函数测试
+"""
 
 import sys
 import unittest

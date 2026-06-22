@@ -1,13 +1,19 @@
+# utils/state/cache_cleaners.py
 """
-全局缓存清理器注册表
+全局缓存清理器注册表（数据层）。
 
 职责：
-  管理所有需要在热重载时清理的全局缓存/状态。
-  各缓存模块在初始化时注册清理回调，热重载时统一调用。
+  管理 cleaners 列表（模块级可变状态），提供 register / clear_all / reset 基础操作。
+  不包含日志或其他业务逻辑——日志层由 utils.infra.cache_registry 提供。
+
+与 utils.infra.cache_registry 的分工：
+  - cache_cleaners.py：**数据层** — 仅维护 cleaners 列表，提供纯操作接口
+  - cache_registry.py：**API 层** — 对外暴露 register_cache_cleaner() / clear_all_caches()，
+    在 cache_cleaners 的操作之上添加日志记录
+  - 新模块应通过 cache_registry 注册清理器，而非直接操作此模块
 
 用法：
     from utils.state.cache_cleaners import register, clear_all
-
     register(my_cleaner)
     clear_all()
 """

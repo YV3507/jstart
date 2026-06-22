@@ -1,3 +1,4 @@
+# bot.py
 """
 Jstart 机器人主入口
 

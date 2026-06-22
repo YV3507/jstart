@@ -1,3 +1,4 @@
+# config/__init__.py
 """
 Jstart 全局默认配置文件
 所有运行参数均在此定义，可通过同级 `.env` 文件或 WebUI 进行覆盖。

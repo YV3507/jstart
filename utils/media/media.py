@@ -43,6 +43,12 @@ def _get_ocr_semaphore() -> asyncio.Semaphore:
 
 
 def _reset_media_semaphores():
+    """
+    重置并发控制信号量（热重载时调用）。
+
+    旧信号量未释放完时不阻塞，由 GC 回收；新任务使用新信号量。
+    短暂窗口期实际并发可能略超预期，但安全且不影响正确性。
+    """
     global _DOWNLOAD_SEMAPHORE, _OCR_SEMAPHORE
     old_dl = _DOWNLOAD_SEMAPHORE
     old_ocr = _OCR_SEMAPHORE
@@ -60,6 +66,16 @@ register_cache_cleaner(_reset_media_semaphores)
 # ==================== 图片下载 ====================
 @common_retry
 async def download_image(url: str, timeout: float = 10.0) -> Optional[bytes]:
+    """
+    下载图片二进制数据（自动重试）。
+
+    Args:
+        url: 图片 URL
+        timeout: 请求超时秒数
+
+    Returns:
+        图片二进制内容，失败时返回 None
+    """
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.get(url)
@@ -75,6 +91,18 @@ async def _download_with_semaphore(url: str) -> Optional[bytes]:
         return await download_image(url)
 
 async def extract_images_from_event(event: MessageEvent) -> List[bytes]:
+    """
+    从 OneBot MessageEvent 中提取所有图片并下载。
+
+    支持 url 字段和 file 字段两种图片寻址方式。
+    并发下载受 IMAGE_DOWNLOAD_CONCURRENCY 限制。
+
+    Args:
+        event: OneBot V11 MessageEvent
+
+    Returns:
+        下载成功的图片二进制数据列表
+    """
     tasks = []
     for seg in event.get_message():
         if seg.type == "image":

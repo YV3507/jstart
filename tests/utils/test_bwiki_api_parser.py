@@ -1,4 +1,8 @@
-# tests/test_bwiki_api_parser.py
+#!/usr/bin/env python3
+# tests/utils/test_bwiki_api_parser.py
+"""
+测试 bwiki_api_parser.py 中的函数
+"""
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch

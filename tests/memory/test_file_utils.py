@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/memory/test_file_utils.py
-"""文件记忆通用工具函数测试"""
+"""
+文件记忆通用工具函数测试
+"""  
 
 import pytest
 from memory.file_utils import (

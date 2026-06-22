@@ -1,4 +1,22 @@
 # core/tools/search_memory.py
+"""
+长期记忆检索工具 — SearchMemoryTool。
+
+职责：
+  允许 Agent 在对话中检索长期记忆中的相关信息。
+  支持按会话限定检索和跨会话全局检索两种模式。
+
+检索策略：
+  1. 精确实体检索（如有 entity 参数）：通过实体关系图谱精确匹配
+  2. 语义检索（无 entity）：使用 adaptive_search 根据问题复杂度动态调整 top_k
+  3. 结果混合去重：合并实体检索和语义检索的结果，按添加先后去重
+
+关联文档：
+  - 工具基类：core/tools/base.py
+  - 记忆服务：core/services/memory.py
+  - RTK 裁剪：core/tools/rtk_filter.py
+"""
+
 import json
 from typing import Dict, Any, Optional
 from core.tools.base import BaseTool
@@ -11,6 +29,12 @@ def _get_cfg() -> ToolConfig:
     return ToolConfig.from_global()
 
 class SearchMemoryTool(BaseTool):
+    """长期记忆检索工具。
+
+    允许 Agent 在对话中检索相关记忆，支持按会话限定和跨会话全局检索。
+    也可通过 entity 参数进行精确实体知识检索。
+    """
+
     name = "search_memory"
     description = "从长期记忆中检索与问题相关的信息，包括文本和图片描述。当需要回忆之前的内容时使用。支持跨会话检索（global_search=True）和精确实体知识检索（entity参数）。"
     parameters = {

@@ -1,4 +1,5 @@
-# tests/test_actions_base.py
+#!/usr/bin/env python3
+# tests/commands/test_actions_base.py
 """
 测试 commands/actions_base.py 的协议无关业务逻辑。
 

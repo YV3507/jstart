@@ -1,4 +1,23 @@
 # webui/api/memory.py
+"""
+长期记忆管理 API — 会话列表 + 记忆时间线 + 搜索/编辑。
+
+职责：
+  提供长期记忆的可视化管理端点，支持：
+  - 列出所有会话
+  - 按会话查看记忆时间线（分页、降序）
+  - 全文搜索记忆内容
+  - 编辑/删除单条记忆
+
+依赖 MemoryService 且要求其实现 MemoryAdminService 接口。
+当前文件后端支持全部功能，ChromaDB 后端受限。
+
+关联文档：
+  - 记忆服务门面：core/services/memory.py
+  - 文件后端管理 Mixin：memory/file_admin.py
+  - 前端页面：webui-frontend/src/pages/MemoryManage/
+"""
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from typing import Optional
 from datetime import datetime, timezone

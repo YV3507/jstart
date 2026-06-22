@@ -1,4 +1,8 @@
-# tests/test_circuit_breaker.py
+#!/usr/bin/env python3
+# tests/utils/test_circuit_breaker.py
+"""
+测试断路器状态机
+"""
 import sys
 import time
 import unittest

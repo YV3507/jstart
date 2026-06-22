@@ -1,4 +1,24 @@
 # webui/server.py
+"""
+WebUI 管理面服务 — FastAPI 应用挂载与路径配置。
+
+职责：
+  将 FastAPI 子应用挂载到 NoneBot 驱动的 ASGI 服务器，提供：
+  - SPA 静态文件托管（需前置构建 webui-frontend/dist/）
+  - RESTful API 路由注册
+  - 统一 HTTP 异常处理（隐私安全，不泄露端点信息）
+  - CORS 中间件配置
+
+使用方式（由 Application 在启动时调用）：
+    from webui.server import mount_webui_app
+    mount_webui_app()
+
+关联文档：
+  - WebUI 前端架构：docs/webui-frontend.md
+  - 后端 API 路由一览：docs/webui-frontend.md#后端-api-路由一览
+  - 应用生命周期：core/application.py（mount_webui 阶段）
+"""
+
 from pathlib import Path
 from typing import Any, cast
 from fastapi import FastAPI, APIRouter

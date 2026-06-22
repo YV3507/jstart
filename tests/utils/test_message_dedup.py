@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_message_dedup.py
-"""消息去重状态测试"""
+"""
+测试消息去重状态模块
+"""
 
 import pytest
 from utils.state import message_dedup

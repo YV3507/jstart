@@ -1,4 +1,40 @@
 # core/tools/base.py
+"""
+Agent 工具系统基类。
+
+提供 Agent 工具的标准接口定义和注册机制。
+每个工具继承 BaseTool 并实现 execute() 方法，
+通过 ToolRegistry 注册后供 Agent 服务调用。
+
+设计原则：
+  - 单一职责：每个工具只做一件事（搜素/查询/抓取等）
+  - 可组合：Agent 根据问题复杂度动态选择工具组合
+  - RTK 内置：所有工具默认启用实时冗余裁剪（RTK）
+  - OpenAI 兼容：to_openai_function() 输出与 OpenAI 函数调用格式一致
+
+使用方式：
+    class MyTool(BaseTool):
+        name = "my_tool"
+        description = "我的自定义工具"
+        parameters = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "查询关键词"}
+            }
+        }
+
+        async def execute(self, query: str) -> str:
+            return f"查询结果: {query}"
+
+    registry = ToolRegistry()
+    registry.register(MyTool())
+
+关联文档：
+  - Agent 服务：core/services/agent.py
+  - 工具实现：core/tools/ 下各文件
+  - RTK 过滤：core/tools/rtk_filter.py
+"""
+
 from typing import Dict, Any, List, Optional, Tuple
 from abc import ABC, abstractmethod
 
@@ -6,7 +42,18 @@ from core.tools.rtk_filter import rtk_filter, estimate_tokens_saved
 
 
 class BaseTool(ABC):
-    """工具基类，每个工具需定义名称、描述和参数定义"""
+    """Agent 工具基类。
+
+    所有 Agent 工具必须继承此类并实现 execute() 方法。
+    每个工具封装一个独立的能力（如联网搜索、记忆检索、Wiki 查询等）。
+
+    Attributes:
+        name: 工具名称，用于 Agent 识别和工具注册
+        description: 工具功能描述，Agent 根据此描述决定是否使用该工具
+        parameters: OpenAI 风格的 JSON Schema 参数定义
+        requires_conversation_id: 是否需要会话 ID 参数（如记忆检索类工具）
+        enable_rtk: 是否启用实时冗余裁剪（默认开启）
+    """
     name: str
     description: str
     parameters: Dict[str, Any]
@@ -15,27 +62,46 @@ class BaseTool(ABC):
 
     @abstractmethod
     async def execute(self, **kwargs) -> str:
-        """执行工具，返回文本结果"""
+        """执行工具逻辑，返回文本结果。
+
+        子类需实现此方法，处理传入的参数并返回结果文本。
+        返回的文本会被 Agent 作为工具调用结果继续处理。
+
+        Args:
+            **kwargs: 根据 parameters 定义传入的关键字参数
+
+        Returns:
+            工具执行结果的文本描述
+        """
         pass
 
     def output_filter(self, result: str) -> Tuple[str, int]:
-        """
-        对工具输出进行实时冗余裁剪（RTK）。
+        """对工具输出进行实时冗余裁剪（RTK）。
 
         子类可覆盖此方法实现自定义过滤逻辑。
+        默认使用通用 RTK 过滤器去除不必要的冗余内容。
 
         Args:
-            result: 原始工具输出
+            result: 原始工具输出文本
 
         Returns:
             (过滤后的文本, 节省的字符数)
+            如果未启用 RTK 或结果为空，直接返回原结果。
         """
         if not self.enable_rtk or not result:
             return result, 0
         return rtk_filter(result)
 
     def to_openai_function(self) -> Dict[str, Any]:
-        """转换为 OpenAI 函数定义格式"""
+        """将工具定义转换为 OpenAI 函数调用格式。
+
+        用于兼容 OpenAI API 的函数调用（function calling）接口。
+        Agent 服务通过此格式将工具列表传给 LLM。
+
+        Returns:
+            OpenAI 函数定义字典，包含 type、function.name、
+            function.description、function.parameters 字段
+        """
         return {
             "type": "function",
             "function": {
@@ -45,19 +111,53 @@ class BaseTool(ABC):
             }
         }
 
+
 class ToolRegistry:
-    """工具注册表，管理所有可用工具"""
+    """Agent 工具注册表。
+
+    管理所有可用工具的注册、查询和格式转换。
+    Agent 服务在初始化时创建全局注册表并注册所有内置工具。
+
+    使用方式：
+        registry = ToolRegistry()
+        registry.register(WebSearchTool())
+        registry.register(SearchMemoryTool())
+        functions = registry.to_openai_functions()  # 获取 OpenAI 格式列表
+    """
+
     def __init__(self):
+        """初始化空的工具注册表。"""
         self._tools: Dict[str, BaseTool] = {}
 
     def register(self, tool: BaseTool):
+        """注册一个工具实例。
+
+        Args:
+            tool: 待注册的工具实例，其 name 属性作为注册 key
+        """
         self._tools[tool.name] = tool
 
     def get(self, name: str) -> Optional[BaseTool]:
+        """根据名称获取已注册的工具。
+
+        Args:
+            name: 工具名称
+
+        Returns:
+            工具实例，未找到时返回 None
+        """
         return self._tools.get(name)
 
     def list_tools(self) -> List[BaseTool]:
+        """返回所有已注册的工具列表。"""
         return list(self._tools.values())
 
     def to_openai_functions(self) -> List[Dict[str, Any]]:
+        """将所有已注册工具转换为 OpenAI 函数定义格式列表。
+
+        供 Agent 服务在调用 LLM 时传入 tools 参数。
+
+        Returns:
+            OpenAI 函数定义字典列表
+        """
         return [tool.to_openai_function() for tool in self._tools.values()]

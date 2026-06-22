@@ -1,3 +1,4 @@
+# utils/state/__init__.py
 """
 全局可变状态域 — 从 GlobalState 拆出的独立状态管理模块
 

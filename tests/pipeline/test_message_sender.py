@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_message_sender.py
+# tests/pipeline/test_message_sender.py
 """
 测试消息发送模块 (utils/context/message_sender.py)。
 

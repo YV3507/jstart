@@ -1,4 +1,17 @@
 # pipeline/steps/audit.py
+"""
+审核步骤 — 消息管线的第 7、10 步。
+
+职责：
+  - audit_input：对用户消息进行输入内容安全审核
+  - audit_output：对 LLM 生成的回复进行输出内容安全审核
+
+设计原则：
+  - 双层过滤：先通过本地黑名单快速拦截，再调用百度云 API 深度审核
+  - 安全降级：审核服务异常时不阻塞消息（通过配置控制）
+  - 可选配置：审核开关由 MessageContextConfig 的控制
+"""
+
 from typing import TYPE_CHECKING
 
 from utils.infra.logger import logger

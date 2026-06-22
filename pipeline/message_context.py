@@ -41,6 +41,7 @@ MessageContext 保留为轻量编排器，负责：
   避免同一会话的并发消息相互覆盖 agent_history。
 """
 
+import asyncio
 from typing import (
     Tuple, Optional, List, Dict, Any,
     Callable, Awaitable, TYPE_CHECKING,
@@ -108,6 +109,7 @@ class MessageContext:
 
         self._is_rate_limited = False
         self._cleanup_tasks: List[Callable[[], Awaitable[None]]] = []
+        self._enhance_task: Optional[asyncio.Task] = None
 
     @classmethod
     def from_base(
@@ -129,6 +131,7 @@ class MessageContext:
         ctx._image_caption_service = None
         ctx._is_rate_limited = False
         ctx._cleanup_tasks = []
+        ctx._enhance_task = None
         return ctx
 
     # ── 数据属性委托 ──────────────────────────────────────────────
@@ -252,7 +255,11 @@ class MessageContext:
           - 逆序执行（后注册的先清理），避免依赖顺序问题
           - 单个清理失败不阻断后续清理
           - 幂等：多次调用仅首次生效
+          - 同时清理 _enhance_task 后台任务（早期返回路径泄漏防护）
         """
+        # 清理 _enhance_task：若 initialize 后未走到 build_final_text 就异常退出
+        self._cancel_enhance_task()
+
         if not self._cleanup_tasks:
             self._is_rate_limited = False
             return
@@ -269,6 +276,20 @@ class MessageContext:
             logger.warning(
                 f"管线回滚完成，{len(errors)} 个清理任务出错: {errors}"
             )
+
+    def _cancel_enhance_task(self) -> None:
+        """取消未完成的引用/转发解析后台任务。
+
+        在 handler 早期返回路径（权限/限流/审核不通过）或 rollback 时调用，
+        避免 _enhance_task 在 MessageContext 被 GC 后仍在后台运行。
+
+        注意：无论任务是否已完成，均将 _enhance_task 置为 None，
+        使状态机状态更清晰可预测。
+        """
+        task = getattr(self, '_enhance_task', None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._enhance_task = None
 
     # ── 服务惰性获取 ──────────────────────────────────────────────
     @property
@@ -328,26 +349,34 @@ class MessageContext:
                 self.bot_nickname = "QQ用户"
 
         if self._cfg.enable_reply_context or self._cfg.enable_forward_context:
+            self._enhance_task = asyncio.create_task(self._do_enhance_message())
+        return True
+
+    async def _do_enhance_message(self) -> None:
+        """后台任务：解析引用/转发消息。"""
+        try:
             if self._is_protocol_mode:
                 if self.data.original_event is not None and self.data.original_bot is not None:
-                    try:
-                        self.user_text = await get_enhanced_user_message(
-                            self.data.original_event, self.data.original_bot, self.raw_text
-                        )
-                    except Exception as e:
-                        logger.error(f"解析引用/转发消息失败: {e}")
-                else:
-                    logger.debug("协议模式且无原始事件引用，跳过引用/转发解析")
+                    self.user_text = await get_enhanced_user_message(
+                        self.data.original_event, self.data.original_bot, self.raw_text
+                    )
             else:
                 assert self.bot is not None
                 assert self.event is not None
-                try:
-                    self.user_text = await get_enhanced_user_message(
-                        self.event, self.bot, self.raw_text
-                    )
-                except Exception as e:
-                    logger.error(f"解析引用/转发消息失败: {e}")
-        return True
+                self.user_text = await get_enhanced_user_message(
+                    self.event, self.bot, self.raw_text
+                )
+        except Exception as e:
+            logger.error(f"解析引用/转发消息失败: {e}")
+            # user_text 保持为 raw_text（MessageContextData 初始化时已设）
+
+    async def ensure_enhanced_message(self) -> None:
+        """确保引用/转发消息解析完成（消费方在需要前调用）。"""
+        if self._enhance_task is not None:
+            try:
+                await self._enhance_task
+            except Exception:
+                pass  # 错误已在 _do_enhance_message 中记录
 
     # ── 步骤 2：权限检查 ──────────────────────────────────────────
     async def check_permission(self) -> bool:

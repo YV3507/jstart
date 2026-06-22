@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_meme_service.py
+# tests/core/test_meme_service.py
 """
 测试表情包服务 (core/services/meme.py) 数据库操作。
 

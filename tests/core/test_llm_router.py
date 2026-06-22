@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_llm_router.py
+# tests/core/test_llm_router.py
 """
 测试 LLM 自适应路由 (core/services/llm.py adaptive_router)
 

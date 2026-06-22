@@ -1,3 +1,4 @@
+# commands/meme_admin.py
 """
 表情包管理命令（管理员专用）。
 

@@ -254,30 +254,7 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 | `/etc/nginx/sites-available/jstart-webui` | Nginx 站点配置（静态文件 + API 代理 + SPA fallback） |
 | `/etc/nginx/sites-enabled/jstart-webui` | 指向 `sites-available/jstart-webui` 的软链接 |
 
-**配置模板** (`/etc/nginx/sites-available/jstart-webui`)：
-
-```nginx
-server {
-    listen 3000;
-    server_name _;
-
-    root /home/ecs-user/jstart/webui-frontend/dist;
-    index index.html;
-
-    # API 代理 — 将 /webui/api 请求转发到 NoneBot2 FastAPI
-    location /webui/api {
-        proxy_pass http://127.0.0.1:8080/webui/api;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    # SPA 路由回退 — 前端路由 (React Router) 由 index.html 接管
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
+配置模板详见 [`webui-frontend/`](file:///d:/jstart/webui-frontend/) 目录下的部署说明，或在 `docs/` 中搜索 Nginx 相关配置。
 
 启用：
 
@@ -353,16 +330,7 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ### 11.3 完整配置项
 
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `WECHAT_ENABLE` | `false` | 启用微信桥接（需重启） |
-| `WECHAT_ALLOW_USERS` | `""` | 微信用户白名单（逗号分隔） |
-| `WECHAT_RATE_LIMIT` | `10` | 消息频率限制（条/分钟） |
-| `WECHAT_FAKE_QQ_BASE` | `800000000` | 伪 QQ 号段基址 |
-| `WECHAT_DEGRADE_MODE` | `"normal"` | 降级模式：normal（完整）/ text_only（纯文本） |
-| `WECHAT_HEARTBEAT_INTERVAL` | `79200` | 心跳间隔（秒，22h），0=禁用 |
-| `WECHAT_HEARTBEAT_MESSAGE` | `".keepalive"` | 心跳保活消息内容 |
-| `WECHAT_MAX_NO_REPLY_HEARTBEATS` | `3` | 连续无回复心跳次数，超限后标记被动模式 |
+完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/message.py`](file:///d:/jstart/config/fields/message.py) 中的常量及其注释。
 
 ### 11.4 降级模式
 

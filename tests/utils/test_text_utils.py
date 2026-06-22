@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_text_utils.py
-"""文本工具纯函数测试"""
+"""
+测试文本工具纯函数模块
+"""
 
 import pytest
 from utils.text.text_utils import (

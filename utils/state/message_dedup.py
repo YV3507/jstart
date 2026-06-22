@@ -1,3 +1,4 @@
+# utils/state/message_dedup.py
 """
 消息去重 — 已处理消息 ID 缓存与活跃处理器计数
 

@@ -1,4 +1,28 @@
 # core/services/llm.py
+"""
+LLM 服务实现 — OpenAIService。
+
+职责：
+  封装 OpenAI 兼容的 LLM API 通信，提供对话调用、工具调用、自适应路由三类核心能力。
+
+核心能力：
+  1. call()             — 标准对话调用，支持任意兼容 OpenAI 接口的模型（DeepSeek / OpenAI / Azure）
+  2. call_with_tools()  — 带工具调用的对话，Agent 服务通过此方法与 LLM 交互
+  3. adaptive_router()  — 自适应路由评估，用低延迟模型快速分类消息复杂度和安全性
+
+设计原则：
+  - 配置驱动：所有参数（API Key / 模型名 / 超时）来自 LLMServiceConfig，启动时动态读取
+  - 限流保护：每次 API 调用前检查全局速率限制（check_global_rate_limit）
+  - 自动重试：通过 common_retry_with_5xx 装饰器对 5xx 错误自动重试
+  - 用量追踪：记录每轮调用的 token 消耗和缓存命中率（滑动窗口），用于告警和 Agent 水位检测
+
+关联文档：
+  - LLM 服务接口：base/interfaces.py
+  - 配置注入：base/configurable.py
+  - 缓存监控：utils/state/cache_usage.py
+  - Adaptive Router：config/fields/llm.py（ROUTING_* 系列配置）
+"""
+
 import re
 import asyncio
 import httpx
@@ -133,8 +157,21 @@ class OpenAIService(Configurable, LLMService):
 
     @common_retry_with_5xx
     async def call(self, messages: list, model: str, **kwargs) -> str:
-        """
-        调用 LLM 并返回回复内容，支持重试。
+        """调用 LLM 并返回回复内容，支持 5xx 自动重试。
+
+        在发送请求前检查全局速率限制，超限时直接抛 RateLimitExceeded 异常。
+
+        Args:
+            messages: OpenAI 格式的消息列表 [{"role": "user", "content": "..."}, ...]
+            model: 模型名称（如 "deepseek-v4-flash"）
+            **kwargs: 额外参数（temperature, max_tokens, response_format 等）
+
+        Returns:
+            模型生成的文本回复（去除首尾空白）
+
+        Raises:
+            RateLimitExceeded: 全局限流触发时
+            OpenAIError: API 调用失败或超时（由 common_retry_with_5xx 处理）
         """
         if not await check_global_rate_limit():
             raise RateLimitExceeded("全局 API 限流已达上限，请稍后再试")
@@ -155,8 +192,24 @@ class OpenAIService(Configurable, LLMService):
         model: Optional[str] = None,
         **kwargs
     ) -> Any:
-        """
-        带工具调用的 LLM 调用，支持重试。
+        """带工具调用的 LLM 调用，支持 5xx 自动重试。
+
+        Agent 服务通过此方法让 LLM 在对话中自主决定调用哪些工具。
+        模型返回的 ChatCompletionMessage 包含 tool_calls 属性，
+        调用方据此执行工具并将结果回传给 LLM。
+
+        Args:
+            messages: OpenAI 格式的消息列表（含系统提示和对话历史）
+            tools: OpenAI 格式的工具定义列表（由 ToolRegistry.to_openai_functions 生成）
+            model: 模型名称，默认使用 LLMServiceConfig.agent_tool_model
+            **kwargs: 额外参数
+
+        Returns:
+            ChatCompletionMessage 对象（含 tool_calls 或 content 属性）
+
+        Raises:
+            RateLimitExceeded: 全局限流触发时
+            OpenAIError: API 调用失败或超时
         """
         if not await check_global_rate_limit():
             raise RateLimitExceeded("全局 API 限流已达上限，请稍后再试")
@@ -173,8 +226,19 @@ class OpenAIService(Configurable, LLMService):
         
     @common_retry_with_5xx
     async def adaptive_router(self, query: str, send_func=None) -> tuple[int, bool]:
-        """
-        路由判断：返回 (复杂度等级, 是否注入)
+        """路由判断：评估用户消息的复杂度和安全性。
+
+        使用低延迟路由模型快速分类消息，决定后续处理路径：
+        - 复杂度 0-2：分别对应简单/中等/复杂对话
+        - 复杂度 3：检测到注入攻击
+
+        Args:
+            query: 用户消息文本
+            send_func: 可选，用于在路由过程中发送中间提示
+
+        Returns:
+            (复杂度等级, 是否为注入攻击)
+            复杂度：0=简单, 1=中等, 2=复杂；注入：True=检测到提示注入
         """
         cfg = self._get_cfg()
         if not cfg.enable_adaptive_routing:
@@ -212,6 +276,17 @@ async def _router_call_with_retry(
 ) -> Optional[str]:
     """
     调用路由模型，带回退重试。
+
+    重试策略：
+      - 最大重试次数由 cfg.routing_retries 控制（默认 3 次）
+      - 固定间隔 1s（比指数退避更适合低延迟路由判断场景）
+      - 仅对以下情况重试：超时(TimeoutError)、API 异常(Exception)、空内容
+      - 最终全部失败时返回 None，由调用方走降级策略（_router_handle_empty）
+
+    路由模型选取原则：
+      - 使用 cfg.routing_model（低延迟模型，如 deepseek-chat 的轻量版本）
+      - 区别于主对话模型（cfg.llm_model），确保路由判断不被主模型负载拖慢
+      - 极简 system prompt（_ROUTER_SYSTEM_PROMPT），只输出一个数字
 
     Returns:
         模型输出的文本内容，多次失败返回 None。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_webui_api.py
+# tests/webui/test_webui_api.py
 """
 测试 WebUI API 模块中的纯函数和逻辑。
 

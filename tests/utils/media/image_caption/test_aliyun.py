@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/media/image_caption/test_aliyun.py
-"""阿里云图像描述服务测试 — 完全 mock httpx 调用，不依赖网络"""
+"""
+阿里云图像描述服务测试 — 完全 mock httpx 调用，不依赖网络
+"""
 
 import sys
 import unittest

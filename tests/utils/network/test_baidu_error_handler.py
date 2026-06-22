@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/network/test_baidu_error_handler.py
-"""百度错误码处理模块测试 — 纯函数测试，无外部依赖"""
+"""
+百度错误码处理模块测试 — 纯函数测试，无外部依赖
+"""
 
 import sys
 import unittest

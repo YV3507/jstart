@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_cache_cleaners.py
-"""全局缓存清理器注册表测试"""
+"""
+测试缓存清理器注册表测试
+"""
 
 import pytest
 from utils.state import cache_cleaners

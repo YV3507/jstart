@@ -1,4 +1,5 @@
-# tests/test_wechat_adapter.py
+#!/usr/bin/env python3
+# tests/adapters/test_wechat_adapter.py
 """
 微信适配器（adapters/wechat/）测试套件
 
@@ -10,15 +11,6 @@
     is_passive, get_expired_users
   - adapters/wechat/event.py: wechat_message_to_base_event, set_bot_fake_qq,
     get_or_create_fake_qq（伪QQ映射）
-
-与旧版 wechat-bridge 测试的差异：
-  - degrade_rate_limiter 移入 WeChatBotAdapter._check_rate_limit，通过实例测试
-  - degrade_reply_text 改为 _degrade_reply 静态方法，always-strip 语义
-  - wechat_to_onebot 被 wechat_message_to_base_event 替代
-  - get_expired_users 签名变更（不再接受 send_func，改接受 max_no_reply / heartbeat_interval）
-
-运行方式：
-  python -m pytest tests/test_wechat_adapter.py -v
 """
 
 import sys

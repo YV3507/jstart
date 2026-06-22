@@ -20,6 +20,19 @@ class BWikiAPIError(Exception):
 
 
 async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+    """
+    通过 MediaWiki API 获取页面的 Wikitext 原始内容。
+
+    Args:
+        page_title: 页面标题（如 "隔热砖"）
+        site_url: bwiki 站点地址，默认缺氧 Wiki
+
+    Returns:
+        Wikitext 字符串，页面不存在时返回 None
+
+    Raises:
+        BWikiAPIError: API 请求失败（HTTP 错误、解析错误等）
+    """
     api_url = f"{site_url.rstrip('/')}/api.php"
     params = {
         "action": "query",
@@ -66,6 +79,16 @@ async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame
 
 
 async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+    """
+    通过 MediaWiki parse API 获取页面渲染后的 HTML。
+
+    Args:
+        page_title: 页面标题
+        site_url: bwiki 站点地址
+
+    Returns:
+        HTML 字符串，失败时返回 None
+    """
     api_url = f"{site_url.rstrip('/')}/api.php"
     params = {
         "action": "parse",
@@ -97,6 +120,17 @@ async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligam
 
 
 def extract_infobox_from_html(html: Optional[str]) -> Dict[str, str]:
+    """
+    从页面 HTML 中解析信息框（.infobox table）的结构化数据。
+
+    同时支持传统表格布局和 CSS Grid 布局的信息框。
+
+    Args:
+        html: 页面 HTML 字符串，可为 None
+
+    Returns:
+        {属性名: 属性值} 字典，无信息框时返回空字典
+    """
     if not html:
         return {}
     soup = BeautifulSoup(html, 'html.parser')
@@ -134,6 +168,18 @@ def extract_infobox_from_html(html: Optional[str]) -> Dict[str, str]:
 
 
 def extract_title_from_wikitext(wikitext: str, fallback_title: str = "") -> str:
+    """
+    从 Wikitext 中提取页面标题。
+
+    优先匹配一级标题（= 标题 =），其次匹配加粗文本（'''标题'''）。
+
+    Args:
+        wikitext: MediaWiki 原始文本
+        fallback_title: 未匹配到标题时的默认值
+
+    Returns:
+        提取到的标题字符串
+    """
     match = re.search(r'^\s*=\s*([^=]+?)\s*=\s*$', wikitext, re.MULTILINE)
     if match:
         return match.group(1).strip()
@@ -144,6 +190,19 @@ def extract_title_from_wikitext(wikitext: str, fallback_title: str = "") -> str:
 
 
 def extract_description(wikitext: str, max_length: int = 200) -> str:
+    """
+    从 Wikitext 中提取简短描述。
+
+    去除模板、注释、Wiki 链接格式后，取第一个句号/问号/感叹号前的文本。
+    适用于搜索结果摘要。
+
+    Args:
+        wikitext: MediaWiki 原始文本
+        max_length: 最大字符数，超长截断
+
+    Returns:
+        纯文本描述字符串
+    """
     text = re.sub(r'{{[^{}]*}}', '', wikitext)
     text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
     text = re.sub(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', r'\1', text)
@@ -161,6 +220,18 @@ def extract_description(wikitext: str, max_length: int = 200) -> str:
 
 
 def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
+    """
+    将 Wikitext 转换为可读纯文本。
+
+    处理：去除模板/注释/Wiki 链接/Wiki 加粗、章节标题标记化、列表转文本。
+
+    Args:
+        wikitext: MediaWiki 原始文本
+        max_length: 最大字符数，超长截断
+
+    Returns:
+        转换后的纯文本
+    """
     text = wikitext
     text = re.sub(r'{{[^{}]*}}', '', text)
     text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
@@ -181,6 +252,22 @@ def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
 
 
 async def parse_bwiki_page_by_api(page_title: str, site_url: str = "https://wiki.biligame.com/oni", max_length: int = 1500) -> str:
+    """
+    完整解析一个 bwiki 页面：获取 Wikitext + 信息框 HTML → 可读文本。
+
+    三步流程：
+      1. fetch_wikitext() 获取原始 Wikitext
+      2. fetch_page_html() + extract_infobox_from_html() 提取结构化属性
+      3. wikitext_to_plain_text() + infobox_text 拼接最终结果
+
+    Args:
+        page_title: 页面标题
+        site_url: bwiki 站点地址
+        max_length: 最终文本最大长度
+
+    Returns:
+        可读的页面内容字符串，失败时返回错误消息
+    """
     logger.info(f"[BWiki API] 开始解析页面: {page_title}")
     try:
         wikitext = await fetch_wikitext(page_title, site_url)
@@ -249,6 +336,16 @@ async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame
 
 
 async def parse_bwiki_page_from_url(url: str, max_length: int = 1500) -> str:
+    """
+    从完整 URL 解析 bwiki 页面（自动提取 page_title 和 site_url）。
+
+    Args:
+        url: 完整页面 URL（如 https://wiki.biligame.com/oni/隔热砖）
+        max_length: 最终文本最大长度
+
+    Returns:
+        可读的页面内容字符串
+    """
     logger.info(f"[BWiki API] 从 URL 解析: {url}")
     path = url.split('?')[0].split('#')[0]
     title_encoded = path.rstrip('/').split('/')[-1]

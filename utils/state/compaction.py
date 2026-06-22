@@ -1,3 +1,4 @@
+# utils/state/compaction.py
 """
 上下文压缩追踪 — Agent 压缩操作的历史记录与 backoff 计数
 

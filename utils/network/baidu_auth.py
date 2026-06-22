@@ -1,4 +1,18 @@
 # utils/network/baidu_auth.py
+"""
+百度 OAuth 2.0 Token 管理器 — 多服务共享 Token 生命周期。
+
+职责：
+  为百度云各 API（OCR、审核、图像描述等）提供统一的 Access Token 管理。
+  采用双检锁模式 + 3600s 提前刷新窗口，最小化锁竞争和 Token 过期窗口。
+
+设计细节详见 BaiduTokenManager 类 docstring。
+
+关联文档：
+  - 限流重试装饰器：utils/throttle/throttle.py（common_retry_with_5xx）
+  - 百度错误码处理：utils/network/baidu_error_handler.py
+"""
+
 import time
 import asyncio
 import httpx
@@ -10,7 +24,21 @@ from .baidu_error_handler import handle_error_response
 
 
 class BaiduTokenManager:
-    """百度API Token管理器，支持多个服务共享token"""
+    """百度API Token管理器，支持多个服务共享token
+
+    设计：
+      - 单例化设计（每个 api_key+secret_key 对应一个实例）
+      - Token 有效期约 30 天（2592000s），提前 3600s 刷新
+      - 双检锁模式（double-checked locking）减少锁竞争：
+        1. 无锁检查 token 是否有效（快速路径）
+        2. 获取锁后再次检查（避免竞态）
+      - 3600s 提前刷新窗口：在 token 过期前 1 小时触发刷新，
+        避免多个请求同时发现 token 过期后并发刷新
+
+    注意：
+      - 百度 OAuth 2.0 Token 无 refresh_token 机制，每次获取都是全新 token
+      - 旧 token 在剩余有效期内仍然可用，因此"双检锁 + 提前刷新"设计安全
+    """
 
     def __init__(self, api_key: str, secret_key: str):
         self.api_key = api_key

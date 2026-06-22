@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# tests/test_hot_reload.py
+# tests/utils/test_hot_reload.py
 """
-集成测试：热重载流程
+测试热重载流程
 
 覆盖：
   - cache_registry 注册与清理机制

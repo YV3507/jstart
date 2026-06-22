@@ -54,7 +54,21 @@ def parse_poke_targets(
 
 
 def _strip_command_prefix(text: str, command_name: str, prefixes: Tuple[str, ...]) -> str:
-    """去除命令前缀，提取参数文本"""
+    """去除命令前缀，提取参数文本。
+
+    处理逻辑：
+      1. 遍历所有命令前缀（如 /、#），找到匹配的前缀后移除
+      2. 再移除命令名（如 "戳"），返回剩余参数文本
+      3. 如果没有匹配的前缀但以命令名开头，直接移除命令名
+
+    Args:
+        text: 原始消息文本
+        command_name: 命令名（如 "戳"）
+        prefixes: 命令前缀集合（如 ("/", "#")）
+
+    Returns:
+        去除前缀和命令名后的参数文本，无参数时返回空字符串
+    """
     for prefix in prefixes:
         if text.startswith(prefix):
             after = text[len(prefix):].lstrip()
@@ -67,7 +81,14 @@ def _strip_command_prefix(text: str, command_name: str, prefixes: Tuple[str, ...
 
 
 def _extract_number_targets(param_text: str) -> List[int]:
-    """从参数文本中提取数字 QQ"""
+    """从参数文本中提取数字 QQ。
+
+    遍历空格分隔的 token，尝试将每个 token 转为 int。
+    非数字 token 静默跳过（由 _has_invalid_token 承担校验职责）。
+
+    注意：此函数不会校验 token 是否为有效 QQ 号（如 10000 等短号），
+    仅做类型转换。有效性校验在调用方（parse_poke_targets）统一处理。
+    """
     if not param_text:
         return []
     targets = []

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_media.py
+# tests/utils/test_media.py
 """
 测试媒体处理模块 (utils/media/media.py)。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_onebot_integration.py
+# tests/adapters/test_onebot_integration.py
 """
 OneBot 适配器集成测试
 
@@ -8,9 +8,6 @@ OneBot 适配器集成测试
   - 消息编解码（incoming_from_onebot, outgoing_to_onebot）
   - 事件解析（message_event_from_onebot, notice_event_from_onebot）
   - 协议版本兼容性
-
-运行方式：
-  python -m pytest tests/test_onebot_integration.py -v
 """
 
 import sys

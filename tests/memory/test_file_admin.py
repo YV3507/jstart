@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/memory/test_file_admin.py
-"""文件记忆管理 CRUD 接口测试"""
+"""
+文件记忆管理 CRUD 接口测试
+"""
 
 import sys
 import unittest

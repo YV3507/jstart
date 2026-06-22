@@ -50,7 +50,18 @@ def _save_counts(counts: Dict[str, int]) -> None:
 
 
 async def increment_user_trigger(user_id: int) -> int:
-    """对指定用户的触发次数 +1，返回累计次数"""
+    """对指定用户的触发次数 +1，返回累计次数。
+
+    黑名单阈值判定：
+      - 读取 user_trigger_counts.json 中的累计触发次数
+      - 累计次数 +1 后保存回文件
+      - 调用方（handlers/message.py）根据返回次数判断是否达到阈值
+        （由 HandlerConfig.auto_blacklist_threshold 控制）
+      - 达到阈值时调用 trigger_injection_response() 自动加入黑名单并在 settings.json 持久化
+        （热重载即时生效）
+
+    注意：此函数仅做计数，不执行黑名单判定。判定逻辑在 handlers/message.py 中。
+    """
     async with _lock:
         counts = _load_counts()
         key = str(user_id)

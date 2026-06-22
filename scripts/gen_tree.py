@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# scripts/gen_tree.py
 """
 生成项目结构树，自动读取 .gitignore 排除规则。
 

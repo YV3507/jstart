@@ -100,50 +100,7 @@ graph LR
 
 所有核心服务（LLM、Memory、OCR、Audit、Meme、ImageCaption、Agent）均通过全局单例 `ServiceRegistry` 管理。
 
-```python
-# base/service_registry.py
-registry = ServiceRegistry()  # 全局单例
-
-# 注册
-registry.register(Services.LLM, OpenAIService())
-
-# 获取（可选服务返回 None，必需服务抛异常）
-llm = Services.llm()
-```
-
-#### 类型化访问器（推荐用法）
-
-为避免字符串 key 拼写错误和类型不安全，`Services` 类提供类型化类方法访问器：
-
-```python
-from base.service_registry import Services
-
-# 可选获取（服务未注册时返回 None）
-llm = Services.llm()            # → Optional[LLMService]
-mem = Services.memory()         # → Optional[MemoryService]
-
-# 必需获取（服务未注册时抛 RuntimeError）
-llm = Services.require_llm()    # → LLMService（非 None 担保）
-```
-
-所有核心服务（LLM、Memory、OCR、Audit、Meme、ImageCaption）均有对应的访问器与 `require_*` 变体。
-
-#### ServiceRegistry 进阶 API
-
-```python
-# 类型化获取（泛型，返回指定类型）
-llm = registry.typed_get(Services.LLM, LLMService)        # 不存在时抛 ServiceNotFoundError
-llm = registry.typed_get_or_none(Services.LLM, LLMService)  # 不存在时返回 None
-
-# 服务快照
-snapshot = registry.all_services  # → Dict[str, Any] 只读快照
-
-# 测试隔离上下文管理器
-with registry.isolate():
-    # registry 状态在此块内独立，块外不受影响
-    registry.register(Services.LLM, MockLLMService())
-    ...
-```
+类型化的访问器（`Services.llm()`、`Services.require_llm()` 等）和进阶 API（`typed_get`、`isolate` 上下文管理器）定义详见 [`base/service_registry.py`](file:///d:/jstart/base/service_registry.py)。
 
 这种模式的优势：
 - 解耦服务消费者与具体实现，方便替换（如 Mock 服务）。
@@ -165,10 +122,9 @@ sequenceDiagram
     participant Rate as 限流模块
     participant Media as 图片处理 (OCR/描述)
     participant Audit as 审核服务
-    participant Router as 自适应路由 (LLM)
     participant Security as 上下文安全扫描 (LLM)
     participant Memory as 长期记忆 (ChromaDB)
-    participant LLM as 大语言模型
+    participant LLM as 大语言模型 / 自适应路由
     participant Agent as Agent 服务
     participant Tool as 工具 (搜索/Wiki)
     participant Meme as 表情包服务
@@ -183,8 +139,7 @@ sequenceDiagram
     NB->>Ctx: 创建 MessageContext.from_base()
     Ctx->>Ctx: 调用 initialize()
     Ctx->>Ctx: 通过 BotProtocol.get_self_info() 获取昵称
-    Ctx->>Parser: 解析引用 / 合并转发
-    Parser-->>Ctx: 增强后的用户文本
+    Note over Ctx: ⚡ 引用/转发解析启动为后台任务，在 build_final_text 前 await
     NB->>Ctx: check_permission()
     Ctx-->>NB: 权限结果 (群白名单/私聊名单模式)
     alt 无权限
@@ -203,7 +158,7 @@ sequenceDiagram
     NB->>Ctx: process_images()
     Ctx->>Media: 并发: OCR + 图像描述
     Media-->>Ctx: OCR 文本 & 描述列表
-    Ctx->>Ctx: build_final_text (拼接用户文本+OCR+描述)
+    Ctx->>Ctx: build_final_text (await 引用解析 + 拼接用户文本+OCR+描述)
     NB->>Ctx: audit_input()
     Ctx->>Audit: 输入文本审核
     Audit-->>Ctx: 审核结果
@@ -211,30 +166,28 @@ sequenceDiagram
         Ctx-->>NB: 拒绝回复
         NB-->>OneBot: 发送拒绝消息 (可选)
     end
-    NB->>Ctx: route()
-    Ctx->>Router: 发送路由提示词
-    Router->>LLM: 调用轻量模型
-    LLM-->>Router: 复杂度数字 & 注入标志
-    Router-->>Ctx: (complexity, is_injection)
+    NB->>Ctx: ⚡ 并行: route() + is_context_safe()
+    par 并行执行 (两步独立 LLM 调用)
+        Ctx->>LLM: route() — 自适应路由复杂度 & 注入检测
+        LLM-->>Ctx: (complexity, is_injection)
+    and
+        Ctx->>Security: is_context_safe() — 多轮对话安全扫描
+        Security->>LLM: 分析渐进式攻击
+        LLM-->>Security: 安全评估结果
+        Security-->>Ctx: 是否安全
+    end
     alt 检测到注入
+        Note over Ctx: 取消安全扫描任务
         Ctx-->>NB: 注入拦截
         Note over Ctx: 可选: 自动黑名单计数 + 阈值判定
         NB-->>OneBot: 发送拦截消息 (可选)
-    end
-    NB->>Ctx: 上下文安全扫描
-    Ctx->>Security: 检查多轮对话历史
-    Security->>LLM: 分析渐进式攻击
-    LLM-->>Security: 安全评估结果
-    Security-->>Ctx: 是否安全
-    alt 扫描到危险
+    else 扫描到危险
         Note over Ctx: 可选: 自动黑名单计数 + 阈值判定
         Ctx-->>NB: 清空上下文 / 拦截
         NB-->>OneBot: 发送警告回复 (可选)
     end
-    NB->>Ctx: retrieve_memories(complexity)
-    Ctx->>Memory: 自适应检索长期记忆
-    Memory-->>Ctx: 相关记忆文本列表
     NB->>Ctx: generate_reply(use_agent, complexity)
+    Note over Ctx: 内部: retrieve_memories + 组装消息 + LLM 调用
     alt 普通对话模式
         Ctx->>LLM: 组装系统提示+记忆+上下文+用户消息
         LLM-->>Ctx: 模型回复
@@ -251,18 +204,12 @@ sequenceDiagram
         Note over Agent: ⚠ 不写全局 agent_history
         Agent-->>Ctx: 回复文本 + 本地 pending_history
     end
+    Note over Ctx: ⚡ Mermaid 渲染: 仅标记 [mermaid:UUID]，后台异步渲染不阻塞
     NB->>Ctx: audit_output()
     Ctx->>Audit: 输出文本审核
     Audit-->>Ctx: 审核结果
     alt 审核不通过
         Ctx-->>NB: 替换为安全回复
-    end
-    NB->>Ctx: store_memories()
-    Ctx->>Memory: 存入用户消息 (长期)
-    Ctx->>Memory: 存入助手回复 (长期)
-    Ctx->>Ctx: 更新短期上下文 (含摘要可能)
-    alt 存在图片
-        Ctx->>Media: 后台存储图片描述到记忆
     end
     NB->>Ctx: send_reply()
     Ctx->>Ctx: split_meme_segments() 按标签切分回复文本
@@ -288,7 +235,7 @@ sequenceDiagram
     Ctx-->>NB: 按序交替发送文本/图片消息
     NB->>OneBot: 调用 send_msg / send_forward_msg
     OneBot->>User: 显示回复（文本与表情交替）
-    Note over NB,Ctx: ⚠ Agent 模式：send_reply 成功后才提交历史
+    Note over Ctx: ⚡ store_memories 在 send_reply 后异步执行，不阻塞用户
     alt Agent 模式且有 pending_history
         NB->>Manager: commit_agent_history()
         Manager->>Manager: per-conversation 锁 → append 本轮 [user_msg, assistant_reply]
@@ -298,17 +245,19 @@ sequenceDiagram
 
 > **机器人昵称获取**：协议前置模式下通过 `BotProtocol.get_self_info()` 获取，传统模式下通过 `Bot.get_login_info()` 获取。若获取失败（网络异常或 API 不支持），默认 fallback 为 `"Bot"`（协议模式）或 `"QQ用户"`（传统模式），合并转发消息时使用此名称作为发送者。
 
-> **⚡ 并发安全：Agent 历史延迟提交**：Agent 模式在运行期间持有 `agent_history` 的本地副本（通过 `get_agent_history()` 快照），不直接写入全局。回复文本通过 `generate_reply()` 以 `(text, pending_history)` 元组返回。`send_reply()` 发送成功后，handler 调用 `commit_agent_history()`，在 per-conversation 粒度的锁保护下执行 **append 而非替换** 操作，将本轮 `[user_msg, assistant_reply]` 附加到全局历史末尾。这样，即使消息 A 和 B 同时到达同一会话且 A 先完成发送、B 后完成发送，最终 `agent_history` 不会丢失任一轮的对话记录。短期上下文（`update_context`）在 `store_memories()` 阶段已写入，不受此延迟影响。
+> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) 源码注释中。
 
 > **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
+
+> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](file:///d:/jstart/pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。两种构造方式：`from_event()`（传统 OneBot 模式）和 `from_base()`（协议前置模式）。
 
 ### 2.3.1 Pipeline 事务性回滚
 
 `MessageContext` 在三个阶段支持资源跟踪和事务性回滚：
 
 1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）
-2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`
-3. **清理**：按注册顺序**逆序**执行所有清理任务，重置限流标志位
+2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`。此外，handler 早期返回路径（权限/限流）中通过 `ctx._cancel_enhance_task()` 显式取消引用/转发解析后台任务。
+3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位
 
 ```python
 # 管线步骤中的使用示例
@@ -450,6 +399,8 @@ ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py`
     └─ config/__init__.py     (低优先级，默认值，单一真实来源)
 ```
 
+> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](file:///d:/jstart/config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](file:///d:/jstart/config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](file:///d:/jstart/config/fields/memory.py)（记忆/RAG）、[`config/fields/message.py`](file:///d:/jstart/config/fields/message.py)（消息/审核/限流）、[`config/fields/webui.py`](file:///d:/jstart/config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](file:///d:/jstart/config/constants.py)。
+
 **热重载机制** (`/重载服务` 或 WebUI 保存)：
 1. 重新加载配置（`reload_settings()`），重新读取 `.env` + `settings.json`。
 2. 清空缓存注册表（`clear_all_caches()`），释放旧资源。
@@ -520,64 +471,9 @@ state.stats()          # 返回各容器大小统计
 
 ### 2.6 Agent 工具调用
 
-Agent 基于 OpenAI Function Calling 实现工具调用循环。
+Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py)。
 
-```python
-# core/services/agent.py
-class AgentService(Configurable):
-    tool_registry = ToolRegistry()
-    # 已注册: SearchMemoryTool, WebSearchTool, OniWikiTool(持久缓存+懒更新),
-    #         OniRagSearchTool, FetchUrlTool(URL 内容获取), SystemTimeTool
-
-    # 逐工具启用开关（从 ToolConfig 读取）
-    def get_tools(self) -> List[Dict[str, Any]]:
-        cfg = ToolConfig.from_global()
-        enable_map = {
-            "search_memory":  cfg.enable_search_memory,
-            "web_search":     cfg.enable_web_search,
-            "query_oni_wiki": cfg.enable_query_oni_wiki,
-            "oni_rag_search": cfg.enable_oni_rag_search,
-            "fetch_url": cfg.enable_fetch_url,
-            "get_system_time": cfg.enable_get_system_time,
-        }
-        return [func for func in self.tool_registry.to_openai_functions()
-                if enable_map.get(func["function"]["name"], True)]
-
-    # 工具执行：含 RTK 实时裁剪 + 超时保护
-    async def execute_tool(self, tool_name, arguments, conversation_id) -> str:
-        tool = self.tool_registry.get(tool_name)
-        result = await asyncio.wait_for(tool.execute(**arguments),
-                                        timeout=self._get_cfg().agent_tool_timeout)
-        if tool.enable_rtk:
-            filtered, saved = tool.output_filter(result)  # RTK 裁剪
-            result = filtered
-        return result
-
-    async def run(self, initial_messages, conversation_id, ...):
-        messages = self._sanitize_messages(initial_messages)  # 清理孤立 tool 消息
-        while iteration < max_iterations:
-            tools = self.get_tools()       # 获取启用的工具列表
-            response = await llm_service.call_with_tools(messages, tools)
-            if response.tool_calls:
-                results = await asyncio.gather(...)  # 并行执行
-                messages.extend(results)
-                messages = self._sanitize_messages(messages)  # 再次清理
-                asyncio.create_task(self.warm_cache(...))
-            else:
-                return response.content
-```
-
-**新增优化**：
-- **RTK 实时输出过滤**：`AgentService.execute_tool()` 调用 `BaseTool.output_filter()` 对工具结果实时裁剪冗余文本，并通过 `warm_cache_chars_threshold` 控制是否预热缓存。
-- **消息序列清理 `_sanitize_messages()`**：遍历消息序列，将缺失对应 `tool_calls` 的孤立 tool 消息转为普通 assistant 消息，防止 API 因格式错误抛出异常。在 `run()` 入口和每次工具结果追加后均执行清理。
-- **逐工具启用开关**：`get_tools()` 从 `ToolConfig` 读取各工具的启用状态，已禁用的工具不会暴露给 LLM，实现细粒度功能控制。
-- **缓存预热 warm_cache**：单轮工具结果总字符超阈值时，异步发送 max_tokens=2 请求触发 Provider 缓存写入，减少下一轮 API 调用的 cache miss。
-- **缓存用量追踪**：`LLMService._record_usage()` 在每次 API 响应中提取 `cache_read_tokens` / `cache_miss_tokens`，低于阈值时输出预警日志。
-
-**工具注册** (`core/tools/`)：
-- 所有工具继承 `BaseTool`，提供 `name`, `description`, `parameters`, `execute`, `output_filter`。
-- `ToolRegistry` 统一管理，自动生成 OpenAI 格式的函数定义。
-- `requires_conversation_id` 标记控制是否自动注入会话 ID。
+所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](file:///d:/jstart/core/tools/base.py)。`ToolRegistry` 统一管理注册与 OpenAI 格式转换，见 [`base/service_registry.py`](file:///d:/jstart/base/service_registry.py) 中的 `tool_registry`。
 
 ### 2.7 限流与重试
 
@@ -588,6 +484,40 @@ class AgentService(Configurable):
 #### 2.6.3 表情映射系统（Expression Mapping）
 
 `[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见下方[表情包系统](#41-表情包系统)章节。
+
+### 2.8 字段可见性系统
+
+配置字段的 WebUI 可见性由 [`config/constants.py`](file:///d:/jstart/config/constants.py) 中的 `FIELD_VISIBILITY` 字典统一管理。该字典是可见性的**唯一真实来源**，前端配置页面通过 `GET /api/config/` 返回的 `visibility` 字段动态决定 UI 行为：
+
+| visibility | 含义 | 前端行为 |
+|------------|------|----------|
+| `read_write` | 可读写 | 正常编辑，保存到 `PUT /api/config/` |
+| `write_only` | 仅写入（API Key） | 密码框输入，保存到 `PUT /api/config/apikeys`，响应脱敏 |
+| `read_only` | 只读（需重启） | 禁用输入框，橙色「需重启」标签 |
+| `hidden` | 不可见 | 过滤不渲染 |
+
+新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合从 `read_only` 字段自动推导，详见源码注释。
+
+### 2.9 日志架构
+
+日志系统基于 Python logging 模块构建，支持两种输出格式（通过 `LOG_FORMAT` / `log_format` 配置，默认 `text`）：
+
+| 格式 | 说明 | 适用场景 |
+|------|------|----------|
+| `text` | 人类可读文本 | 终端查看 |
+| `json` | JSON Lines 格式，每条日志为一行 JSON | ELK / Loki 日志聚合 |
+
+**自定义 SUCCESS 级别**（level=25）：用于标记成功操作（消息发送成功、服务连接成功等），日志显示为绿色 `[SUCCESS]` 前缀。
+
+详见 [`utils/infra/logger.py`](file:///d:/jstart/utils/infra/logger.py)（`CustomLogger`、`MappingFormatter`）和 [`config/logging_config.py`](file:///d:/jstart/config/logging_config.py)（`setup_root_logger`）。
+
+### 2.10 熔断器
+
+轻量级熔断器（[`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py)）用于保护对外部服务的调用（ChromaDB、DashScope 等），避免请求堆积和级联故障。
+
+**状态机**：`CLOSED`（正常工作）→ `OPEN`（熔断拒绝）→ `HALF_OPEN`（冷却期满，放行探测调用）。各服务的阈值/窗口/冷却期参数在调用处通过 `get_or_create_cb(name, threshold, window, cooldown)` 配置。
+
+熔断器状态可通过 WebUI 仪表盘查看（`GET /api/status/`，由 [`webui/api/status.py`](file:///d:/jstart/webui/api/status.py) 提供）。
 
 ---
 
@@ -760,17 +690,16 @@ sequenceDiagram
 
 ## 七、全局状态管理
 
-所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类（`_CacheCleanerDomain`、`_ConversationDomain`、`_MessageDedupDomain`、`_RateLimitDomain`、`_CircuitBreakerDomain`）通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
+所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
 
-| 状态域 | 模块 | 核心导出 |
-|--------|------|----------|
-| 会话短期上下文 | `utils/state/conversation_store.py` | `get_context()`, `get_lock()`, `clear()` |
-| 缓存清理器注册表 | `utils/state/cache_cleaners.py` | `register()`, `clear_all()` |
-| 消息去重 | `utils/state/message_dedup.py` | `processed_message_ids`, `active_handlers` |
-| LLM 缓存用量 | `utils/state/cache_usage.py` | `tracker` 单例（`total_requests`, `hit_rate`, `low_hit_streak`） |
-| Agent 压缩历史 | `utils/state/compaction.py` | `record()`, `get_backoff_count()`, `CompactionHistoryEntry` |
-| 限流（全局+用户级）| `utils/throttle/throttle.py` | `check_global_rate_limit()`, `is_rate_limited()` |
-| 熔断器注册表 | `utils/infra/circuit_breaker.py` | `get_or_create_cb()`, `register_cb()` |
+各状态域及其核心导出定义详见：
+- 会话短期上下文：[`utils/state/conversation_store.py`](file:///d:/jstart/utils/state/conversation_store.py)
+- 缓存清理器注册表：[`utils/state/cache_cleaners.py`](file:///d:/jstart/utils/state/cache_cleaners.py)
+- 消息去重：[`utils/state/message_dedup.py`](file:///d:/jstart/utils/state/message_dedup.py)
+- LLM 缓存用量：[`utils/state/cache_usage.py`](file:///d:/jstart/utils/state/cache_usage.py)
+- Agent 压缩历史：[`utils/state/compaction.py`](file:///d:/jstart/utils/state/compaction.py)
+- 限流：[`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py)
+- 熔断器：[`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py)
 
 ---
 
@@ -780,94 +709,31 @@ sequenceDiagram
 
 ### A.1 启动初始化时序
 
-启动流程由 `core/application.py` 的 `Application` 类封装。包含 8 个阶段：
-
-```
-Application.run()
-  ├── Phase 0: bootstrap()
-  │   ├── sync_webui_editable_fields()    // 从 FIELD_VISIBILITY 推导字段分类
-  │   ├── EntryConfig.from_global()       // 读取配置
-  │   ├── setup_root_logger()             // 配置 loguru 日志
-  │   ├── validate_field_visibility()     // 校验字段分类一致性
-  │   └── 返回 EntryConfig
-  │
-  ├── Phase 1: init_nonebot(cfg)
-  │   ├── nonebot.init()
-  │   ├── driver.register_adapter(ONEBOT_V11_ADAPTER)
-  │   └── setup_nonebot_log_level()
-  │
-  ├── Phase 2: init_services()
-  │   └── init_all()  // 由 _SERVICE_TABLE 数据驱动，顺序：
-  │       ├── OCR 服务 (可选)
-  │       ├── 审核服务 (可选)
-  │       ├── LLM 服务 ★ 关键路径 (失败时注册 MockLLMService 降级)
-  │       ├── 记忆服务 (可选)
-  │       ├── 表情包服务 (可选)
-  │       ├── 图像描述服务 (可选)
-  │       ├── Agent 服务 (始终注册)
-  │       └── 微信桥接 (可选)
-  │
-  ├── Phase 3: validate_config()
-  │   └── 运行时校验，失败仅记录日志
-  │
-  ├── Phase 4: bind_handlers()
-  │   ├── import handlers.message
-  │   └── bind_all()  // dispatcher 注册纯函数处理器
-  │
-  ├── Phase 5: mount_webui() (可选)
-  ├── Phase 6: mount_wechat() (可选)
-  │
-  └── Phase 7: run() (阻塞)
-      ├── driver.run()  // 进入事件循环
-      ├── on_bot_connect: 日志记录 (5s 去重)
-      └── handle_global_exception: 全局异常处理器
-```
-
-配置优先级：
-```
-高优先级                    低优先级
-  .env 文件 → settings.json → config/fields/*.py 默认值
-    (手动)      (WebUI编辑)    (代码内定)
-```
-
-异常回退点：
-
-| 阶段 | 失败条件 | 回退行为 |
-|------|---------|---------|
-| Phase 2 LLM | 初始化失败 | 注册 MockLLMService，返回"AI服务不可用" |
-| Phase 2 记忆 | ChromaDB 连接失败 | 抛出异常，跳过注册（建议使用 file 后端） |
-| Phase 2 表情包 | 创建失败 | 跳过注册 |
-| Phase 2 微信 | SDK 未安装 | 跳过注册 |
-| Phase 5 WebUI | 模块导入失败 | 跳过挂载 |
-| Phase 4 bind | 单个处理器注册失败 | 跳过该处理器，其余正常 |
+启动流程由 [`core/application.py`](file:///d:/jstart/core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_nonebot → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
 
 ### A.2 MessageContext 状态机
 
-完整 12 步管线状态转换：
+完整 12 步管线状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) 源码中。
 
-```
-[*] → created → initialized → perm_checked → rate_checked → image_extracted
-      → image_processed → text_built → input_audited → routed → reply_generated
-      → output_audited → memory_stored → reply_sent → agent_committed → [*]
-```
+管线步骤职责速查：
 
-详细步骤表：
+| # | 步骤函数 | 实现文件 | 职责 |
+|---|---------|---------|------|
+| 1 | `initialize()` | [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) | 机器人信息初始化，引用/转发解析后台任务启动 |
+| 2 | `check_permission()` | [`pipeline/steps/permission.py`](file:///d:/jstart/pipeline/steps/permission.py) | 黑名单、@提及、私聊名单模式检查 |
+| 3 | `check_rate_limit()` | [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) | 用户级别限流检查 |
+| 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 从事件提取并下载图片 |
+| 5 | `process_images()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 并发执行 OCR + 图像描述 |
+| 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 组装最终发送给 LLM 的用户消息 |
+| 7 | `audit_input()` | [`pipeline/steps/audit.py`](file:///d:/jstart/pipeline/steps/audit.py) | 用户输入内容安全审核 |
+| 8 | `route()` | [`pipeline/steps/routing.py`](file:///d:/jstart/pipeline/steps/routing.py) | 自适应路由：复杂度评估 + 注入检测 |
+| 9 | `is_context_safe()` | [`pipeline/security.py`](file:///d:/jstart/pipeline/security.py) | 多轮对话上下文安全扫描 |
+| 10 | `generate_reply()` | [`pipeline/steps/reply_generation.py`](file:///d:/jstart/pipeline/steps/reply_generation.py) | LLM 回复生成（普通对话 / Agent 两种模式） |
+| 11 | `audit_output()` | [`pipeline/steps/audit.py`](file:///d:/jstart/pipeline/steps/audit.py) | LLM 输出内容安全审核 |
+| 12 | `send_reply()` | [`pipeline/message_sender.py`](file:///d:/jstart/pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
+| 13† | `store_memories()` | [`pipeline/steps/memory_steps.py`](file:///d:/jstart/pipeline/steps/memory_steps.py) | 后台异步：存储短期 + 长期记忆（不阻塞用户） |
 
-| 步骤 | 方法 | 输入 | 输出 | 异常分支 |
-|------|------|------|------|---------|
-| 1 | `initialize()` | event/bot | bot_nickname, user_text | Bot API 异常 → 默认昵称 |
-| 2 | `check_permission()` | conversation_id, is_group, raw_text | bool | False → abort |
-| 3 | `check_rate_limit()` | user_id | bool | False → abort |
-| 4 | `extract_images()` | event | images_data | HTTP 错误 → 跳过 |
-| 5 | `process_images()` | images_data | ocr_text, captions | 服务异常 → 跳过 |
-| 6 | `build_final_text()` | user_text, ocr, captions | final_text | 纯组装 |
-| 7 | `audit_input()` | final_text | bool | 失败 → abort; 服务异常 → 放行 |
-| 8 | `route()` | final_text | (complexity, use_agent) | 服务异常 → 降级 |
-| 9 | `generate_reply()` | use_agent, complexity | (reply, pending_history) | LLM 错误 → 返回错误消息 |
-| 10 | `audit_output()` | reply | bool | 不通过 → 替换文本; 异常 → 放行 |
-| 11 | `store_memories()` | reply | None | 异常 → 跳过 |
-| 12 | `send_reply()` | reply, send_func | bool | 失败 → False |
-| 13 | `commit_agent_history()` | pending_history | None | 仅 Agent 模式 |
+> † 步骤 13 在 `send_reply` 后以 `asyncio.create_task` 异步执行。`retrieve_memories()` 由步骤 10 (`generate_reply`) 内部调用，不独立作为管线步骤。详见 [`pipeline/steps/memory_steps.py`](file:///d:/jstart/pipeline/steps/memory_steps.py)。
 
 路由决策树：
 

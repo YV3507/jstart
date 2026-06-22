@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_errors.py
-"""统一错误层次结构测试"""
+"""
+测试统一错误层次结构测试
+"""
 
 import pytest
 from utils.infra.errors import (

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # tests/core/test_agent_compaction.py
 """Agent 压缩与资源管理测试"""
 

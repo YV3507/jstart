@@ -14,52 +14,12 @@
 4. **注册服务** — 在 `core/init_modules.py` 的 `init_services()` 中添加注册逻辑。
 5. **添加枚举** — 在 `base/service_registry.py` 的 `Services` 类中添加名称常量。
 
-```python
-# 1. base/config_views/service_configs.py — 定义 ConfigView
-from base.config_view_base import ConfigViewBase
-
-class MyServiceConfig(ConfigViewBase):
-    """设置 _FIELD_NAMES，from_global() 自动映射"""
-    _FIELD_NAMES = ["api_key", "timeout", "enable_feature"]
-```
-
-# 2. base/interfaces.py — 定义接口
-from typing import Protocol
-
-class MyServiceInterface(Protocol):
-    async def process(self, text: str) -> str: ...
-
-# 3. core/services/my_service.py — 实现
-from base.config_views.service_configs import MyServiceConfig
-from base.configurable import Configurable
-
-class MyService(Configurable):
-    _config_cls = MyServiceConfig
-
-    def __init__(self, cfg: MyServiceConfig = None):
-        super().__init__(cfg)  # Configurable 接管 _get_cfg()
-
-    async def process(self, text: str) -> str:
-        cfg = self._get_cfg()  # 自动从全局配置读取
-        ...
-        return result
-
-# 4. core/init_modules.py — 注册服务
-from .services.my_service import MyService
-from base.service_registry import registry, Services
-
-registry.register(Services.MY_SERVICE, MyService())
-```
-
-**单测优势**：通过 `Configurable.__init__(cfg=...)` 注入 Mock 配置，无需依赖全局配置：
-
-```python
-def test_my_service():
-    cfg = MyServiceConfig(api_key="test-key", timeout=5)
-    service = MyService(cfg=cfg)
-    result = await service.process("hello")
-    assert result == ...
-```
+完整实现步骤和单测示例详见：
+- ConfigView 定义：[`base/config_views/service_configs.py`](file:///d:/jstart/base/config_views/service_configs.py)（继承 `ConfigViewBase`，`_FIELD_NAMES` 自动映射）
+- 服务接口：[`base/interfaces.py`](file:///d:/jstart/base/interfaces.py)（Protocol 定义）
+- 服务实现：[`core/services/`](file:///d:/jstart/core/services/)（继承 `Configurable` 混入类获取统一 `_get_cfg()`）
+- 服务注册：[`core/init_modules.py`](file:///d:/jstart/core/init_modules.py) 的 `init_services()`
+- 枚举常量：[`base/service_registry.py`](file:///d:/jstart/base/service_registry.py) 的 `Services` 类
 
 ### 关联配置（添加新服务时必填）
 
@@ -133,62 +93,40 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ---
 
+## 消息管线步骤速查
+
+消息处理管线共 12 步，核心编排器在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py)，各步骤职责如下：
+
+| 步骤 | 文件 | 职责 | 失败处理 |
+|------|------|------|---------|
+| 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 昵称获取失败 fallback 为 "Bot" |
+| 2. check_permission | [`pipeline/steps/permission.py`](file:///d:/jstart/pipeline/steps/permission.py) | 权限检查（黑名单/白名单/@触发/关键词） | 无权限时静默忽略 |
+| 3. check_rate_limit | `message_context.py` | 用户级限流检查 | 触发限流时发送提示并回滚 |
+| 4. extract_images | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 下载消息中的图片 | 下载失败跳过该图片 |
+| 5. process_images | `pipeline/steps/image_processing.py` | 并发执行 OCR + 图像描述 | 单项失败不影响另一项 |
+| 6. build_final_text | `pipeline/steps/image_processing.py` | 组装最终 LLM 输入文本（await 引用解析） | 引用解析超时跳过 |
+| 7. audit_input | [`pipeline/steps/audit.py`](file:///d:/jstart/pipeline/steps/audit.py) | 输入审核（百度云+本地黑名单+PII） | 审核不通过时拒绝回复 |
+| 8. route | [`pipeline/steps/routing.py`](file:///d:/jstart/pipeline/steps/routing.py) | 自适应路由（复杂度评估+注入检测） | 降级为简单模式 |
+| 9. generate_reply | [`pipeline/steps/reply_generation.py`](file:///d:/jstart/pipeline/steps/reply_generation.py) | 生成回复（普通/Agent 模式） | 返回错误提示 |
+| 10. audit_output | `pipeline/steps/audit.py` | 输出审核 | 替换为安全回复 |
+| 11. store_memories | [`pipeline/steps/memory_steps.py`](file:///d:/jstart/pipeline/steps/memory_steps.py) | 存储记忆（短期+长期） | 失败仅记录日志 |
+| 12. send_reply | [`pipeline/message_sender.py`](file:///d:/jstart/pipeline/message_sender.py) | 发送回复（文本/表情交替）+ Mermaid 渲染 | 发送失败记录日志不阻塞 |
+
+**安全扫描**（步骤 8 并行）：[`pipeline/security.py`](file:///d:/jstart/pipeline/security.py) — 多轮对话渐进式攻击检测，在步骤 8 与路由并行执行。
+
+**事务性回滚**：步骤 2/3 失败时通过 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）。
+
+---
+
 ## 二、添加新 Agent 工具
 
-继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。
+继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`core/tools/base.py`](file:///d:/jstart/core/tools/base.py)。
 
-```python
-from core.tools.base import BaseTool
-
-class MyTool(BaseTool):
-    name = "my_tool"
-    description = "我的工具描述"
-    parameters = {
-        "type": "object",
-        "properties": {
-            "arg": {"type": "string", "description": "输入参数"}
-        },
-        "required": ["arg"]
-    }
-
-    async def execute(self, arg: str) -> str:
-        return f"结果: {arg}"
-```
-
-**注册步骤**：
-
-1. 在 `core/tools/` 下新建文件，继承 `BaseTool`
-2. 在 `core/tools/__init__.py` 中导出
-3. 在 `core/services/agent.py` 的 `_tool_registry` 中 `register`
-
-**内置工具参考**（当前共 7 个）：
-
-| 工具 | 文件名 | 功能 | 启用 RTK |
-|------|--------|------|----------|
-| `search_memory` | `search_memory.py` | 长期记忆检索 | ✅ |
-| `web_search` | `web_search.py` | 联网搜索（阿里云 IQS） | ✅ |
-| `query_oni_wiki` | `oni_wiki.py` | 《缺氧》Wiki 查询（持久缓存 + 懒更新，优先本地数据） | ✅ |
-| `oni_rag_search` | `oni_rag.py` | 《缺氧》本地 RAG 知识库搜索（URL 不可靠且时效性欠佳） | ✅ |
-| `fetch_url` | `fetch_url.py` | URL 网页内容获取与结构化文本提取（curl_cffi TLS 指纹模拟 → httpx 降级 → BeautifulSoup 提取 → 编码检测） | ❌（提取内容不适合 RTK） |
-| `system_time` | `system_time.py` | 服务器系统时间查询 | ✅ |
-| `rtk_filter` | `rtk_filter.py` | RTK 实时冗余裁剪（工具而非注册工具） | — |
-
-**可选特性**：
-
-| 特性 | 如何启用 |
-|------|----------|
-| RTK 输出过滤 | 覆写 `output_filter()` 方法 |
-| 缓存预热 | 设置 `warm_cache_chars_threshold` 阈值 |
-| 会话 ID 注入 | 设置 `requires_conversation_id=True` |
+内置 7 个工具的功能、启用 RTK 状态和可选特性（output_filter、缓存预热、requires_conversation_id）定义在 [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py) 的 `_tool_registry` 中。
 
 ### 关联配置（添加新工具时必填）
 
-如果新工具依赖外部 API 或服务，需要关联配置项：
-
-- [ ] 在 `config/fields/llm.py`（或对应文件）中添加工具相关的配置常量（如 API Key、端点地址、超时等）
-- [ ] 在 `base/config_views/service_configs.py` 的 `AgentConfig` 中添加 `_FIELD_NAMES` 引用（如果工具需要全局配置）
-- [ ] 如果工具有启用/关闭开关，确保 `core/services/agent.py` 的 `_tool_registry` 中 `register` 时检查对应配置项
-- [ ] 内置工具参考表中的 RTK 启用状态，新工具如需 RTK 裁剪，设置 `enable_rtk = True`
+如果新工具依赖外部 API 或服务，需在 `config/fields/` 中添加对应配置常量，并在 `base/config_views/` 的 `AgentConfig` 中添加 `_FIELD_NAMES` 引用。工具启用开关在 `core/services/agent.py` 中检查。
 
 ---
 
@@ -198,63 +136,11 @@ class MyTool(BaseTool):
 
 ### 3.1 创建 handler 函数
 
-```python
-# commands/mycmd.py — 纯函数，零 nonebot 依赖
-from __future__ import annotations
-
-from typing import TYPE_CHECKING, Callable, Awaitable
-
-from base.message import OutgoingMessage
-
-if TYPE_CHECKING:
-    from base.events import MessageEvent
-    from base.bot_protocol import BotProtocol
-
-from utils.infra.decorators import check_admin
-
-
-async def handle_mycmd(
-    event: "MessageEvent",
-    adapter: "BotProtocol",
-    send_func: Callable[..., Awaitable[None]],
-    finish_func: Callable[..., Awaitable[None]],
-) -> None:
-    """我的自定义命令。"""
-
-    # 权限检查（纯函数，无需装饰器）
-    if not await check_admin(int(event.user_id), send_func=send_func):
-        return
-
-    # 业务逻辑
-    await finish_func("Hello from my command!")
-```
-
-**Handler 签名**：所有 handler 统一接收四个参数：
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `event` | `MessageEvent` | 协议无关的消息事件（`base.events.MessageEvent`）|
-| `adapter` | `BotProtocol` | 协议适配器（发送消息、调用 API）|
-| `send_func` | `Callable` | 发送消息并继续处理 |
-| `finish_func` | `Callable` | 发送消息并终止当前 handler |
+命令处理器是**纯函数**，统一接收 `(event, adapter, send_func, finish_func)` 四个参数。签名定义及现有命令示例参见 [`commands/`](file:///d:/jstart/commands/) 目录下的 handler 源码。
 
 ### 3.2 注册到 dispatcher
 
-```python
-# core/event_bindings.py — 在注册区添加一行
-dispatcher.register_command("我的命令", handle_mycmd,
-                            aliases={"别名1", "别名2"}, priority=10, block=True)
-```
-
-`register_command` 参数：
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `name` | — | 命令名称（不含前缀，如 `"测试"`）|
-| `handler` | — | 纯函数 handler |
-| `aliases` | `set()` | 命令别名集合 |
-| `priority` | `10` | 优先级（越小越优先）|
-| `block` | `True` | 是否阻断后续匹配 |
+在 [`core/event_bindings.py`](file:///d:/jstart/core/event_bindings.py) 中调用 `dispatcher.register_command()` 或 `dispatcher.register_message_handler()` 注册。`register_command` 支持 `name`/`handler`/`aliases`/`priority`/`block` 参数，详见 dispatcher 源码。
 
 ### 3.3 添加消息处理器（非命令）
 
@@ -285,24 +171,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 
 ### 3.6 测试新命令
 
-由于 handler 是纯函数，可以直接 import 测试，无需 mock NoneBot：
-
-```python
-# tests/test_mycmd.py
-from unittest.mock import AsyncMock
-from base.events import MessageEvent
-from base.message import IncomingMessage
-from commands.mycmd import handle_mycmd
-
-async def test_mycmd():
-    event = MessageEvent(
-        user_id="123", self_id="456", is_group=True, group_id="789",
-        message=IncomingMessage(), raw_text="/我的命令",
-    )
-    finish_func = AsyncMock()
-    await handle_mycmd(event, AsyncMock(), AsyncMock(), finish_func)
-    finish_func.assert_called_once_with("Hello from my command!")
-```
+由于 handler 是纯函数，可以直接 import 测试，无需 mock NoneBot。测试示例参见 [`tests/commands/`](file:///d:/jstart/tests/commands/) 目录下的测试文件。
 
 ### 关联配置（添加新命令时必填）
 
@@ -349,23 +218,7 @@ register_cache_cleaner(_clear)
 
 ## 六、提示词扩展
 
-系统提示词通过 `config/prompts.py` 的 `PromptRegistry` 管理，采用**静态/动态分离**设计：
-
-- **静态部分**：身份、行为规则等进程级缓存，最大化 Provider 前缀缓存命中
-- **动态部分**：记忆、安全等实时渲染，每次调用时重新生成
-
-新增提示词只需在 `PromptRegistry` 中注册新模板：
-
-```python
-# config/prompts.py
-registry.register("my_feature", "你是一个{role}，请{action}。")
-```
-
-在服务中获取：
-
-```python
-prompt = PROMPT_REGISTRY.render("my_feature", role="助手", action="回答问题")
-```
+系统提示词通过 [`config/prompts.py`](file:///d:/jstart/config/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词只需在 `PromptRegistry` 中注册模板，服务中通过 `PROMPT_REGISTLER.render(name, **kwargs)` 获取。
 
 ---
 
@@ -375,106 +228,110 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 ---
 
-## 八、外部服务集成规范
+## 八、外部服务集成
 
-### 8.1 LLM API（兼容 OpenAI 接口）
+各外部服务的端点地址、认证方式、请求/响应格式、错误码分类等定义在对应服务实现源码中：
 
-| 项目 | 值 |
-|------|-----|
-| 基础 URL | `{llm_api_base}`（默认 `https://api.deepseek.com/v1`） |
-| 认证 | `Authorization: Bearer {llm_api_key}` |
-| 超时 | `llm_timeout`（默认 60s） |
+| 服务 | 实现文件 | 配置字段 |
+|------|---------|---------|
+| LLM API（OpenAI 兼容） | [`core/services/llm.py`](file:///d:/jstart/core/services/llm.py) | `config/fields/llm.py` |
+| 百度云 OCR | [`utils/media/media.py`](file:///d:/jstart/utils/media/media.py) | `config/fields/core.py` |
+| 百度云内容审核 | [`core/services/audit.py`](file:///d:/jstart/core/services/audit.py) | `config/fields/core.py` |
+| DashScope Rerank | [`utils/network/rerank.py`](file:///d:/jstart/utils/network/rerank.py) | `config/fields/llm.py` |
+| 阿里云 IQS（联网搜索） | [`utils/network/aliyun_iqs.py`](file:///d:/jstart/utils/network/aliyun_iqs.py) | `config/fields/llm.py` |
 
-**对话请求结构**：
-```
-messages = [
-  {"role": "system", "content": "角色设定..."},
-  {"role": "assistant", "name": "historical_context", "content": "【历史背景参考】\n记忆内容"},
-  {"role": "assistant", "name": "persona_context", "content": "【长期记忆人格参考】\n用户事实"},
-  {"role": "user", "name": "用户昵称", "content": "用户消息"}
-]
-tools = [{"type": "function", "function": {"name": "...", "description": "...", "parameters": {...}}}]
-```
+### 8.1 内部工具模块
 
-当 `enable_vision=True` 时，user 消息的 `content` 变为数组：`[{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}}]`
+以下工具模块由 Agent 工具或管线步骤内部调用，无需独立配置：
 
-**工具调用响应格式**：
-```json
-{"role": "tool", "tool_call_id": "call_abc123", "content": "工具结果"}
-```
+| 模块 | 实现文件 | 用途 |
+|------|---------|------|
+| 缺氧 Wiki API 解析器 | [`utils/parser/bwiki_api_parser.py`](file:///d:/jstart/utils/parser/bwiki_api_parser.py) | 通过 MediaWiki API 获取 Wikitext，解析 HTML 信息框，供 oni_wiki Agent 工具使用 |
+| Token 估算 | [`utils/infra/token_counter.py`](file:///d:/jstart/utils/infra/token_counter.py) | 使用 tiktoken 本地估算消息列表 token 数，用于 Agent 水位检测 |
+| 自动黑名单 | [`utils/text/auto_blacklist.py`](file:///d:/jstart/utils/text/auto_blacklist.py) | 跟踪注入检测/安全扫描触发次数，超过阈值自动加入黑名单并热重载生效 |
 
-**错误码映射**：
-- 401 → API Key 无效
-- 429 → `RateLimitExceeded`
-- 5xx → 重试（最多 3 次，指数退避）
+## 九、核心模块速查
 
-### 8.2 百度云 OCR
+关键模块的文件路径及入口方法一览（方法签名的 SSOT 是源码）：
 
-| 项目 | 值 |
-|------|-----|
-| 端点 | `https://aip.baidubce.com/rest/2.0/ocr/v1/general_basic` |
-| 认证 | OAuth 2.0 Client Credentials |
-| 请求格式 | `application/x-www-form-urlencoded` |
-| 超时 | 5s |
-
-Token 获取：`GET https://aip.baidubce.com/oauth/2.0/token?grant_type=client_credentials&client_id={api_key}&client_secret={secret_key}`
-
-OCR 请求：`POST {endpoint}?access_token={token}`，body: `image={base64}`
-
-**错误码分类**：
-- TOKEN（110/111/100）：刷新后重试
-- RATE_LIMIT（4/17/18/19）：等待后重试
-- PERMISSION（6）：检查控制台
-- INVALID_IMAGE（216200-216202/SDK100）：跳过
-
-### 8.3 百度云内容审核
-
-| 项目 | 值 |
-|------|-----|
-| 端点 | `https://aip.baidubce.com/rest/2.0/solution/v1/text_censor/v2/user_defined` |
-| 认证 | 与 OCR 共享 `BaiduTokenManager` |
-
-响应中 `conclusionType`: 1=合规, 2=不合规, 3=疑似。
-
-### 8.4 DashScope Rerank
-
-| 项目 | 值 |
-|------|-----|
-| 端点 | `https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank` |
-| 认证 | `Authorization: Bearer {rerank_api_key}` |
-| 超时 | 10s |
-
-请求体示例：
-```json
-{"model": "gte-rerank-v2", "input": {"query": "...", "documents": [...]}, "parameters": {"top_n": 5}}
-```
-
-### 8.5 阿里云 IQS（联网搜索）
-
-| 项目 | 值 |
-|------|-----|
-| 端点 | `https://cloud-iqs.aliyuncs.com/search/unified` |
-| 认证 | `Authorization: Bearer {aliyun_iqs_api_key}` |
-| 超时 | `web_search_request_timeout`（默认 10s） |
-
----
-
-## 九、核心 API 速查
-
-> 方法签名是代码的 SSOT。以下仅列出关键 API 路径供快速检索，详细参数和返回值请直接阅读源码。
-
-| 服务 | 文件 | 关键方法 |
-|------|------|---------|
-| 协议抽象 | `base/bot_protocol.py` | `send_message()`, `get_self_info()` |
-| 消息模型 | `base/message.py` | `IncomingMessage`, `OutgoingMessage` 及其工厂方法 |
-| 事件模型 | `base/events.py` | `MessageEvent` |
-| 管线编排 | `pipeline/message_context.py` | 12 步处理管线：`initialize` → `check_permission` → ... → `send_reply` |
-| 记忆后端 | `memory/file_backend.py` | `add()`, `search()`, `search_adaptive()`, `get_personality_text()` |
-| Agent 服务 | `core/services/agent.py` | `get_tools()`, `execute_tool()`, `run()` |
-| LLM 服务 | `core/services/llm.py` | `call()`, `call_with_tools()` |
+| 模块 | 文件 |
+|------|------|
+| 协议抽象 | [`base/bot_protocol.py`](file:///d:/jstart/base/bot_protocol.py) |
+| 消息模型 | [`base/message.py`](file:///d:/jstart/base/message.py) |
+| 事件模型 | [`base/events.py`](file:///d:/jstart/base/events.py) |
+| 管线编排 | [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) |
+| 管线数据容器 | [`pipeline/message_context_data.py`](file:///d:/jstart/pipeline/message_context_data.py) |
+| 消息发送器 | [`pipeline/message_sender.py`](file:///d:/jstart/pipeline/message_sender.py) |
+| 消息解析器 | [`pipeline/parser.py`](file:///d:/jstart/pipeline/parser.py) |
+| 上下文安全扫描 | [`pipeline/security.py`](file:///d:/jstart/pipeline/security.py) |
+| 短期上下文管理 | [`pipeline/manager.py`](file:///d:/jstart/pipeline/manager.py) |
+| 记忆后端 | [`memory/file_backend.py`](file:///d:/jstart/memory/file_backend.py) |
+| Agent 服务 | [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py) |
+| Agent 压缩 | [`core/services/agent_compaction.py`](file:///d:/jstart/core/services/agent_compaction.py) |
+| LLM 服务 | [`core/services/llm.py`](file:///d:/jstart/core/services/llm.py) |
+| 记忆服务门面 | [`core/services/memory.py`](file:///d:/jstart/core/services/memory.py) |
+| 内容审核服务 | [`core/services/audit.py`](file:///d:/jstart/core/services/audit.py) |
+| OCR 服务 | [`core/services/ocr.py`](file:///d:/jstart/core/services/ocr.py) |
+| 表情包服务 | [`core/services/meme.py`](file:///d:/jstart/core/services/meme.py) |
+| 图像描述服务 | [`core/services/image_caption.py`](file:///d:/jstart/core/services/image_caption.py) |
+| OneBot V11 适配器 | [`adapters/onebot_v11/`](file:///d:/jstart/adapters/onebot_v11/) |
+| 微信适配器 | [`adapters/wechat/`](file:///d:/jstart/adapters/wechat/) |
+| 微信心跳保活 | [`adapters/wechat/heartbeat.py`](file:///d:/jstart/adapters/wechat/heartbeat.py) |
+| 事件注册中心 | [`core/dispatcher.py`](file:///d:/jstart/core/dispatcher.py) |
+| 应用生命周期 | [`core/application.py`](file:///d:/jstart/core/application.py) |
+| 服务初始化 | [`core/init_modules.py`](file:///d:/jstart/core/init_modules.py) |
+| 服务注册表 | [`base/service_registry.py`](file:///d:/jstart/base/service_registry.py) |
+| 服务接口 | [`base/interfaces.py`](file:///d:/jstart/base/interfaces.py) |
+| 配置注入 | [`base/configurable.py`](file:///d:/jstart/base/configurable.py) |
+| ConfigView 基类 | [`base/config_view_base.py`](file:///d:/jstart/base/config_view_base.py) |
+| 熔断器 | [`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py) |
+| 限流与重试 | [`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py) |
+| 提示词注册表 | [`config/prompts.py`](file:///d:/jstart/config/prompts.py) |
+| 错误层次结构 | [`utils/infra/errors.py`](file:///d:/jstart/utils/infra/errors.py) |
+| 全局缓存注册表 | [`utils/infra/cache_registry.py`](file:///d:/jstart/utils/infra/cache_registry.py) |
+| 状态域管理 | [`utils/state/`](file:///d:/jstart/utils/state/)（conversation_store / cache_cleaners / cache_usage / compaction / message_dedup / domains） |
+| 百度 Token 管理 | [`utils/network/baidu_auth.py`](file:///d:/jstart/utils/network/baidu_auth.py) |
+| 百度错误码分类 | [`utils/network/baidu_error_handler.py`](file:///d:/jstart/utils/network/baidu_error_handler.py) |
+| 阿里云 IQS 搜索 | [`utils/network/aliyun_iqs.py`](file:///d:/jstart/utils/network/aliyun_iqs.py) |
+| DashScope Rerank | [`utils/network/rerank.py`](file:///d:/jstart/utils/network/rerank.py) |
+| 日志系统 | [`utils/infra/logger.py`](file:///d:/jstart/utils/infra/logger.py)（`CustomLogger`、SUCCESS 级别、JSON 格式）+ [`config/logging_config.py`](file:///d:/jstart/config/logging_config.py) |
+| 字段可见性 | [`config/constants.py`](file:///d:/jstart/config/constants.py)（`FIELD_VISIBILITY` 四级可见性、`CONFIG_SECTIONS` 分类） |
+| RTK 实时裁剪 | [`core/tools/rtk_filter.py`](file:///d:/jstart/core/tools/rtk_filter.py)（工具输出冗余内容裁剪） |
+| Token 估算 | [`utils/infra/token_counter.py`](file:///d:/jstart/utils/infra/token_counter.py) |
+| 自动黑名单 | [`utils/text/auto_blacklist.py`](file:///d:/jstart/utils/text/auto_blacklist.py) |
+| Mermaid 渲染 | [`utils/text/mermaid_renderer.py`](file:///d:/jstart/utils/text/mermaid_renderer.py) |
+| 表情包工具 | [`utils/text/meme_utils.py`](file:///d:/jstart/utils/text/meme_utils.py) |
+| 微信桥接处理器 | [`handlers/wechat_bridge.py`](file:///d:/jstart/handlers/wechat_bridge.py) |
+| 表情包收集器 | [`handlers/collector.py`](file:///d:/jstart/handlers/collector.py) |
+| 戳一戳处理器 | [`handlers/poke.py`](file:///d:/jstart/handlers/poke.py) |
+| 动作命令基础 | [`commands/actions_base.py`](file:///d:/jstart/commands/actions_base.py)（协议无关的戳一戳等逻辑） |
+| 图像描述供应商 | [`utils/media/image_caption/`](file:///d:/jstart/utils/media/image_caption/)（aliyun / baidu / custom / mock） |
+| 记忆后端基类 | [`memory/base.py`](file:///d:/jstart/memory/base.py)（`MemoryBackend` ABC，定义所有后端的 CRUD 接口） |
+| 记忆文件管理 | [`memory/file_admin.py`](file:///d:/jstart/memory/file_admin.py)（WebUI CRUD mixin） |
+| 记忆人格文件 | [`memory/file_personality.py`](file:///d:/jstart/memory/file_personality.py) |
+| 记忆前台维护 | [`memory/file_maintenance.py`](file:///d:/jstart/memory/file_maintenance.py) |
+| 记忆摘要工具 | [`memory/summary_utils.py`](file:///d:/jstart/memory/summary_utils.py)（LLM 摘要与查询改写） |
+| 记忆文件工具 | [`memory/file_utils.py`](file:///d:/jstart/memory/file_utils.py)（FTS5 查询展开、重要性估算） |
+| WebUI API — 配置 | [`webui/api/config.py`](file:///d:/jstart/webui/api/config.py) |
+| WebUI API — 认证 | [`webui/api/auth.py`](file:///d:/jstart/webui/api/auth.py) |
+| WebUI API — 状态 | [`webui/api/status.py`](file:///d:/jstart/webui/api/status.py) |
+| WebUI API — 表情包 | [`webui/api/meme.py`](file:///d:/jstart/webui/api/meme.py) |
+| WebUI API — 记忆 | [`webui/api/memory.py`](file:///d:/jstart/webui/api/memory.py) |
+| WebUI API — 表情映射 | [`webui/api/expression.py`](file:///d:/jstart/webui/api/expression.py) |
+| WebUI API — 微信 | [`webui/api/wechat.py`](file:///d:/jstart/webui/api/wechat.py) |
+| WebUI API — 连接测试 | [`webui/api/test_endpoints.py`](file:///d:/jstart/webui/api/test_endpoints.py) |
 
 ---
 
 ## 十、实用脚本工具（scripts/）
 
-详见 `scripts/` 目录下各脚本的头部注释。关键脚本：`mask_log.py`（日志脱敏）、`check_doc_coverage.py`（代码-文档同步检查）、`migrate_chromadb_to_file.py` / `migrate_file_to_chromadb.py`（记忆后端迁移）。
+| 脚本 | 用途 |
+|------|------|
+| [`mask_log.py`](file:///d:/jstart/scripts/mask_log.py) | 日志脱敏（替换 QQ 号等敏感信息），由 logrotate 轮转后自动调用 |
+| [`export_file_memory.py`](file:///d:/jstart/scripts/export_file_memory.py) | 从文件记忆后端（JSONL + SQLite FTS5）导出记忆为 JSONL 格式 |
+| [`export_chromadb_memory.py`](file:///d:/jstart/scripts/export_chromadb_memory.py) | 从 ChromaDB 后端导出长期记忆为 JSONL 格式 |
+| [`import_memory.py`](file:///d:/jstart/scripts/import_memory.py) | 将导出的 JSONL 文件导入到指定记忆后端（file / chromadb） |
+| [`migrate_chromadb_to_file.py`](file:///d:/jstart/scripts/migrate_chromadb_to_file.py) | ChromaDB → 文件记忆后端迁移 |
+| [`migrate_file_to_chromadb.py`](file:///d:/jstart/scripts/migrate_file_to_chromadb.py) | 文件记忆后端 → ChromaDB 迁移 |
+| [`gen_tree.py`](file:///d:/jstart/scripts/gen_tree.py) | 生成项目目录结构树，自动读取 `.gitignore` 排除规则 |
+| [`inspect_oni_message.py`](file:///d:/jstart/scripts/inspect_oni_message.py) | OniChat 消息格式分析工具，dump 后分析 JSON 结构 |

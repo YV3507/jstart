@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_fetch_url.py
+# tests/core/test_fetch_url.py
 """
 测试 FetchUrlTool（URL 原始 HTML 获取工具）
 

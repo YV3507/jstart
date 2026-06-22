@@ -1,3 +1,4 @@
+# core/tools/oni_wiki.py
 """
 《缺氧》Wiki 查询工具。
 优先使用本地持久化缓存与 RAG 知识库，

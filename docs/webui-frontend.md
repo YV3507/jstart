@@ -49,6 +49,23 @@ npm run build  # 生产构建（输出到 dist/）
 
 > 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
 
+### 后端 API 路由一览
+
+所有 API 挂载在 `WEBUI_MOUNT_PATH`（默认 `/webui`）下，需 JWT 鉴权（除 login 外）。
+
+| 文件 | 路由 | 主要端点 |
+|------|------|---------|
+| [`webui/api/auth.py`](file:///d:/jstart/webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`GET /verify` |
+| [`webui/api/config.py`](file:///d:/jstart/webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
+| [`webui/api/status.py`](file:///d:/jstart/webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态），`GET /stream`（日志 SSE） |
+| [`webui/api/meme.py`](file:///d:/jstart/webui/api/meme.py) | `/api/memes/` | CRUD + 上传、图片预览、上传记录 |
+| [`webui/api/memory.py`](file:///d:/jstart/webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
+| [`webui/api/expression.py`](file:///d:/jstart/webui/api/expression.py) | `/api/expressions/` | emoji / face / mface 三层映射 CRUD |
+| [`webui/api/wechat.py`](file:///d:/jstart/webui/api/wechat.py) | `/api/wechat/` | 状态查询、重连 |
+| [`webui/api/test_endpoints.py`](file:///d:/jstart/webui/api/test_endpoints.py) | `/api/test/` | LLM / Embedding / Rerank / 代理 / 百度服务连通性测试 |
+
+> 完整 OpenAPI 文档：启动 WebUI 后访问 `{WEBUI_MOUNT_PATH}/docs`（需 `WEBUI_ENABLE_DOCS=true`）。
+
 ### 目录结构
 
 ```

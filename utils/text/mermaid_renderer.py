@@ -1,20 +1,19 @@
+# utils/text/mermaid_renderer.py
 """
 Mermaid 图表渲染模块
 
 职责：
-  将 LLM 回复中的 ```mermaid ... ``` 代码块渲染为 PNG 图片，
-  通过 mermaid.ink API 实现，支持本地缓存和故障回退。
-
-使用（在 reply_generation.py 中调用）：
-    from utils.text.mermaid_renderer import process_mermaid_blocks
-    reply = await process_mermaid_blocks(reply, enable_mermaid_render, ...)
+  将 LLM 回复中的 ```mermaid ... ``` 代码块标记为 [mermaid:UUID] 占位符，
+  后台异步渲染为 PNG 图片（通过 mermaid.ink API），支持本地缓存和故障回退。
 
 流程：
   1. 从文本中提取 ```mermaid\n...\n``` 块
   2. 禁用时 → 移除所有 mermaid 块（静默降级）
-  3. 启用时 → 调用 mermaid.ink API 渲染为 PNG → 缓存到本地 → 
-     替换为 [mermaid:UUID] 占位符
-  4. 渲染失败 → 保留 mermaid 代码作为纯文本（回退）
+  3. 启用时 → 立即标记为 [mermaid:UUID] 占位符（不阻塞主流程）
+     - 缓存命中：立即可用，send_reply 直接发送图片
+     - 缓存未命中：后台渲染任务异步执行，当前消息回退为代码文本，
+       后续消息直接使用缓存图片
+  4. 渲染失败 → 从缓存中移除条目，再次遇到时重新尝试渲染
 """
 
 import hashlib
@@ -39,7 +38,15 @@ _MERMAID_TAG_RE = re.compile(r'\[mermaid:([a-f0-9]{16})\]')
 """匹配 [mermaid:UUID] 占位符标签。"""
 
 # ── 缓存 ─────────────────────────────────────────────────────────
-# UUID → 磁盘上的绝对路径
+# UUID → 磁盘上的绝对路径（用于 send_reply 时快速定位图片文件）
+# 缓存生命周期：
+#   - 运行时：内存 _cache 字典，随进程存在
+#   - 热重载：mermaid_renderer 模块被重新导入时 _cache 会重新初始化
+#     （因为模块级变量随模块重载而重置），不单独注册缓存清理器
+#   - 磁盘缓存：data/mermaid_cache/*.png，按 SHA256 前缀持久化，
+#     相同代码重复使用。不清理（图片小，命中后无更新）
+# 失效策略：无显式失效。mermaid 代码的 SHA256 前缀是确定性的，
+#           相同代码永远映射到相同 UUID。如需刷新缓存，手动删除 data/mermaid_cache/ 即可
 _cache: dict[str, str] = {}
 # UUID → 原始 mermaid 代码（用于记忆系统回填文本）
 _code_cache: dict[str, str] = {}
@@ -141,12 +148,12 @@ async def process_mermaid_blocks(
             return f"[Mermaid 图表]\n{code}\n[/Mermaid]"
         return _MERMAID_BLOCK_RE.sub(_disabled_repl, text).strip()
 
-    # 启用：逐块渲染
-    logger.debug(f"Mermaid 渲染已启用，处理 {len(blocks)} 个块")
+    # 启用：立即标记 + 后台渲染
+    logger.debug(f"Mermaid 渲染已启用，标记 {len(blocks)} 个块（后台渲染）")
 
-    # 反向遍历（避免替换时偏移问题）
     result_parts = []
     last_end = 0
+    background_tasks: list[asyncio.Task] = []
 
     for m in blocks:
         # 块之前的文本
@@ -157,29 +164,22 @@ async def process_mermaid_blocks(
         uuid = _mermaid_code_to_uuid(mermaid_code)
         cached_file = cache_path / f"{uuid}.png"
 
-        # 检查缓存
+        # 注册代码缓存（即时，无 IO）
+        _code_cache[uuid] = mermaid_code
+
         if cached_file.exists():
+            # 缓存命中：立即可用
+            _cache[uuid] = str(cached_file.absolute())
             logger.debug(f"Mermaid 缓存命中: {uuid}")
+        else:
+            # 缓存未命中：注册路径，后台异步渲染
             _cache[uuid] = str(cached_file.absolute())
-            _code_cache[uuid] = mermaid_code
-            result_parts.append(f"[mermaid:{uuid}]")
-            last_end = m.end()
-            continue
+            task = asyncio.create_task(
+                _render_and_cache(uuid, mermaid_code, cached_file, render_service, timeout)
+            )
+            background_tasks.append(task)
 
-        # 渲染
-        try:
-            img_data = await _render_mermaid(mermaid_code, render_service, timeout)
-            cached_file.write_bytes(img_data)
-            _cache[uuid] = str(cached_file.absolute())
-            _code_cache[uuid] = mermaid_code
-            logger.success(f"Mermaid 渲染成功: {uuid} ({len(img_data)} bytes)")
-            result_parts.append(f"[mermaid:{uuid}]")
-        except Exception as e:
-            logger.warning(f"Mermaid 渲染失败 (uuid={uuid}): {e}")
-            # 回退：保留 mermaid 代码作为纯文本
-            fallback = f"[Mermaid 图表]\n{mermaid_code}\n[/Mermaid]"
-            result_parts.append(fallback)
-
+        result_parts.append(f"[mermaid:{uuid}]")
         last_end = m.end()
 
     # 最后一段
@@ -206,3 +206,22 @@ async def _render_mermaid(code: str, service_url: str, timeout: int) -> bytes:
         resp = await client.get(url)
         resp.raise_for_status()
         return resp.content
+
+
+async def _render_and_cache(
+    uuid: str, code: str,
+    cached_file: Path, service_url: str, timeout: int,
+) -> None:
+    """后台任务：渲染 mermaid 为 PNG 并缓存到磁盘。
+
+    渲染失败时从 _cache 中移除条目，send_reply 会回退为代码文本。
+    """
+    try:
+        img_data = await _render_mermaid(code, service_url, timeout)
+        cached_file.write_bytes(img_data)
+        logger.success(f"Mermaid 渲染成功: {uuid} ({len(img_data)} bytes)")
+    except Exception as e:
+        logger.warning(f"Mermaid 渲染失败 (uuid={uuid}): {e}")
+        # 移除缓存条目，send_reply 检查 get_mermaid_image_path() 返回 None 时回退为文本
+        _cache.pop(uuid, None)
+        _code_cache.pop(uuid, None)

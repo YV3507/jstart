@@ -1,4 +1,5 @@
-# tests/test_pipeline_steps.py
+#!/usr/bin/env python3
+# tests/pipeline/test_pipeline_steps.py
 """
 测试 pipeline/steps/ 中的各步骤逻辑。
 
@@ -134,6 +135,7 @@ class TestImageProcessingSteps(unittest.IsolatedAsyncioTestCase):
         self.ctx.ocr_text = ""
         self.ctx.captions = []
         self.ctx._captions = []
+        self.ctx.ensure_enhanced_message = AsyncMock()
 
     async def test_process_images_vision_enabled_skips(self):
         self.ctx._cfg.enable_vision = True

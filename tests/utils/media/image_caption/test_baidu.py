@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/media/image_caption/test_baidu.py
-"""百度图像描述服务测试 — 完全 mock httpx 和 token 管理器，不依赖网络"""
+"""
+百度图像描述服务测试 — 完全 mock httpx 和 token 管理器，不依赖网络
+"""
 
 import sys
 import unittest
@@ -83,6 +86,7 @@ class TestBaiduImageCaptionService(unittest.IsolatedAsyncioTestCase):
             result = await service.caption_image(self.image_data)
 
         self.assertIsNotNone(result)
+        assert result is not None  # 类型收窄，为后续 assertIn 提供 str 保证
         self.assertIn("ERROR:token", result)
 
     async def test_caption_image_no_task_id(self):

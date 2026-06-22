@@ -1,3 +1,4 @@
+# commands/actions.py
 """
 普通用户动作类命令（戳一戳等）。
 
@@ -30,6 +31,20 @@ async def handle_poke(
 ) -> None:
     """
     戳一戳指定用户（支持数字参数、@多人、去重）。
+
+    处理流程：
+      1. 权限检查 → check_whitelist（群聊检查群白名单，私聊检查好友名单）
+      2. 目标解析 → parse_poke_targets（纯函数，见 actions_base.py）
+         - 支持数字 QQ：/戳 123456
+         - 支持 @ 用户：/戳 @user1 @user2
+         - 支持混合：/戳 123456 @user1
+         - 无目标时戳自己（发送者）
+         - 自动去重：dict.fromkeys() 保持顺序去重
+         - 排除机器人自身（但不能戳自己的提示独立处理）
+      3. 逐一执行戳操作 → adapter.send_poke()
+         - 群聊：向群内指定用户发送戳一戳
+         - 私聊：向对话用户发送戳一戳
+      4. 异常处理：单个目标失败不影响后续目标
 
     不通过 dispatcher 注册为命令，而是直接由 event_bindings 绑定到 NoneBot，
     因为此 handler 需要直接访问 bot.call_api 来执行戳操作。

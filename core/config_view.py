@@ -1,3 +1,4 @@
+# core/config_view.py
 """
 配置视图汇总导出 — 统一的 ConfigView 导入入口。
 

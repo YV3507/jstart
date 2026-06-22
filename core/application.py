@@ -1,3 +1,4 @@
+# core/application.py
 """
 应用生命周期管理（Application）
 

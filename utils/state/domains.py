@@ -1,3 +1,4 @@
+# utils/state/domains.py
 """
 全局可变状态域定义（由 utils/global_state/domains.py 迁移至此）
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/test_benchmarks.py
+# tests/utils/test_benchmarks.py
 """
 压力测试 / 基准测试
 
@@ -8,10 +8,6 @@
   2. 并发消息管线吞吐量（10 / 50 / 100 并发）
   3. 热重载完整流程耗时
   4. RTK 过滤 100 条结果的延迟
-
-运行方式：
-  python -m pytest tests/test_benchmarks.py -v --benchmark-skip（跳过实际 bench）
-  python -m pytest tests/test_benchmarks.py -v             （运行基准测试）
 """
 
 import sys

@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# tests/core/test_application.py
 """
 测试 Application 启动生命周期。
 

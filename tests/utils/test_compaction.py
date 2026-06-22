@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/utils/test_compaction.py
-"""上下文压缩追踪测试"""
+"""
+测试上下文压缩追踪测试
+"""
 
 import pytest
 from utils.state import compaction

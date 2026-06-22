@@ -1,9 +1,35 @@
 # base/config_views/service_configs.py
+"""
+服务配置视图（Service ConfigViews）。
+
+每个核心服务对应一个 ConfigView 类，声明自身所需的配置字段列表。
+_FIELD_NAMES 中的字段名与 config/fields/*.py 中的常量名（小写）对应，
+通过 ConfigViewBase.from_global() 自动从全局 Settings 映射。
+
+设计原则：
+  - 接口隔离：每个 ConfigView 只声明本服务需要的字段，不暴露无关配置
+  - 零样板：只需声明 _FIELD_NAMES 列表，无需编写任何映射逻辑
+  - 热重载友好：_get_cfg() 每次调用都重新 from_global() 获取最新值
+
+使用方式：
+    cfg = LLMServiceConfig.from_global()
+    value = cfg.llm_api_key  # 通过 __getattr__ 代理到 _values 字典
+
+关联文档：
+  - ConfigView 基类：base/config_view_base.py
+  - Configurable 混入类：base/configurable.py
+  - 系统配置视图：base/config_views/system_configs.py
+  - 架构文档：docs/architecture.md#24-配置管理与热重载
+"""
 
 from base.config_view_base import ConfigViewBase
 
 
 class LLMServiceConfig(ConfigViewBase):
+    """LLM 服务配置视图。
+
+    用于 core/services/llm.py，控制 LLM API 连接、路由评估、缓存监控等。
+    """
     _FIELD_NAMES = [
         "llm_api_key", "llm_api_base", "llm_timeout",
         "agent_tool_model", "enable_adaptive_routing",
@@ -22,6 +48,11 @@ class LLMServiceConfig(ConfigViewBase):
 
 
 class CommonMemoryConfig(ConfigViewBase):
+    """记忆服务公共配置视图。
+
+    作为 FileMemoryConfig、ChromaMemoryConfig、MemoryServiceConfig 的共享基类，
+    包含 DashScope 嵌入、RAG 检索、记忆排序等公共字段。
+    """
     _FIELD_NAMES = [
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
@@ -46,6 +77,11 @@ class CommonMemoryConfig(ConfigViewBase):
 
 
 class FileMemoryConfig(ConfigViewBase):
+    """文件记忆后端配置视图。
+
+    用于 memory/file_backend.py，包含 SQLite FTS 路径、查询重写、备份等专属配置。
+    继承 CommonMemoryConfig 的所有字段。
+    """
     _FIELD_NAMES = [
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
@@ -88,6 +124,11 @@ class FileMemoryConfig(ConfigViewBase):
 
 
 class ChromaMemoryConfig(ConfigViewBase):
+    """ChromaDB 记忆后端配置视图。
+
+    用于 memory/chroma_backend.py，包含 ChromaDB 连接和持久化路径配置。
+    继承 CommonMemoryConfig 的所有字段。
+    """
     _FIELD_NAMES = [
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
@@ -113,6 +154,11 @@ class ChromaMemoryConfig(ConfigViewBase):
 
 
 class MemoryServiceConfig(ConfigViewBase):
+    """记忆门面服务配置视图。
+
+    用于 core/services/memory.py（门面模式），聚合所有后端的配置。
+    包含 FileMemory 和 ChromaDB 两套后端的全部配置字段。
+    """
     _FIELD_NAMES = [
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
@@ -156,6 +202,10 @@ class MemoryServiceConfig(ConfigViewBase):
 
 
 class OCRServiceConfig(ConfigViewBase):
+    """OCR 服务配置视图。
+
+    用于 core/services/ocr.py，控制百度云 OCR 的 API 连接和识别参数。
+    """
     _FIELD_NAMES = [
         "baidu_ocr_api_key", "baidu_ocr_secret_key",
         "baidu_ocr_url", "baidu_ocr_language_type",
@@ -164,6 +214,10 @@ class OCRServiceConfig(ConfigViewBase):
 
 
 class AuditServiceConfig(ConfigViewBase):
+    """内容审核服务配置视图。
+
+    用于 core/services/audit.py，控制百度云文本审核和本地黑名单。
+    """
     _FIELD_NAMES = [
         "baidu_audit_api_key", "baidu_audit_secret_key",
         "content_blacklist", "audit_blacklist_mask",
@@ -172,6 +226,11 @@ class AuditServiceConfig(ConfigViewBase):
 
 
 class ImageCaptionServiceConfig(ConfigViewBase):
+    """图像描述服务配置视图。
+
+    用于 core/services/image_caption.py 和 utils/media/image_caption/，
+    控制各 Provider（百度/阿里/自定义）的连接参数。
+    """
     _FIELD_NAMES = [
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
@@ -187,6 +246,11 @@ class ImageCaptionServiceConfig(ConfigViewBase):
 
 
 class AgentServiceConfig(ConfigViewBase):
+    """Agent 服务配置视图。
+
+    用于 core/services/agent.py，控制 Agent 模式开关、工具调用、
+    上下文压缩、缓存预热和工具结果卸载等策略。
+    """
     _FIELD_NAMES = [
         "llm_api_key", "llm_api_base", "llm_timeout",
         "llm_model", "deepseek_reasoner_model",

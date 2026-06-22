@@ -1,5 +1,8 @@
+#!/usr/bin/env python3
 # tests/memory/test_file_maintenance.py
-"""文件记忆后台维护循环测试"""
+"""
+文件记忆后台维护循环测试
+"""
 
 import sys
 import unittest

@@ -1,3 +1,4 @@
+# base/config_view_base.py
 """
 配置视图基类（ConfigView）。
 

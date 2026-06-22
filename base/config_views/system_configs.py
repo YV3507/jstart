@@ -1,9 +1,29 @@
 # base/config_views/system_configs.py
+"""
+系统配置视图（System ConfigViews）。
+
+定义基础设施和编排层的配置视图，与服务层 ConfigView 分开管理。
+每个 ConfigView 对应一个非服务模块的配置需求。
+
+设计原则：
+  - 接口隔离：每个 ConfigView 只包含对应模块需要的字段
+  - 与 service_configs.py 互补：服务相关配置在 service_configs.py 中定义
+
+关联文档：
+  - 服务配置视图：base/config_views/service_configs.py
+  - ConfigView 基类：base/config_view_base.py
+  - 架构文档：docs/architecture.md#24-配置管理与热重载
+"""
 
 from base.config_view_base import ConfigViewBase
 
 
 class EntryConfig(ConfigViewBase):
+    """入口配置视图。
+
+    用于 bot.py 和 config/logging_config.py，
+    控制启动参数、日志设置和基础设施配置（需重启生效）。
+    """
     _FIELD_NAMES = [
         "admin_ids", "system_prompt",
         "log_level", "log_format", "content_blacklist",
@@ -12,6 +32,11 @@ class EntryConfig(ConfigViewBase):
 
 
 class HandlerConfig(ConfigViewBase):
+    """事件处理器配置视图。
+
+    用于 handlers/ 和 commands/ 目录下的纯函数处理器，
+    控制权限、限流、注入拦截、表情包收集等行为。
+    """
     _FIELD_NAMES = [
         "admin_ids",
         "enable_agent", "agent_enable_complexity",
@@ -34,6 +59,12 @@ class HandlerConfig(ConfigViewBase):
 
 
 class MessageContextConfig(ConfigViewBase):
+    """消息上下文配置视图。
+
+    用于 pipeline/message_context.py（核心编排器），
+    控制消息处理的完整生命周期参数：LLM 调用、Agent 模式、
+    权限检查、关键词触发、多媒体处理等。
+    """
     _FIELD_NAMES = [
         "llm_api_key", "llm_api_base", "llm_timeout",
         "llm_model", "deepseek_reasoner_model",
@@ -55,6 +86,11 @@ class MessageContextConfig(ConfigViewBase):
 
 
 class ContextManagerConfig(ConfigViewBase):
+    """短期上下文管理器配置视图。
+
+    用于 pipeline/manager.py，控制短期对话上下文的轮数、
+    过期时间、摘要生成和 Agent 历史保留策略。
+    """
     _FIELD_NAMES = [
         "context_max_turns", "context_expire_time",
         "context_max_conversations",
@@ -68,6 +104,11 @@ class ContextManagerConfig(ConfigViewBase):
 
 
 class ContextConfig(ConfigViewBase):
+    """消息解析与发送配置视图。
+
+    用于 pipeline/parser.py 和 pipeline/message_sender.py，
+    控制消息解析缓存、转发阈值、表情包决策和 Mermaid 渲染。
+    """
     _FIELD_NAMES = [
         "parse_cache_size", "parse_cache_ttl",
         "max_context_length", "reply_max_depth",
@@ -79,6 +120,10 @@ class ContextConfig(ConfigViewBase):
 
 
 class SecurityScanConfig(ConfigViewBase):
+    """上下文安全扫描配置视图。
+
+    用于 pipeline/security.py，控制多轮对话渐进式攻击检测的开关和参数。
+    """
     _FIELD_NAMES = [
         "enable_context_security_scan",
         "context_security_scan_message_count",
@@ -88,6 +133,11 @@ class SecurityScanConfig(ConfigViewBase):
 
 
 class NetworkConfig(ConfigViewBase):
+    """网络与限流配置视图。
+
+    用于 utils/throttle/、utils/network/、utils/media/ 等基础设施模块，
+    控制 API 重排序、全局/用户级限流、图片并发下载、OneBot 连接等。
+    """
     _FIELD_NAMES = [
         "rerank_api_key", "rerank_api_url", "rerank_model",
         "global_ratelimit_enable", "global_ratelimit_window",
@@ -105,7 +155,11 @@ class NetworkConfig(ConfigViewBase):
 
 
 class WeChatConfig(ConfigViewBase):
-    """微信桥接配置。"""
+    """微信桥接配置视图。
+
+    用于 handlers/wechat_bridge.py，控制微信 iLink 连接的启用、
+    用户白名单、降级模式、心跳保活和伪 QQ 号映射。
+    """
     _FIELD_NAMES = [
         "wechat_enable", "wechat_allow_users", "wechat_rate_limit",
         "wechat_fake_qq_base", "wechat_degrade_mode",
@@ -115,6 +169,11 @@ class WeChatConfig(ConfigViewBase):
 
 
 class ToolConfig(ConfigViewBase):
+    """Agent 工具配置视图。
+
+    用于 core/tools/ 下的各工具实现，
+    控制网络搜索、记忆检索、Wiki 查询等各工具的启用开关和参数。
+    """
     _FIELD_NAMES = [
         "enable_web_search", "enable_search_memory",
         "enable_query_oni_wiki", "enable_oni_rag_search",
@@ -131,6 +190,11 @@ class ToolConfig(ConfigViewBase):
 
 
 class WebUIConfig(ConfigViewBase):
+    """WebUI 管理界面配置视图。
+
+    用于 webui/ 模块，控制 FastAPI 子应用的挂载路径、
+    JWT 认证、CORS 跨域和 API 文档开关。
+    """
     _FIELD_NAMES = [
         "llm_api_key", "llm_api_base", "llm_timeout",
         "llm_model", "deepseek_reasoner_model",

@@ -1,4 +1,8 @@
-# tests/test_ocr_service.py
+#!/usr/bin/env python3
+# tests/core/test_ocr_service.py
+"""
+测试 OCR 服务初始化
+"""
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch

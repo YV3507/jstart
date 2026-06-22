@@ -1,4 +1,19 @@
 # pipeline/steps/permission.py
+"""
+权限检查步骤 — 消息管线的第 2 步。
+
+职责：
+  检查用户是否有权限与机器人交互：
+  - 黑名单检查：user_id 在黑名单中直接拒绝
+  - @提及检查：群聊中未 @ 机器人且不含关键词时忽略
+  - 私聊名单模式：whitelist/blacklist 两种模式
+  - 消息类型过滤：支持白名单群/私聊开关
+
+设计原则：
+  - 快速失败：前置检查，不进入后续处理
+  - 配置驱动：所有规则来自 MessageContextConfig
+"""
+
 import re
 from typing import TYPE_CHECKING
 
@@ -10,6 +25,7 @@ if TYPE_CHECKING:
 
 
 def _is_mentioned(ctx: "MessageContext") -> bool:
+    """判断机器人是否被 @ 提及。兼容协议前置和传统两种模式。"""
     if ctx._is_protocol_mode and ctx.base_event:
         if ctx.base_event.is_mentioned():
             return True

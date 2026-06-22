@@ -1,4 +1,5 @@
-# tests/test_tools_basic.py
+#!/usr/bin/env python3
+# tests/core/test_tools_basic.py
 """
 测试 core/tools/ 中的工具模块。
 
