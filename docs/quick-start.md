@@ -241,19 +241,9 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 > 参考 `bot.py` 末尾注释中的 `jstart-chromadb.service` 模板。
 > `chroma-*` 命令仅在 `MEMORY_BACKEND=chromadb` 时使用，需手动管理容器。
 
-### 8.4 数据目录结构（文件记忆方案默认）
+### 8.4 数据目录结构
 
-使用默认文件记忆方案时，`data/` 目录包含以下内容：
-
-| 路径 | 说明 |
-|------|------|
-| `data/raw_logs/` | 原始对话日志（JSONL，按 ISO 周分文件） |
-| `data/memory_index.db` | SQLite FTS5 全文索引 + 实体关系表（`memory_entities` / `memory_relations`） |
-| `data/personality/core_facts.md` | 自动提炼的核心人格事实（含叙事摘要） |
-| `data/personality/user_facts.md` | 用户相关事实 |
-| `data/personality/recent_facts.json` | 即时事实持久化缓冲（重启后恢复） |
-
-> 使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
+使用默认文件记忆方案时，`data/` 目录的结构详见[架构设计 - 长期记忆系统](architecture.md#43-长期记忆系统)。使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
 
 ### 8.5 Nginx 反向代理（前端）
 
@@ -333,87 +323,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ---
 
-## 10. 部署依赖清单
 
-### 10.1 Python 依赖
-
-| 包名 | 最低版本 | 用途 |
-|------|---------|------|
-| `nonebot2[fastapi]` | `>=2.4.0` | 聊天机器人框架 + ASGI 服务 |
-| `nonebot-adapter-onebot` | `>=2.4.0` | OneBot V11 协议适配 |
-| `fastapi` | `>=0.135.0` | WebUI 后端 API |
-| `uvicorn[standard]` | `>=0.41.0` | ASGI 服务器 |
-| `pydantic` | `>=2.12.0` | 数据建模与验证 |
-| `pydantic-settings` | `>=2.13.0` | 配置管理 |
-| `openai` | `>=2.24.0` | LLM API 客户端 |
-| `httpx` | `>=0.28.0` | HTTP 客户端 |
-| `tenacity` | `>=9.0.0` | 重试与退避 |
-| `cachetools` | `>=7.0.0` | TTL 缓存 |
-| `loguru` | `>=0.7.0` | 日志 |
-| `aiofiles` | `>=25.0.0` | 异步文件 I/O |
-| `aiosqlite` | `>=0.22.0` | 异步 SQLite |
-| `jieba` | `>=0.42.1` | 中文分词 |
-| `PyJWT` | `>=2.12.0` | JWT 令牌 |
-| `python-multipart` | `>=0.0.22` | 文件上传 |
-| `psutil` | `>=6.1.0` | 系统资源监控 |
-| `beautifulsoup4` | `>=4.14.0` | HTML 解析 |
-| `curl-cffi` | `>=0.7.0` | 模拟浏览器 HTTP 请求 |
-
-### 10.2 可选依赖
-
-| 包名 | 分组 | 用途 |
-|------|------|------|
-| `chromadb` | `chromadb` | ChromaDB 向量记忆后端 |
-| `wechatbot-sdk` | `wechat` | 微信 iLink 协议适配 |
-| `pytest` | `test` | 测试框架 |
-| `pytest-asyncio` | `test` | 异步测试 |
-| `ruff` | `dev` | 代码检查与格式化 |
-| `pyright` | `dev` | 静态类型检查 |
-
-### 10.3 外部服务清单
-
-| 服务 | 必需性 | 用途 | 默认提供商 |
-|------|--------|------|-----------|
-| LLM API（OpenAI 兼容） | **必需** | 对话、路由、摘要、Agent | DeepSeek |
-| 百度云 OCR | 可选 | 图片文字识别 | 百度 AI |
-| 百度云内容审核 | 可选 | 敏感内容过滤 | 百度 AI |
-| 百度云图像描述 | 可选 | 图片内容理解 | 百度 AI |
-| DashScope（通义） | 可选 | Embedding + Rerank | 阿里云 |
-| 阿里云 IQS | 可选 | 联网搜索 | 阿里云 |
-| Brave Search / Tavily | 可选 | 替代搜索引擎 | — |
-| OneBot 客户端 | **必需** | 与 QQ 通信 | NapCat / LLOneBot |
-
-### 10.4 Docker Compose（ChromaDB 模式）
-
-```yaml
-version: '3.8'
-services:
-  chromadb:
-    image: chromadb/chroma:latest
-    container_name: jstart-chroma
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./data/chromadb:/chroma/chroma
-    environment:
-      - IS_PERSISTENT=TRUE
-      - PERSIST_DIRECTORY=/chroma/chroma
-      - ANONYMIZED_TELEMETRY=FALSE
-    restart: unless-stopped
-```
-
-### 10.5 性能基准指标
-
-| 指标 | 阈值 | 说明 |
-|------|------|------|
-| FTS5 单表 1 万条检索 P50 | < 10ms | 全文搜索 |
-| FTS5 单表 10 万条检索 P50 | < 50ms | 全文搜索 |
-| LLM 首 token 延迟 P50 | < 2s | 从发送请求到收到首个 token |
-| 全管线处理（不含 LLM）P50 | < 500ms | 消息接收→回复生成 |
-| 记忆摘要批处理（20 条）P50 | < 5s | 生成一条摘要 |
-| WebUI API 响应 P50 | < 200ms | 管理 API |
-| Agent 工具调用超时 | 30s | 单个工具最大执行时间 |
-| Agent 会话超时 | 300s | 整个 Agent 循环最大时间 |
 
 ---
 
@@ -467,7 +377,7 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ## 12. 故障排查
 
-### 12.1 常见症状
+### 常见症状速查
 
 | 症状 | 可能原因 | 修复步骤 |
 |------|---------|---------|
@@ -479,39 +389,12 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 | **OCR 不工作** | API Key 未配置 | 填写 `.env` 中百度 OCR 密钥 |
 | | QPS 超限 | 降低 `OCR_CONCURRENCY` |
 | **记忆检索无结果** | 长期记忆关闭 | 启用 `ENABLE_LONG_TERM_MEMORY` |
-| | 刚写入被排除 | 默认排除最近 60s 写入 |
 | **WebUI 无法访问** | WebUI 未启用 | 设置 `WEBUI_ENABLED=true` 并重启 |
 | | 静态文件未构建 | 执行 `cd webui-frontend && npm run build` |
 | **热重载后行为异常** | 需重启字段未重启 | 修改 `HOST`/`PORT`/`LOG_LEVEL` 等需重启 |
 | **微信桥接不工作** | `WECHAT_ENABLE=false` | 设置 `WECHAT_ENABLE=true` 并重启 |
-| | SDK 未安装 | `pip install wechatbot` |
 
-### 12.2 日志关键词快速定位
-
-| 日志关键词 | 含义 | 推荐行动 |
-|-----------|------|---------|
-| `check_permission` | 权限检查 | 检查白名单/黑名单 |
-| `is_rate_limited=True` | 用户触发限流 | 检查限流配置 |
-| `route result` | 路由评估结果 | 检查路由配置 |
-| `LLM 服务未注册` | LLM 不可用 | 检查 API Key 和网络 |
-| `熔断器打开` | 外部服务熔断 | 等待冷却，检查服务状态 |
-| `记忆摘要完成` | 后台摘要成功 | 正常 |
-| `WebUI 已成功挂载` | WebUI 就绪 | 正常 |
-
-### 12.3 硬件建议
-
-| 场景 | 最低配置 | 推荐配置 |
-|------|---------|---------|
-| 个人使用（预设 balanced） | 2C2G | 2C4G |
-| 大群高并发（预设 performance） | 2C4G | 4C8G |
-| 完整功能（预设 full） | 4C8G | 4C16G |
-| 最小化验证（预设 minimal） | 1C1G | 1C2G |
-
-### 12.4 容量规划
-
-- **短期上下文内存**：每条对话 ≈ 2KB，500 个并发会话 ≈ 5MB
-- **SQLite 增长**：每天 1000 条消息 ≈ 700KB/天，每年 ≈ 250MB
-- **JSONL 日志**：每天 1000 条消息 ≈ 500KB/天，保留 52 周 ≈ 180MB
+> 完整故障排查（日志关键词定位、硬件建议、容量规划）见 [quick-start.md 附录](#)，或在 [`docs/`](README.md) 中搜索相关模块文档。
 
 ---
 

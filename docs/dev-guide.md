@@ -1,5 +1,7 @@
 # 二次开发指南
 
+> **相关 ADR**：[ADR-0009: 协议前置架构](adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](adr/0014-rtk-filter.md)
+
 扩展 Jstart 的功能涉及以下能力：添加新服务、新 Agent 工具、新命令、新协议适配器、管理全局缓存。
 
 ---
@@ -58,6 +60,15 @@ def test_my_service():
     result = await service.process("hello")
     assert result == ...
 ```
+
+### 关联配置（添加新服务时必填）
+
+新服务所需的配置项应在 `config/fields/` 下对应文件中定义（如 LLM 相关放 `llm.py`，消息相关放 `message.py`）。请确认：
+
+- [ ] 在 `config/fields/*.py` 中添加了新的配置常量及其注释（类型、默认值、作用描述）
+- [ ] 在 `base/config_views/` 中添加了对应的 ConfigView（`_FIELD_NAMES` 引用新字段）
+- [ ] 如果新配置项影响 WebUI 展示，检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
+- [ ] 如果新配置项是敏感字段（API Key 等），在 ConfigView 中标记 `write_only=True`
 
 ### 1.1 Mermaid 图表渲染扩展
 
@@ -158,7 +169,7 @@ class MyTool(BaseTool):
 | `web_search` | `web_search.py` | 联网搜索（阿里云 IQS） | ✅ |
 | `query_oni_wiki` | `oni_wiki.py` | 《缺氧》Wiki 查询（持久缓存 + 懒更新，优先本地数据） | ✅ |
 | `oni_rag_search` | `oni_rag.py` | 《缺氧》本地 RAG 知识库搜索（URL 不可靠且时效性欠佳） | ✅ |
-| `fetch_url` | `fetch_url.py` | URL 原始 HTML 获取 | ❌（原始 HTML 不适合 RTK） |
+| `fetch_url` | `fetch_url.py` | URL 网页内容获取与结构化文本提取（curl_cffi TLS 指纹模拟 → httpx 降级 → BeautifulSoup 提取 → 编码检测） | ❌（提取内容不适合 RTK） |
 | `system_time` | `system_time.py` | 服务器系统时间查询 | ✅ |
 | `rtk_filter` | `rtk_filter.py` | RTK 实时冗余裁剪（工具而非注册工具） | — |
 
@@ -169,6 +180,15 @@ class MyTool(BaseTool):
 | RTK 输出过滤 | 覆写 `output_filter()` 方法 |
 | 缓存预热 | 设置 `warm_cache_chars_threshold` 阈值 |
 | 会话 ID 注入 | 设置 `requires_conversation_id=True` |
+
+### 关联配置（添加新工具时必填）
+
+如果新工具依赖外部 API 或服务，需要关联配置项：
+
+- [ ] 在 `config/fields/llm.py`（或对应文件）中添加工具相关的配置常量（如 API Key、端点地址、超时等）
+- [ ] 在 `base/config_views/service_configs.py` 的 `AgentConfig` 中添加 `_FIELD_NAMES` 引用（如果工具需要全局配置）
+- [ ] 如果工具有启用/关闭开关，确保 `core/services/agent.py` 的 `_tool_registry` 中 `register` 时检查对应配置项
+- [ ] 内置工具参考表中的 RTK 启用状态，新工具如需 RTK 裁剪，设置 `enable_rtk = True`
 
 ---
 
@@ -261,12 +281,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 | `check_admin(user_id, send_func=None) → bool` | 检查是否为管理员 |
 | `check_whitelist(user_id, group_id, is_group, send_func=None) → bool` | 检查白名单/黑名单（支持 `require_group`、`require_friend` 细粒度控制）|
 
-**私聊名单模式**由 `private_chat_list_mode` 配置项决定：
-
-| 模式 | 行为 |
-|------|------|
-| `whitelist` | 仅 `allowed_friend_ids` 中用户可用 |
-| `blacklist` | 禁止 `allowed_friend_ids` 中用户 |
+**私聊名单模式**（`private_chat_list_mode`）的行为详见[命令参考 - 权限机制](commands.md#三权限机制)。
 
 ### 3.6 测试新命令
 
@@ -288,6 +303,15 @@ async def test_mycmd():
     await handle_mycmd(event, AsyncMock(), AsyncMock(), finish_func)
     finish_func.assert_called_once_with("Hello from my command!")
 ```
+
+### 关联配置（添加新命令时必填）
+
+如果新命令需要权限控制或配置项支持，请确认：
+
+- [ ] 如果命令涉及群聊范围控制，确认 `ALLOWED_GROUP_IDS` / `ALLOWED_FRIEND_IDS` 配置是否需更新
+- [ ] 如果命令有独立开关或参数，在 `config/fields/core.py`（或对应文件）中添加配置常量
+- [ ] 如果命令使用外部 API（如查询天气、翻译等），在 `config/fields/llm.py` 中添加 API Key 和端点配置
+- [ ] 在 `commands.md` 中添加新命令的说明和用法
 
 ---
 
@@ -345,9 +369,15 @@ prompt = PROMPT_REGISTRY.render("my_feature", role="助手", action="回答问�
 
 ---
 
-## 七、外部服务集成规范
+## 七、Agent 上下文压缩与缓存管理
 
-### 7.1 LLM API（兼容 OpenAI 接口）
+Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`）管理长对话上下文。分层水位检测（green/yellow/red）、消息序列稳定化、缓存预热与追踪的完整实现见 `core/services/agent_compaction.py` 和 `utils/state/cache_usage.py`、`utils/state/compaction.py` 源码。
+
+---
+
+## 八、外部服务集成规范
+
+### 8.1 LLM API（兼容 OpenAI 接口）
 
 | 项目 | 值 |
 |------|-----|
@@ -378,7 +408,7 @@ tools = [{"type": "function", "function": {"name": "...", "description": "...", 
 - 429 → `RateLimitExceeded`
 - 5xx → 重试（最多 3 次，指数退避）
 
-### 7.2 百度云 OCR
+### 8.2 百度云 OCR
 
 | 项目 | 值 |
 |------|-----|
@@ -397,7 +427,7 @@ OCR 请求：`POST {endpoint}?access_token={token}`，body: `image={base64}`
 - PERMISSION（6）：检查控制台
 - INVALID_IMAGE（216200-216202/SDK100）：跳过
 
-### 7.3 百度云内容审核
+### 8.3 百度云内容审核
 
 | 项目 | 值 |
 |------|-----|
@@ -406,7 +436,7 @@ OCR 请求：`POST {endpoint}?access_token={token}`，body: `image={base64}`
 
 响应中 `conclusionType`: 1=合规, 2=不合规, 3=疑似。
 
-### 7.4 DashScope Rerank
+### 8.4 DashScope Rerank
 
 | 项目 | 值 |
 |------|-----|
@@ -419,7 +449,7 @@ OCR 请求：`POST {endpoint}?access_token={token}`，body: `image={base64}`
 {"model": "gte-rerank-v2", "input": {"query": "...", "documents": [...]}, "parameters": {"top_n": 5}}
 ```
 
-### 7.5 阿里云 IQS（联网搜索）
+### 8.5 阿里云 IQS（联网搜索）
 
 | 项目 | 值 |
 |------|-----|
@@ -429,90 +459,22 @@ OCR 请求：`POST {endpoint}?access_token={token}`，body: `image={base64}`
 
 ---
 
-## 八、核心 API 速查
+## 九、核心 API 速查
 
-### 8.1 协议抽象层
+> 方法签名是代码的 SSOT。以下仅列出关键 API 路径供快速检索，详细参数和返回值请直接阅读源码。
 
-**BotProtocol** (`base/bot_protocol.py`) 是所有平台适配器必须实现的接口：
-- `async send_message(target, message: OutgoingMessage) → bool`
-- `async get_self_info() → BotSelfInfo`
+| 服务 | 文件 | 关键方法 |
+|------|------|---------|
+| 协议抽象 | `base/bot_protocol.py` | `send_message()`, `get_self_info()` |
+| 消息模型 | `base/message.py` | `IncomingMessage`, `OutgoingMessage` 及其工厂方法 |
+| 事件模型 | `base/events.py` | `MessageEvent` |
+| 管线编排 | `pipeline/message_context.py` | 12 步处理管线：`initialize` → `check_permission` → ... → `send_reply` |
+| 记忆后端 | `memory/file_backend.py` | `add()`, `search()`, `search_adaptive()`, `get_personality_text()` |
+| Agent 服务 | `core/services/agent.py` | `get_tools()`, `execute_tool()`, `run()` |
+| LLM 服务 | `core/services/llm.py` | `call()`, `call_with_tools()` |
 
-**消息模型** (`base/message.py`)：
-- `IncomingMessage`: `segments`, `get_plaintext()`, `get_images()`, `get_at_targets()`
-- `OutgoingMessage`: `segments`, 工厂方法 `text()`, `image()`, `at()`, `face()`, `mface()`
+---
 
-**事件模型** (`base/events.py`)：
-- `MessageEvent`: `message_id`, `user_id`, `group_id`, `is_group`, `message`
+## 十、实用脚本工具（scripts/）
 
-### 8.2 核心编排器 MessageContext
-
-`pipeline/message_context.py` 的 12 步管线（完整状态机见 [architecture.md 附 A](architecture.md#附-a启动生命周期与状态机)）：
-
-| 方法 | 说明 |
-|------|------|
-| `initialize()` | 获取 Bot 昵称，解析引用/转发 |
-| `check_permission()` | 黑白名单/@/关键词检查 |
-| `check_rate_limit()` | 用户级限流 |
-| `extract_images()` | 下载图片 |
-| `process_images()` | OCR + 图像描述 |
-| `build_final_text()` | 组装 LLM 文本 |
-| `audit_input()` | 输入审核 |
-| `route()` | 自适应路由 |
-| `generate_reply(use_agent, complexity)` | LLM 回复生成 |
-| `audit_output(reply)` | 输出审核 |
-| `store_memories(reply)` | 存储记忆 |
-| `send_reply(reply, send_func)` | 发送回复 |
-| `commit_agent_history()` | 提交 Agent 历史 |
-
-### 8.3 记忆后端 FileMemoryBackend
-
-`memory/file_backend.py` 公共方法：
-
-| 方法 | 说明 |
-|------|------|
-| `add(conv, role, content, metadata)` | 写入 JSONL + FTS5 |
-| `search(conv, query, top_k)` | FTS5 搜索 + 排序 |
-| `search_adaptive(conv, query, complexity)` | 按复杂度选择 top_k |
-| `get_personality_text(user_id)` | 获取人格文本 |
-| `list_memories(conv, page, page_size)` | 分页查询 |
-| `delete_memory(id)` / `update_memory(id, content)` | 管理接口 |
-
-### 8.4 Agent 服务
-
-`core/services/agent.py` 的 `AgentService`：
-
-| 方法 | 说明 |
-|------|------|
-| `get_tools()` | 获取启用工具列表（从 ToolConfig 读取） |
-| `execute_tool(name, args, conv_id)` | 执行工具（30s 超时 + RTK 过滤） |
-| `run(initial_messages, conv_id)` | Agent 主循环 |
-
-内置工具（7 个）：`search_memory`, `web_search`, `query_oni_wiki`, `oni_rag_search`, `fetch_url`, `system_time`, `rtk_filter`（非注册工具）。
-
-### 8.5 LLM 服务
-
-`core/services/llm.py` 的 `OpenAIService`：
-
-| 方法 | 说明 |
-|------|------|
-| `call(messages, model?, temperature?)` | 简单对话 |
-| `call_with_tools(messages, tools)` | 工具调用 |
-| `close()` | 关闭连接池 |
-
-### 8.6 错误层次结构
-
-```
-JstartError
-├── ServiceError
-│   └── ServiceNotFoundError    — 服务未注册
-├── RateLimitError
-│   └── RateLimitExceeded       — 全局限流
-├── CircuitBreakerError
-│   └── CircuitBreakerOpenError — 熔断器打开
-├── NonRetryableError
-│   ├── BaiduAuditFailureError   — 审核拒绝
-│   ├── BaiduImageInvalidError   — 图片无效
-│   ├── BaiduPermissionError     — 权限错误
-│   └── BaiduParamError          — 参数错误
-└── ConfigError                   — 配置校验失败
-```
+详见 `scripts/` 目录下各脚本的头部注释。关键脚本：`mask_log.py`（日志脱敏）、`check_doc_coverage.py`（代码-文档同步检查）、`migrate_chromadb_to_file.py` / `migrate_file_to_chromadb.py`（记忆后端迁移）。

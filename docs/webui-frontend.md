@@ -47,29 +47,17 @@ npm run build  # 生产构建（输出到 dist/）
 - 过期处理：401 → 清除令牌 → 跳转 `/login`
 - 路由守卫：`ProtectedRoute` 组件
 
+> 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
+
 ### 目录结构
 
 ```
-webui-frontend/
-├── src/
-│   ├── App.tsx              # 路由 + Ant Design 主题
-│   ├── styles/global.css    # 侧边栏深色主题、滚动条
-│   ├── types/index.ts       # TypeScript 类型定义
-│   ├── utils/               # request.ts, format.ts, logParser.ts
-│   ├── hooks/               # useStatus, useTableHeight
-│   ├── services/            # auth, status, config, meme, memory, connectionTest, expression, wechat
-│   ├── components/          # 通用组件
-│   │   ├── AppLayout.tsx, ProtectedRoute.tsx, Hitokoto.tsx, TestPanelLayout.tsx
-│   │   └── common/          # ResizableHeader, GenericResultCard, MemoryRankWeights, RoleBonusSlider
-│   └── pages/               # 页面组件
-│       ├── Login/           # 登录页
-│       ├── Dashboard/       # 仪表盘
-│       ├── MemeManage/      # 表情包管理
-│       ├── Logs/            # 日志查看
-│       ├── MemoryManage/    # 记忆管理
-│       ├── ExpressionManage/# 表情映射管理（emoji/mface/face）
-│       ├── WeChatManage/    # 微信管理
-│       ├── Settings/        # 系统配置（后端驱动渲染）
-│       └── ConnectionTest/  # 连接测试
-└── package.json
+webui-frontend/src/
+├── App.tsx               # 路由 + Ant Design 主题
+├── types/index.ts        # TypeScript 类型定义
+├── utils/                # request.ts, format.ts, logParser.ts
+├── hooks/                # useStatus (轮询), useTableHeight (自适应)
+├── services/             # API 服务层 (auth, config, meme, memory 等)
+├── components/           # 通用组件 (AppLayout, ProtectedRoute 等)
+└── pages/                # 页面组件 (Login, Dashboard, MemeManage, Settings 等)
 ```

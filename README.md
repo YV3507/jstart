@@ -54,7 +54,7 @@
 |------|----------|
 | **新用户** | [快速开始](docs/quick-start.md) → [命令参考](docs/commands.md) |
 | **开发者** | [架构设计](docs/architecture.md) → [二次开发指南](docs/dev-guide.md) |
-| **运维** | [WebUI API](docs/webui-api.md) → [配置参考](docs/configuration.md) |
+| **运维** | [架构设计](docs/architecture.md) → [`config/fields/`](config/fields/) |
 
 ---
 

@@ -300,7 +300,7 @@ sequenceDiagram
 
 > **⚡ 并发安全：Agent 历史延迟提交**：Agent 模式在运行期间持有 `agent_history` 的本地副本（通过 `get_agent_history()` 快照），不直接写入全局。回复文本通过 `generate_reply()` 以 `(text, pending_history)` 元组返回。`send_reply()` 发送成功后，handler 调用 `commit_agent_history()`，在 per-conversation 粒度的锁保护下执行 **append 而非替换** 操作，将本轮 `[user_msg, assistant_reply]` 附加到全局历史末尾。这样，即使消息 A 和 B 同时到达同一会话且 A 先完成发送、B 后完成发送，最终 `agent_history` 不会丢失任一轮的对话记录。短期上下文（`update_context`）在 `store_memories()` 阶段已写入，不受此延迟影响。
 
-> **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。管线步骤可通过 `ctx.track_resource(cleanup)` 注册异步清理回调，当异常发生时 handler 调用 `ctx.rollback()` 逆序执行所有已注册清理任务。回滚幂等（多次调用安全）、单任务容错（单个清理失败不阻断其余任务），重置限流标志位。详见 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
+> **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
 
 ### 2.3.1 Pipeline 事务性回滚
 
@@ -323,13 +323,9 @@ async def some_step(ctx: MessageContext):
 - **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务
 - **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志
 
-> 关于更多可靠性设计细节（熔断器参数、超时重试、降级策略明细），见 [附 E：可靠性设计](#附-e可靠性设计)。
-
 ### 2.4 配置管理与热重载
 
-配置加载优先级：**.env 环境变量** > **config/settings.json** (WebUI 编辑持久化) > **config/__init__.py** 默认值。
-
-场景化配置预设存储在 `config/presets/` 目录下（5 个独立文件），通过环境变量 `CONFIG_PRESET` 在启动时输出场景信息，仅供参考不会覆盖实际配置，帮助新人快速理解不同场景的合理参数范围。
+配置加载优先级：`.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值。场景化配置预设存储在 `config/presets/` 目录下（5 个独立文件，详见源码注释）。
 
 #### ConfigView 依赖注入（核心架构）
 
@@ -497,19 +493,19 @@ state.stats()          # 返回各容器大小统计
 
 | 编号 | 决策 | 状态 |
 |------|------|------|
-| [ADR-0001](adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
-| [ADR-0002](adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
-| [ADR-0003](adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
-| [ADR-0004](adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
-| [ADR-0005](adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
-| [ADR-0006](adr/0006-configview.md) | ConfigView 模式 | Accepted |
-| [ADR-0007](adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
+| [ADR-0001](archive/adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
+| [ADR-0002](archive/adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
+| [ADR-0003](archive/adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
+| [ADR-0004](archive/adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
+| [ADR-0005](archive/adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
+| [ADR-0006](archive/adr/0006-configview.md) | ConfigView 模式 | Accepted |
+| [ADR-0007](archive/adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
 
 > **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 
 ### 2.5 安全体系
 
-安全防护采用**六层过滤**：[本地黑名单 → PII 检测 → 百度文本审核 → 注入检测 → 上下文安全扫描 → 自动黑名单](security.md)。
+安全防护采用**六层过滤**：本地黑名单 → PII 检测 → 百度文本审核 → 注入检测 → 上下文安全扫描 → 自动黑名单（详见下方[安全体系](#42-安全体系)章节）。
 
 | 层级 | 组件 | 职责 |
 |------|------|------|
@@ -520,7 +516,7 @@ state.stats()          # 返回各容器大小统计
 | 上下文扫描 | `security.py` | 多轮渐进式攻击检测 |
 | 自动黑名单 | `auto_blacklist.py` | 累计触发阈值后自动拉黑并热重载 |
 
-> 详见独立文档：[安全体系](security.md)。
+> 详见下方[安全体系](#42-安全体系)章节。
 
 ### 2.6 Agent 工具调用
 
@@ -589,101 +585,15 @@ class AgentService(Configurable):
 - **全局 API 限流**：控制所有 LLM API 请求的总频率。
 - **重试**：使用 `tenacity` 库，装饰器 `common_retry_with_5xx` 对可重试异常（网络超时、5xx 状态码）进行指数退避重试，不可重试错误（审核失败、权限错误）则直接抛出。
 
-### 2.8 项目统计数据
-
-| 指标 | 数值 |
-|------|------|
-| 协议抽象定义 | 3（message.py / events.py / bot_protocol.py） |
-| 内置协议适配器 | 2（OneBot V11 + 微信 WeChat） |
-| ConfigView 数据类 | 19 个（`_FIELD_NAMES` 风格，全部继承 ConfigViewBase，自动映射） |
-| 后端专属配置 | CommonMemoryConfig（共享）→ FileMemoryConfig / ChromaMemoryConfig（子类） |
-| 服务类使用 Configurable 混入 | 5（LLM / Memory / Agent / OCR / Audit） |
-| 命令模块使用装饰器 | 4（@require_admin / @require_whitelist / @command_error_handler） |
-| 模块级 _get_cfg() 函数 | 14（工具模块 / WebUI 模块） |
-| 可配置参数（Pydantic Settings） | 230+（自动从 config.py 常量映射） |
-| 手动 Field 声明 | 0（_SettingsMeta 元类消除全部重复 Field） |
-| 熔断器保护的外部服务 | 2（ChromaDB / DashScope embedding） |
-| ServiceRegistry 核心服务 | 8 |
-| 统一异常层次结构 | 1（JstartError ← 6 个子类） |
-| Agent 工具 | 7（search_memory / web_search / oni_wiki(持久缓存+懒更新) / oni_rag_search / fetch_url / system_time + rtk_filter 工具） |
-| 全局可变状态容器 | 6（对话上下文 / 限流 / 熔断器 / 消息去重 / 缓存清理器 / 缓存用量） |
-| 一次性清理函数 | state.reset() 覆盖全部 |
-| 场景化配置预设 | 5（minimal / balanced / full / performance / debug，独立文件） |
-| 测试文件数 | 30 |
-
 #### 2.6.3 表情映射系统（Expression Mapping）
 
-`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见独立文档：[表情包系统](meme-system.md)。
+`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见下方[表情包系统](#41-表情包系统)章节。
 
 ---
 
 ## 三、前端架构
 
-前端采用 **React 19 + TypeScript + Vite** 构建，组件库为 **Ant Design 6**。
-
-### 3.1 技术栈
-
-| 类别 | 技术 |
-|------|------|
-| 框架 | React 19 |
-| 语言 | TypeScript 5 |
-| 构建 | Vite 8 |
-| UI 组件 | Ant Design 6 |
-| 路由 | React Router 7 |
-| HTTP | Axios |
-| 样式 | CSS Modules + 全局 CSS |
-
-### 3.2 路由设计
-
-```tsx
-<Routes>
-  <Route path="/login" element={<Login />} />
-  <Route element={<ProtectedRoute />}>   {/* 需登录 */}
-    <Route path="/" element={<Dashboard />} />
-    <Route path="/memes" element={<MemeManage />} />
-    <Route path="/logs" element={<Logs />} />
-    <Route path="/settings" element={<Settings />} />
-  </Route>
-</Routes>
-```
-
-- `ProtectedRoute` 检测 `localStorage` 中的 token，无 token 则重定向到 `/login`。
-- 登录成功后 token 存储在 localStorage，由 axios 拦截器自动在请求头附加 `Authorization: Bearer <token>`。
-
-### 3.3 组件结构
-
-```
-App
-├── Login
-├── ProtectedRoute → AppLayout
-│   ├── Dashboard
-│   │   └── Hitokoto
-│   ├── MemeManage
-│   │   └── 表格、上传弹窗、预览
-│   ├── Logs
-│   │   └── ResizableHeader (可拖拽列宽)
-│   └── Settings
-│       ├── Tabs (按类别分组)
-│       ├── ConfigCard (单个配置分区)
-│       │   └── FieldRenderer (根据类型渲染表单控件)
-│       └── configSections / fieldConfig (配置元数据)
-```
-
-### 3.4 状态管理
-
-- **系统状态**：`useStatus` Hook 自动轮询 `/api/status/` 接口，10 秒刷新。
-- **表情包列表**：使用本地 state 管理分页、排序、过滤。
-- **配置编辑**：`Settings` 页面使用 Ant Design `Form` 托管全部字段，通过 `onValuesChange` 追踪修改项，提交时仅发送变化的字段。使用 `configTransform` 工具转换布尔/数字列表等类型。
-
-### 3.5 接口服务层
-
-所有 API 请求均通过 `src/utils/request.ts` 中的 axios 实例发起，自动处理 token 注入、响应解包、401 跳转。服务函数（`services/auth.ts`, `services/status.ts` 等）封装具体的业务接口，并使用 TypeScript 泛型提供类型安全。
-
-```typescript
-// services/config.ts
-export const getConfigs = () => request.get<ConfigMap>('/config/');
-export const updateConfigs = (updates: Record<string, any>) => request.put<{message: string}>('/config/', updates);
-```
+前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。
 
 ---
 
@@ -789,7 +699,7 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、JSON 映射表情表、五级回退链发送。详见独立文档：[表情包系统](meme-system.md)。
+表情包系统使用 SQLite 存储元数据、JSON 映射表情表、五级回退链发送。详见上方[表情包系统](#41-表情包系统)章节。
 
 ### 4.3 配置持久化 (JSON)
 
@@ -850,17 +760,17 @@ sequenceDiagram
 
 ## 七、全局状态管理
 
-所有全局可变状态在 Phase 3 重构后已拆分为独立模块，不再经过 `GlobalState` 上帝对象：
+所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类（`_CacheCleanerDomain`、`_ConversationDomain`、`_MessageDedupDomain`、`_RateLimitDomain`、`_CircuitBreakerDomain`）通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
 
 | 状态域 | 模块 | 核心导出 |
 |--------|------|----------|
 | 会话短期上下文 | `utils/state/conversation_store.py` | `get_context()`, `get_lock()`, `clear()` |
 | 缓存清理器注册表 | `utils/state/cache_cleaners.py` | `register()`, `clear_all()` |
 | 消息去重 | `utils/state/message_dedup.py` | `processed_message_ids`, `active_handlers` |
+| LLM 缓存用量 | `utils/state/cache_usage.py` | `tracker` 单例（`total_requests`, `hit_rate`, `low_hit_streak`） |
+| Agent 压缩历史 | `utils/state/compaction.py` | `record()`, `get_backoff_count()`, `CompactionHistoryEntry` |
 | 限流（全局+用户级）| `utils/throttle/throttle.py` | `check_global_rate_limit()`, `is_rate_limited()` |
 | 熔断器注册表 | `utils/infra/circuit_breaker.py` | `get_or_create_cb()`, `register_cb()` |
-| LLM 缓存用量 | `utils/state/cache_usage.py` | `tracker` 单例 |
-| Agent 压缩历史 | `utils/state/compaction.py` | `record()`, `get_backoff_count()`, `CompactionHistoryEntry` |
 
 ---
 
@@ -1048,291 +958,45 @@ Agent 模式并发安全设计要点：
 
 ---
 
-## 附 C：关键算法
+## 四、核心模块源码入口
 
-### C.1 FTS5 查询构建
+### 4.1 表情包系统
 
-```
-build_fts_query(raw_query, enhanced_search):
-  1. 分词扩展: jieba.lcut() 提取长度≥2 中文词，与原始查询拼接
-  2. 分词 + 转义: 去双引号 → 替换 FTS5 特殊字符([]()*^$~{}:&|!?) → 双引号包裹
-  3. OR 拼接: "词1" OR "词2" OR "词3"
-```
+存储架构：SQLite（`data/memes/memes.db`）+ 三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析（本地图片 → 商城表情 → QQ 小黄豆 → Unicode emoji → 静默）。
 
-### C.2 记忆排序公式
+| 职责 | 源码入口 |
+|------|---------|
+| 表情包 CRUD 服务 | `core/services/meme.py` |
+| 标签解析回退链 | `utils/text/meme_utils.py` |
+| 自动学习商城表情 | `adapters/onebot_v11/message.py` → `_try_learn_mface()` |
+| 文本-表情交替发送 | `utils/text/meme_utils.py` → `split_meme_segments()` + `resolve_meme_tag()` |
 
-```
-final_score =
-    w_time × exp(-0.1 × age_days) +        # 时间衰减 (默认权重 0.3)
-    w_importance × importance +              # 重要性 (默认 0.1)
-    w_access × log(1 + access_count) +       # 访问频率 (默认 0.1)
-    role_bonus +                             # 角色加成 (默认 0.1)
-    cjk_boost                                # CJK 重叠加分 (overlap_ratio × 0.3)
-```
+### 4.2 安全体系
 
-### C.3 多路召回合并
+六层过滤管线（按顺序）：
 
-当 `rag_enable_multi_recall=True` 时，使用多个 top_k 值分别检索后合并去重。例如 `[5] + [5, 8, 15] = [5, 5, 8, 15]`，结果按首次出现顺序保留。
+| 层级 | 模块 | 动作 |
+|------|------|------|
+| 1. 本地黑名单 | `core/services/audit.py` | 关键词匹配 |
+| 2. PII 检测 | `utils/text/pii_detector.py` | 正则脱敏/拦截 |
+| 3. 百度文本审核 | `core/services/audit.py` | 云端 API |
+| 4. 注入检测 | `pipeline/routing.py` | 轻量 LLM 判断 |
+| 5. 上下文安全扫描 | `pipeline/security.py` | 多轮分析 |
+| 6. 自动黑名单 | `utils/text/auto_blacklist.py` | 阈值累计拉黑 |
 
-### C.4 重要性估算 (guess_importance)
+### 4.3 长期记忆系统
 
-| 匹配规则 | 重要性分 |
-|---------|---------|
-| "我叫"/"我是"/"我的名字" | 0.8 |
-| "我喜欢"/"我讨厌"/"我住在" | 0.7 |
-| 长度 > 100 字符 | 0.5 |
-| 默认 | 0.0 |
+支持双后端：文件记忆（默认，SQLite FTS5，<10MB 常驻内存）和 ChromaDB 向量库。
 
-### C.5 表情标签匹配
+| 职责 | 源码入口 |
+|------|---------|
+| 记忆门面服务 | `core/services/memory.py` |
+| 文件记忆后端 | `memory/file_backend.py` |
+| ChromaDB 后端 | `memory/chroma_backend.py` |
+| 记忆检索管线 | `pipeline/memory.py` |
 
-`match_expression()` 五级解析链：
-1. `[表情:标签]` 显式标记 → 精确匹配
-2. 消息文本关键词 → LIKE 匹配
-3. 同义词映射 → 替换后匹配
-4. 情绪分类（关键词词典）→ 返回对应标签
-5. 全库随机（兜底）
 
-### C.6 Agent 水位管理
 
-```
-_calc_water_level(last_prompt_tokens, context_window_size):
-  score = last_prompt_tokens / context_window_size
-  if score >= auto_compact_pct → "red"    (默认 75%)
-  elif score >= water_level_yellow_ratio → "yellow" (默认 50%)
-  else → "green"
 
-水位处理:
-  red    → 自动压缩（LLM 生成摘要，替换历史消息）
-  yellow → 工具对回收（压缩可回收的工具调用对）
-  green  → 正常进行
-```
 
-### C.7 SQLite PRAGMA 优化
 
-```sql
-PRAGMA cache_size = -{sqlite_cache_size_kb};  -- 默认 -1000 (1000 KB)
-PRAGMA temp_store = {sqlite_temp_store};       -- 默认 FILE
-```
-
----
-
-## 附 D：数据库 Schema 定义
-
-### D.1 文件记忆索引库 (memory_index.db)
-
-**FTS5 全文搜索虚拟表**：
-```sql
-CREATE VIRTUAL TABLE memory_fts USING fts5(
-    conversation_id, role, content, timestamp, source_type,
-    tokenize='unicode61'
-);
-```
-
-**元数据表**：
-```sql
-CREATE TABLE memory_meta (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    doc_id TEXT UNIQUE NOT NULL,          -- {conv_id}_{timestamp_ms}_{role}
-    conversation_id TEXT NOT NULL,
-    role TEXT NOT NULL,
-    source_type TEXT NOT NULL DEFAULT 'message',  -- message | image_description | summary
-    timestamp REAL NOT NULL,
-    user_id TEXT DEFAULT '',
-    user_name TEXT DEFAULT '',
-    importance REAL DEFAULT 0,            -- 0.0 ~ 1.0
-    access_count INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-);
-CREATE INDEX idx_meta_conv ON memory_meta(conversation_id);
-CREATE INDEX idx_meta_type ON memory_meta(source_type);
-CREATE INDEX idx_meta_time ON memory_meta(timestamp);
-```
-
-**实体表**：
-```sql
-CREATE TABLE memory_entities (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    entity_type TEXT NOT NULL,   -- person | location | preference | concept | event
-    aliases TEXT DEFAULT '[]',   -- JSON 数组
-    user_id TEXT DEFAULT '',
-    conversation_id TEXT DEFAULT '',
-    first_seen REAL, last_seen REAL, mention_count INTEGER DEFAULT 1,
-    UNIQUE(name, entity_type, user_id)
-);
-```
-
-**关系表**：
-```sql
-CREATE TABLE memory_relations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    subject_id INTEGER REFERENCES memory_entities(id),
-    predicate TEXT NOT NULL,     -- 住在 | 喜欢 | 讨厌 | 是 ...
-    object_id INTEGER REFERENCES memory_entities(id),
-    confidence REAL DEFAULT 1.0, timestamp REAL, conversation_id TEXT DEFAULT ''
-);
-```
-
-### D.2 表情包数据库 (memes.db)
-
-```sql
-CREATE TABLE IF NOT EXISTS memes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    file_hash TEXT UNIQUE NOT NULL,
-    file_path TEXT NOT NULL,
-    source TEXT,
-    group_id INTEGER,
-    user_id INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    usage_count INTEGER DEFAULT 0,
-    last_used TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS tags (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT UNIQUE NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS meme_tags (
-    meme_id INTEGER,
-    tag_id INTEGER,
-    confidence REAL DEFAULT 1.0,
-    FOREIGN KEY (meme_id) REFERENCES memes(id) ON DELETE CASCADE,
-    FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE,
-    PRIMARY KEY (meme_id, tag_id)
-);
-```
-
-### D.3 配置文件 (settings.json)
-
-仅保存 WebUI 可写字段，原子写入策略（`.tmp` → `os.rename`）。
-标签映射文件：`emoji_map.json` / `face_map.json` / `mface_map.json`（三层映射表）。
-
-### D.4 原始日志格式 (JSONL)
-
-```jsonl
-{"timestamp": 1718841600.123, "role": "user", "content": "你好",
- "conversation_id": "group_123456", "user_id": "987654", "user_name": "小明", "type": "user"}
-```
-
-保留策略：默认 52 周（`file_memory_log_retention_weeks`），按文件修改时间清理。备份保留 30 天。
-
----
-
-## 附 E：可靠性设计
-
-### E.1 超时配置
-
-| 服务 | 超时 | 配置项 | 默认值 |
-|------|------|--------|--------|
-| LLM API | llm_timeout | LLMServiceConfig | 60s |
-| 路由评估 | routing_timeout | MessageContextConfig | 10s |
-| 百度 OCR | 硬编码 | — | 5s |
-| 百度审核 | 硬编码 | — | 5s |
-| 百度图像描述 | 硬编码 | — | 5s |
-| DashScope Rerank | 硬编码 | — | 10s |
-| 阿里云 IQS | web_search_request_timeout | NetworkConfig | 10s |
-| Embedding | embeddings_request_timeout | NetworkConfig | 30s |
-| Agent 工具 | agent_tool_timeout | AgentServiceConfig | 30s |
-
-### E.2 重试策略
-
-通用装饰器 `common_retry_with_5xx`：
-- 最多 3 次，指数退避 2→4→8 秒
-- 仅重试 HTTP 5xx；审核失败/图片无效/权限错误为不可重试
-
-| 服务 | 重试次数 | 退避 | 重试条件 |
-|------|---------|------|---------|
-| LLM API | 3 | 2→4→8s | 5xx |
-| 路由评估 | routing_retries (默认3) | 指数 | 超时或 5xx |
-| 百度 OCR | 3 | 2→4→8s | 5xx |
-| 百度审核 | 3 | 2→4→8s | 5xx |
-| Rerank | 3 | 2→4→8s | 5xx |
-| Embedding | 3 | 2→4→8s | 5xx |
-
-### E.3 熔断器
-
-实现：`utils/infra/circuit_breaker.py`，状态：CLOSED → OPEN → HALF_OPEN → CLOSED
-
-| 服务 | 名称 | 阈值 | 窗口 | 冷却 | 降级行为 |
-|------|------|------|------|------|---------|
-| 百度审核 | baidu_audit | 5 | 60s | 60s | 放行消息 |
-| Rerank | rerank | 3 | 60s | 60s | 降级到 FTS5 原始排序 |
-| 阿里云 IQS | aliyun_iqs | 3 | 30s | 30s | 返回 None |
-| ChromaDB | chromadb | 3 | 60s | 30s | 降级到文件后端 |
-
-### E.4 降级策略矩阵
-
-| 故障场景 | 降级动作 | 用户可见影响 |
-|---------|---------|-------------|
-| 路由评估失败 | routing_fallback_action (默认 safe)，走复杂度 0 | Agent 不启用 |
-| LLM API 失败 | 返回"AI服务暂时不可用" | 对话无法继续 |
-| 全局限流 | 返回"系统繁忙" | 临时拒绝 |
-| 用户限流 | 静默忽略 | 消息被跳过 |
-| 审核服务熔断 | 放行 | 少量风险通过 |
-| OCR 失败 | ocr_text 为空 | 丢失图片文字 |
-| Rerank 降级 | FTS5 原始排序 | 排序精度略降 |
-| Agent 超时 | 返回"处理时间过长" | Agent 中断 |
-| 记忆后端不可用 | 跳过存储/检索 | 失去长期记忆 |
-
-### E.5 全局缓存清理（热重载时触发）
-
-| 清理器 | 清理内容 | 来源 |
-|--------|---------|------|
-| `_clear_global_requests` | 全局限流计数 | throttle.py |
-| `_clear_user_limits` | 用户限流计数 | throttle.py |
-| `message_dedup.clear` | 消息去重缓存 | message_dedup.py |
-| `conversation_store.clear` | 短期上下文 | conversation_store.py |
-| `compaction.clear` | 压缩历史 | compaction.py |
-| `cache_usage.clear` | 缓存用量 | cache_usage.py |
-| `cache_cleaners.reset` | 清理器注册表 | cache_cleaners.py |
-
-### E.6 热重载事务性流程（蓝绿模式）
-
-1. 重新加载配置（reload_settings）
-2. 清理全局缓存（clear_all_caches，单任务容错）
-3. 按 `_SERVICE_TABLE` 创建新服务实例
-   - LLM 失败 → **完整回滚**，旧服务保持不变
-   - 可选服务失败 → 跳过，继续
-4. 原子切换（单次引用赋值 `registry._services = fresh_registry`）
-5. 延时关闭旧服务（单服务关闭失败不影响已上线新服务）
-6. 内存回收（gc.collect + malloc_trim Linux only）
-
-**可回滚 vs 不可回滚**：
-
-| 失败类型 | 是否回滚 |
-|---------|---------|
-| LLM 服务创建失败 | ✅ 完整回滚 |
-| 配置加载失败 | ✅ 配置回滚 |
-| 可选服务创建失败 | ❌ 跳过 |
-| 单个缓存清理器失败 | ❌ 记录日志 |
-| 关闭旧服务 close() 异常 | ❌ 继续 |
-| settings.json 写入失败 | ❌ 单独处理 |
-
-### E.7 数据一致性保障
-
-**文件记忆对账**（`_reconciliation_loop`，默认每小时一次）：扫描 JSONL 文件，检查每条记录是否已写入 FTS5 索引，缺失则重新建索引。
-
-| 配置项 | 默认值 | 说明 |
-|--------|--------|------|
-| `FILE_MEMORY_RECONCILIATION_INTERVAL` | 3600s | 对账间隔，0=禁用 |
-| `FILE_MEMORY_RECONCILIATION_MAX_SCAN` | 500 条 | 每次最多扫描数 |
-
-### E.8 结构化日志
-
-支持 `text`（人类可读）和 `json`（JSON Lines，适合 ELK/Loki）两种格式，通过 `EntryConfig.log_format` 配置，默认 `json`。
-
-### E.9 错误分类与日志级别
-
-| 异常类 | 触发场景 | 日志级别 |
-|--------|---------|---------|
-| `ServiceNotFoundError` | 服务未注册 | ERROR |
-| `RateLimitExceeded` | 全局限流 | WARNING |
-| `CircuitBreakerOpenError` | 熔断器打开 | WARNING |
-| `BaiduAuditFailureError` | 审核拒绝 | WARNING |
-| `BaiduImageInvalidError` | 图片无效 | WARNING |
-| `BaiduPermissionError` | 权限/配额错误 | ERROR |
-| `BaiduParamError` | 参数错误 | ERROR |
-| `ConfigError` | 配置校验失败 | WARNING |
-
-**约定**：新代码应直接 import 对应独立模块，不得引用 `utils/global_state/`（该目录已在 Phase 4 重构中移除）。
