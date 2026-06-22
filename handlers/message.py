@@ -144,9 +144,10 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 await message_handler.finish(Message(cfg.output_audit_fail_message))
             return
 
-        await ctx.store_memories(llm_reply)
-
+        # ⚠ 先发送回复，再存储记忆 — 即使存储失败也不能阻塞用户回复
         await ctx.send_reply(llm_reply, message_handler.send, current_active)
+
+        await ctx.store_memories(llm_reply)
 
         # ⚠ 并发安全：Agent 历史延迟提交
         # Agent 模式在 generate_reply() 中返回本地历史副本（user_msg + assistant_reply），

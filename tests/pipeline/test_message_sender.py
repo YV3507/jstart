@@ -15,6 +15,7 @@ MessageSender 依赖 nonebot，在无 nonebot 环境中通过 sys.modules mock
 """
 
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
@@ -425,6 +426,8 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender.log_sent_message")
     async def test_image_failure_skips_segment(self, mock_log, mock_cfg):
         """image 段失败也应当跳过，不影响后续段。"""
+        import tempfile
+        from pathlib import Path
         from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
 
         sender, _, _ = _make_sender()
@@ -433,17 +436,25 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         img_error = _AF()
         orig_str, _AF.__str__ = _AF.__str__, lambda self: "图片上传失败"
 
-        resolved = [
-            {"type": "image", "content": "/fake/path.jpg"},
-            {"type": "text", "content": "后面的文本"},
-        ]
-        send_func.side_effect = [img_error, None]
+        # 创建临时图片文件让 read_bytes 通过
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            img_path = f.name
+            f.write(b"fake_png_data")
+        try:
+            resolved = [
+                {"type": "image", "content": img_path, "host_path": img_path},
+                {"type": "text", "content": "后面的文本"},
+            ]
+            send_func.side_effect = [img_error, None]
 
-        await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
+            await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        _AF.__str__ = orig_str
-        self.assertEqual(send_func.call_count, 2,
-                         "image 段失败后 text 段仍应被发送")
+            _AF.__str__ = orig_str
+            self.assertEqual(send_func.call_count, 2,
+                             "image 段失败后 text 段仍应被发送")
+        finally:
+            _AF.__str__ = orig_str
+            Path(img_path).unlink(missing_ok=True)
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
@@ -471,6 +482,136 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
             self.fail("send_segments 不应向外抛出异常")
 
         _AF.__str__ = orig_str
+
+
+class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
+    """测试 Mermaid 图片发送（file:// URI + 容器路径映射）"""
+
+    @patch("pipeline.message_sender.get_mermaid_image_path")
+    @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_mermaid_tag_resolved_to_image_segment(
+        self, mock_log, mock_cfg, mock_container, mock_mermaid,
+    ):
+        """Mermaid 标签应解析为 image 段，content 为容器映射路径"""
+        sender, _, _ = _make_sender()
+        send_func = AsyncMock()
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            img_path = f.name
+            f.write(b"fake_png_data")
+        try:
+            mock_mermaid.return_value = img_path
+
+            # send_reply 内部将 [mermaid:UUID] → [表情:mermaid:UUID]
+            await sender.send_reply("图表如下[表情:mermaid:testuuid]", send_func)
+
+            mock_mermaid.assert_called_once_with("testuuid")
+            mock_container.assert_called_once()
+            arg_path = mock_container.call_args[0][0]
+            self.assertEqual(Path(arg_path), Path(img_path).absolute())
+        finally:
+            Path(img_path).unlink(missing_ok=True)
+
+    @patch("pipeline.message_sender.get_mermaid_image_path")
+    @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_mermaid_segment_uses_file_uri(
+        self, mock_log, mock_cfg, mock_container, mock_mermaid,
+    ):
+        """分段发送时 Mermaid 图片通过 send_func 发送"""
+        sender, _, _ = _make_sender()
+        send_func = AsyncMock()
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            img_path = f.name
+            f.write(b"fake_png_data")
+        try:
+            mock_mermaid.return_value = img_path
+
+            await sender.send_reply("[表情:mermaid:testuuid]", send_func)
+
+            # send_func 至少被调用一次（发送图片段）
+            self.assertGreaterEqual(send_func.call_count, 1)
+        finally:
+            Path(img_path).unlink(missing_ok=True)
+
+    @patch("pipeline.message_sender.get_mermaid_image_path")
+    @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_mermaid_forward_uses_file_uri(
+        self, mock_log, mock_cfg, mock_container, mock_mermaid,
+    ):
+        """合并转发时 Mermaid 图片通过合并转发发送"""
+        sender, bot, _ = _make_sender()
+        send_func = AsyncMock()
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
+            img_path = f.name
+            f.write(b"fake_png_data")
+        try:
+            mock_mermaid.return_value = img_path
+
+            # 长文本触发合并转发 (forward_threshold=100)
+            reply = "长文本" * 40 + "[表情:mermaid:testuuid]"
+            await sender.send_reply(reply, send_func)
+
+            # 验证合并转发被使用
+            self.assertTrue(
+                bot.send_forward_msg.called,
+                "长文本+Mermaid图片应触发合并转发",
+            )
+        finally:
+            Path(img_path).unlink(missing_ok=True)
+
+    @patch("pipeline.message_sender.get_mermaid_image_path", return_value=None)
+    @patch("pipeline.message_sender._find_mermaid_cache_file", return_value=None)
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_mermaid_cache_miss_falls_back_to_text(
+        self, mock_log, mock_cfg, mock_find, mock_mermaid,
+    ):
+        """Mermaid 缓存未命中 → 降级为文本占位"""
+        sender, _, _ = _make_sender()
+        send_func = AsyncMock()
+
+        await sender.send_reply("[表情:mermaid:nonexistent]", send_func)
+
+        send_func.assert_called_once()
+        called_text = send_func.call_args[0][0]
+        # 降级文本中包含 uuid 标识
+        self.assertIn("nonexistent", str(called_text))
+
+    @patch("pipeline.message_sender.get_mermaid_image_path")
+    @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_mermaid_forward_fallback_to_segments(
+        self, mock_log, mock_cfg, mock_container, mock_mermaid,
+    ):
+        """合并转发中 Mermaid 图片文件不存在应降级为分段发送"""
+        sender, bot, _ = _make_sender()
+        send_func = AsyncMock()
+
+        # 返回值是一个不存在的路径
+        mock_mermaid.return_value = "/nonexistent/path/test.png"
+
+        reply = "长文本" * 40 + "[表情:mermaid:testuuid2]"
+        await sender.send_reply(reply, send_func)
+
+        # 图片文件不存在 → 合并转发 return False → 降级
+        # 降级后文本内容仍应通过 send_func 发送
+        self.assertFalse(
+            bot.send_forward_msg.called,
+            "图片文件不存在时应降级，不发送合并转发",
+        )
+        self.assertTrue(
+            send_func.called,
+            "降级后应走分段发送",
+        )
 
 
 if __name__ == "__main__":

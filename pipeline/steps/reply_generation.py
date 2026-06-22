@@ -14,10 +14,11 @@ from typing import TYPE_CHECKING, List, Tuple, Optional, Dict, Any
 from openai import OpenAIError
 
 from utils.infra.logger import logger
-from pipeline.manager import get_context_messages, get_agent_history, clear_compressed_session
+from pipeline.manager import get_context_messages, get_agent_history
 from utils.state.conversation_store import get_context as _get_conversation_context
 from utils.infra.errors import RateLimitExceeded
 from utils.text.text_utils import markdown_to_text
+from utils.text.mermaid_renderer import process_mermaid_blocks, mermaid_tags_to_code
 from .memory_steps import retrieve_memories
 
 if TYPE_CHECKING:
@@ -69,8 +70,21 @@ async def generate_reply(
         )
         pending_history = None
 
-    # Markdown → 纯文本（保留 [表情:XX] 标识符）
+    # Markdown → 纯文本（保留 [表情:XX] 标识符和 mermaid 代码块）
     reply = markdown_to_text(reply)
+
+    # Mermaid 图表渲染： ```mermaid 块 → PNG 图片 → [mermaid:UUID] 占位符
+    reply = await process_mermaid_blocks(
+        reply,
+        enabled=ctx._cfg.enable_mermaid_render,
+        cache_dir=ctx._cfg.mermaid_cache_dir,
+        render_service=ctx._cfg.mermaid_render_service,
+        timeout=ctx._cfg.mermaid_render_timeout,
+    )
+
+    # 记忆系统存的是 [mermaid:UUID] 无意义，存储原始代码文本版本
+    # reply_for_memory 由 store_memories 步骤优先使用
+    ctx.data.reply_for_memory = mermaid_tags_to_code(reply)
 
     return reply, pending_history
 
@@ -172,7 +186,6 @@ def _build_agent_messages(
     agent_history = get_agent_history(conversation_id)
     if agent_history:
         agent_messages.extend(agent_history)
-        existing_ids = {id(msg) for msg in agent_history}
         # 补充未在历史中的新消息
         new_msgs = [
             m for m in context_messages

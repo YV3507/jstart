@@ -21,6 +21,20 @@
 | [security.md](security.md) | 安全体系：六层过滤、PII 检测、注入检测、自动黑名单 |
 | [meme-system.md](meme-system.md) | 表情包系统：存储架构、五级回退链、自动学习、WebUI 管理 |
 
+## 架构决策记录（ADR）
+
+| 文档 | 内容 | 状态 |
+|------|------|------|
+| [ADR-0001](adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
+| [ADR-0002](adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
+| [ADR-0003](adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
+| [ADR-0004](adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
+| [ADR-0005](adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
+| [ADR-0006](adr/0006-configview.md) | ConfigView 模式 | Accepted |
+| [ADR-0007](adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
+
+> **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前需求。评审结论更新对应 ADR 的 `Status` 字段。
+
 ## 功能模块
 
 | 文档 | 内容 |

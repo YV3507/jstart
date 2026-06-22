@@ -16,6 +16,8 @@ class LLMServiceConfig(ConfigViewBase):
         "enable_cache_monitor", "enable_cache_hit_warning",
         "enable_cache_system_prompt_warning",
         "cache_hit_rate_threshold", "cache_hit_streak_limit",
+        "enable_mermaid_render", "mermaid_render_service",
+        "mermaid_cache_dir", "mermaid_render_timeout",
     ]
 
 

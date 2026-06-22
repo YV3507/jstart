@@ -26,6 +26,16 @@ class MemoryService(Protocol):
     async def get_stats(self) -> dict:
         ...
 
+    @property
+    def supports_personality(self) -> bool:
+        ...
+
+    async def get_personality_text(self, user_id: str = "") -> str:
+        ...
+
+    async def append_user_fact(self, user_id: str, user_name: str, content: str) -> None:
+        ...
+
 
 @runtime_checkable
 class MemoryAdminService(Protocol):

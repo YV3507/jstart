@@ -49,6 +49,8 @@ class MessageContextConfig(ConfigViewBase):
         "keyword_match_mode",
         "enable_reply_context", "enable_forward_context",
         "enable_vision", "enable_input_audit", "enable_output_audit",
+        "enable_mermaid_render", "mermaid_render_service",
+        "mermaid_cache_dir", "mermaid_render_timeout",
     ]
 
 
@@ -72,6 +74,7 @@ class ContextConfig(ConfigViewBase):
         "enable_reply_context", "enable_forward_context",
         "enable_meme_decision",
         "forward_threshold", "max_message_length",
+        "enable_mermaid_render", "mermaid_cache_dir",
     ]
 
 

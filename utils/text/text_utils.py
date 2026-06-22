@@ -81,6 +81,30 @@ def _restore_meme_tags(text: str, tags: list[str]) -> str:
     return text
 
 
+# ── Mermaid 代码块占位符（防止被代码块正则剥离） ─────────────
+_MERMAID_PLACEHOLDER = "\x00MERMAID_BLOCK_"
+_MERMAID_BLOCK_PATTERN = re.compile(
+    r'```mermaid\s*\n([\s\S]*?)\n```',
+    re.MULTILINE,
+)
+
+
+def _protect_mermaid_blocks(text: str) -> tuple[str, list[str]]:
+    """将 ```mermaid\n...\n``` 替换为占位符并返回原始代码块。"""
+    blocks = []
+    def _replace(m: re.Match) -> str:
+        blocks.append(m.group(0))
+        return f"{_MERMAID_PLACEHOLDER}{len(blocks)-1}\x00"
+    return _MERMAID_BLOCK_PATTERN.sub(_replace, text), blocks
+
+
+def _restore_mermaid_blocks(text: str, blocks: list[str]) -> str:
+    """将占位符还原为原始 ```mermaid``` 代码块。"""
+    for i, block in enumerate(blocks):
+        text = text.replace(f"{_MERMAID_PLACEHOLDER}{i}\x00", block)
+    return text
+
+
 # ── Markdown 语法正则 ─────────────────────────────────────
 _MD_CODE_FENCE = re.compile(r'```(\s*[\s\S]*?\s*)```')
 _MD_INLINE_CODE = re.compile(r'`([^`]+)`')
@@ -109,6 +133,7 @@ def _code_fence_repl(m: re.Match) -> str:
 def markdown_to_text(text: str) -> str:
     """
     将 Markdown 格式文本转换为纯文本，保留 [表情:XX] 标识符不变。
+    同时保留 ```mermaid ... ``` 代码块不被剥离，供下游 mermaid_renderer 处理。
 
     处理的 Markdown 元素：
       - 代码块、行内代码
@@ -132,6 +157,9 @@ def markdown_to_text(text: str) -> str:
     # Step 1: 保护 [表情:XX] 标签
     text, meme_tags = _protect_meme_tags(text)
 
+    # Step 1.5: 保护 ```mermaid 代码块（防止被代码块正则剥离）
+    text, mermaid_blocks = _protect_mermaid_blocks(text)
+
     # Step 2: 按顺序清理 Markdown 语法
     text = _MD_CODE_FENCE.sub(_code_fence_repl, text)   # ```code``` → \n\ncode\n\n
     text = _MD_INLINE_CODE.sub(r'\1', text)             # `code`
@@ -153,6 +181,9 @@ def markdown_to_text(text: str) -> str:
 
     # Step 4: 首尾空白
     text = text.strip()
+
+    # Step 4.5: 恢复 ```mermaid 代码块
+    text = _restore_mermaid_blocks(text, mermaid_blocks)
 
     # Step 5: 恢复 [表情:XX] 标签
     text = _restore_meme_tags(text, meme_tags)

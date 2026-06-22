@@ -300,7 +300,30 @@ sequenceDiagram
 
 > **⚡ 并发安全：Agent 历史延迟提交**：Agent 模式在运行期间持有 `agent_history` 的本地副本（通过 `get_agent_history()` 快照），不直接写入全局。回复文本通过 `generate_reply()` 以 `(text, pending_history)` 元组返回。`send_reply()` 发送成功后，handler 调用 `commit_agent_history()`，在 per-conversation 粒度的锁保护下执行 **append 而非替换** 操作，将本轮 `[user_msg, assistant_reply]` 附加到全局历史末尾。这样，即使消息 A 和 B 同时到达同一会话且 A 先完成发送、B 后完成发送，最终 `agent_history` 不会丢失任一轮的对话记录。短期上下文（`update_context`）在 `store_memories()` 阶段已写入，不受此延迟影响。
 
-> **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。管线步骤可通过 `ctx.track_resource(cleanup)` 注册异步清理回调，当异常发生时 handler 调用 `ctx.rollback()` 逆序执行所有已注册清理任务。回滚幂等（多次调用安全）、单任务容错（单个清理失败不阻断其余任务），重置限流标志位。详见 [Pipeline 回滚](#pipeline-事务性回滚) 章节。
+> **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。管线步骤可通过 `ctx.track_resource(cleanup)` 注册异步清理回调，当异常发生时 handler 调用 `ctx.rollback()` 逆序执行所有已注册清理任务。回滚幂等（多次调用安全）、单任务容错（单个清理失败不阻断其余任务），重置限流标志位。详见 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
+
+### 2.3.1 Pipeline 事务性回滚
+
+`MessageContext` 在三个阶段支持资源跟踪和事务性回滚：
+
+1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）
+2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`
+3. **清理**：按注册顺序**逆序**执行所有清理任务，重置限流标志位
+
+```python
+# 管线步骤中的使用示例
+async def some_step(ctx: MessageContext):
+    temp_file = create_temp_resource()
+    ctx.track_resource(lambda: cleanup_temp(temp_file))
+    ...
+```
+
+设计保证：
+- **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空
+- **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务
+- **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志
+
+> 关于更多可靠性设计细节（熔断器参数、超时重试、降级策略明细），见 [附 E：可靠性设计](#附-e可靠性设计)。
 
 ### 2.4 配置管理与热重载
 
@@ -470,98 +493,19 @@ state.stats()          # 返回各容器大小统计
 
 ## 四、架构设计决策（ADR）
 
-### ADR-1: FTS5 而非 Elasticsearch
+核心设计决策通过 [ADR（Architecture Decision Record）](adr/) 记录，独立存放于 `docs/adr/` 目录。每条 ADR 包含背景、决策和后果，定期评审以确认仍符合当前需求。
 
-**背景**: 需要为长期记忆实现全文搜索。
+| 编号 | 决策 | 状态 |
+|------|------|------|
+| [ADR-0001](adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
+| [ADR-0002](adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
+| [ADR-0003](adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
+| [ADR-0004](adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
+| [ADR-0005](adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
+| [ADR-0006](adr/0006-configview.md) | ConfigView 模式 | Accepted |
+| [ADR-0007](adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
 
-**决策**: 使用 SQLite FTS5。
-- 零依赖：FTS5 是 SQLite 编译组件，无需额外部署
-- 性能足够：单表 10 万条级别查询 < 50ms
-- 轻量运维：数据库文件打包备份，无集群管理成本
-- 不足补偿：通过 CJK 重叠度评分和可选 Rerank 服务补偿语义理解
-
-### ADR-2: 伪 QQ 映射（微信桥接）
-
-**背景**: 微信用户 ID 格式与 QQ 号不同，但核心业务代码基于 QQ 号设计。
-
-**决策**: 微信 user_id → hash(wechat_fake_qq_base + hash_offset)。
-- 零改动：无需修改权限、记忆、限流等业务代码
-- 可逆：映射稳定且可追溯
-- 冲突避免：使用 800000000 开始的号段远离真实 QQ 号
-- 限制：映射后的伪 QQ 号需手动加入 ALLOWED_FRIEND_IDS
-
-### ADR-3: 文件记忆而非纯向量库
-
-**背景**: 需要为 LLM 提供长期记忆。
-
-**决策**: 文件系统 + FTS5（默认），ChromaDB 为可选后端。
-- 零外部依赖：仅需 aiosqlite，无需 Docker 容器
-- 安装即用：克隆→安装→启动，三步完成
-- 混合检索：FTS5 + 排序公式 + 可选 Rerank
-- 可切换：`memory_backend=chromadb` 一键切换
-
-### ADR-4: NoneBot 绑定限定于单文件
-
-**背景**: NoneBot 2 是插件化框架，典型使用方式是多文件注册。
-
-**决策**: 所有 NoneBot 绑定集中在 `core/event_bindings.py`。
-- 测试便利：handler 和 command 是纯函数，无 NoneBot 依赖即可测试
-- 移植性：若更换框架，只需替换一个绑定文件
-- 代价：`event_bindings.py` 较集中，通过 `__import__` 动态导入 handler 模块
-
-### ADR-5: ServiceRegistry 服务定位器模式
-
-**背景**: 多个服务之间存在复杂依赖关系。
-
-**决策**: 使用 `ServiceRegistry`（服务定位器模式）而非构造函数 DI 注入。
-- 惰性加载：`MessageContext` 在需要时才获取服务，避免初始化循环依赖
-- 可替换性：启动时通过 `registry.register` 切换实现
-- 测试性：可 `registry.register(Services.XXX, mock_service)` 轻松 Mock
-- 不足：全局可变状态，但通过 `get_or_none`（返回 None 而非报错）降低耦合
-
-### ADR-6: ConfigView 模式
-
-**背景**: 120+ 配置项，需要热重载支持。
-
-**决策**: 19 个 ConfigView（`_FIELD_NAMES` 风格） + 统一 `from_global()` 惰性读取。
-- 按域分组：高内聚
-- 惰性计算：首次访问时从 Settings 单例读取
-- 热重载透明：配置更新 → Settings 更新 → ConfigView 自动获取最新值
-- 类型安全：Pydantic 校验 + `_FIELD_NAMES` 声明式字段清单
-- 零样板代码：无需手写 `@dataclass` 装饰器，纯 Python 类 + `_FIELD_NAMES` 列表即可
-
-### ADR-7: 12 步消息管线
-
-**背景**: 消息处理涉及多个步骤（权限、OCR、审核、路由、回复等）。
-
-**决策**: 12 个独立步骤通过 `MessageContext` 编排。
-- 单一职责：每步只做一件事，便于测试和替换
-- 可编排：可在中间插入新步骤
-- 错误隔离：各步骤捕获自身异常，不阻断整个管线
-- 透明可见：`final_text`、`captions` 等中间结果可审计
-
-#### Pipeline 事务性回滚
-
-`MessageContext` 在三个阶段支持资源跟踪和事务性回滚：
-
-1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）
-2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`
-3. **清理**：按注册顺序**逆序**执行所有清理任务，重置限流标志位
-
-```python
-# 管线步骤中的使用示例
-async def some_step(ctx: MessageContext):
-    temp_file = create_temp_resource()
-    ctx.track_resource(lambda: cleanup_temp(temp_file))
-    ...
-```
-
-设计保证：
-- **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空
-- **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务
-- **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志
-
-> 关于更多可靠性设计细节（熔断器参数、超时重试、降级策略明细），见 [附 E：可靠性设计](#附-e可靠性设计)。
+> **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 
 ### 2.5 安全体系
 

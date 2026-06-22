@@ -1,0 +1,236 @@
+"""Mermaid 渲染模块纯函数测试"""
+
+import pytest
+from pathlib import Path
+from utils.text.mermaid_renderer import (
+    _MERMAID_BLOCK_RE,
+    _MERMAID_TAG_RE,
+    _mermaid_code_to_uuid,
+    _build_mermaid_ink_url,
+    process_mermaid_blocks,
+    get_mermaid_image_path,
+    mermaid_tags_to_code,
+    _cache,
+)
+
+
+class TestMermaidCodeToUuid:
+    def test_same_code_same_uuid(self):
+        code1 = "graph LR; A-->B;"
+        code2 = "graph LR; A-->B;"
+        assert _mermaid_code_to_uuid(code1) == _mermaid_code_to_uuid(code2)
+
+    def test_different_code_different_uuid(self):
+        code1 = "graph LR; A-->B;"
+        code2 = "graph LR; A-->C;"
+        assert _mermaid_code_to_uuid(code1) != _mermaid_code_to_uuid(code2)
+
+    def test_uuid_length(self):
+        code = "sequenceDiagram; A->>B: Hello;"
+        uuid = _mermaid_code_to_uuid(code)
+        assert len(uuid) == 16  # SHA256 前缀
+
+
+class TestBuildMermaidInkUrl:
+    def test_basic_url(self):
+        code = "graph LR; A-->B;"
+        url = _build_mermaid_ink_url(code, "https://mermaid.ink/img")
+        assert url.startswith("https://mermaid.ink/img/")
+        assert url != "https://mermaid.ink/img/"
+
+    def test_trailing_slash_stripped(self):
+        code = "graph TD; A[Start]-->B[End];"
+        url = _build_mermaid_ink_url(code, "https://mermaid.ink/img/")
+        assert "//img//" not in url
+
+
+class TestProcessMermaidBlocks:
+    @pytest.mark.asyncio
+    async def test_no_mermaid_block(self):
+        text = "Hello, world!"
+        result = await process_mermaid_blocks(text, enabled=True)
+        assert result == "Hello, world!"
+
+    @pytest.mark.asyncio
+    async def test_disabled_removes_block(self):
+        text = "Before\n```mermaid\ngraph LR; A-->B;\n```\nAfter"
+        result = await process_mermaid_blocks(text, enabled=False)
+        assert "```mermaid" not in result
+        assert "[Mermaid 图表]" in result
+        assert "graph LR; A-->B;" in result
+        assert "[/Mermaid]" in result
+        assert "Before" in result
+        assert "After" in result
+
+    @pytest.mark.asyncio
+    async def test_disabled_empty_result(self):
+        text = "```mermaid\ngraph LR; A-->B;\n```"
+        result = await process_mermaid_blocks(text, enabled=False)
+        assert result == "[Mermaid 图表]\ngraph LR; A-->B;\n[/Mermaid]"
+
+    @pytest.mark.asyncio
+    async def test_enabled_creates_tag_when_cache_exists(self, tmp_path):
+        """模拟缓存命中场景：写入虚假缓存的图片文件。"""
+        _cache.clear()
+        code = "graph LR; A-->B;"
+        text = f"Before\n```mermaid\n{code}\n```\nAfter"
+        uuid = _mermaid_code_to_uuid(code)
+
+        # 创建虚假缓存文件
+        cache_dir = tmp_path / "mermaid_cache"
+        cache_dir.mkdir(parents=True)
+        fake_img = cache_dir / f"{uuid}.png"
+        fake_img.write_bytes(b"fake_png_data")
+
+        result = await process_mermaid_blocks(
+            text, enabled=True,
+            cache_dir=str(cache_dir),
+        )
+
+        assert f"[mermaid:{uuid}]" in result
+        assert "Before" in result
+        assert "After" in result
+        assert "graph LR" not in result
+        assert get_mermaid_image_path(uuid) == str(fake_img.absolute())
+
+    @pytest.mark.asyncio
+    async def test_enabled_without_cache_falls_back_to_text(self):
+        """无缓存 + 渲染服务不可达 → 回退为纯文本。"""
+        _cache.clear()
+        code = "graph LR; A-->B;"
+        text = f"```mermaid\n{code}\n```"
+
+        result = await process_mermaid_blocks(
+            text, enabled=True,
+            render_service="http://localhost:1/nonexistent",
+            timeout=1,
+        )
+
+        # 应回退为纯文本（因为 HTTP 请求会失败）
+        assert "[Mermaid 图表]" in result
+        assert code in result
+        assert "[/Mermaid]" in result
+
+    @pytest.mark.asyncio
+    async def test_multiple_blocks_disabled(self):
+        code1 = "graph LR; A-->B;"
+        code2 = "sequenceDiagram; A->>B: Hello;"
+        text = (
+            f"A\n```mermaid\n{code1}\n```\n"
+            f"B\n```mermaid\n{code2}\n```\nC"
+        )
+        result = await process_mermaid_blocks(text, enabled=False)
+        assert "[Mermaid 图表]" in result
+        assert code1 in result
+        assert code2 in result
+        assert "A" in result
+        assert "B" in result
+        assert "C" in result
+
+    @pytest.mark.asyncio
+    async def test_multiple_blocks_enabled_cache_hit(self, tmp_path):
+        _cache.clear()
+        code1 = "graph LR; A-->B;"
+        code2 = "sequenceDiagram; A->>B: Hi;"
+        text = (
+            f"Start\n```mermaid\n{code1}\n```\n"
+            f"Mid\n```mermaid\n{code2}\n```\nEnd"
+        )
+        uuid1 = _mermaid_code_to_uuid(code1)
+        uuid2 = _mermaid_code_to_uuid(code2)
+
+        cache_dir = tmp_path / "mermaid_cache2"
+        cache_dir.mkdir(parents=True)
+        (cache_dir / f"{uuid1}.png").write_bytes(b"img1")
+        (cache_dir / f"{uuid2}.png").write_bytes(b"img2")
+
+        result = await process_mermaid_blocks(
+            text, enabled=True, cache_dir=str(cache_dir),
+        )
+
+        assert f"[mermaid:{uuid1}]" in result
+        assert f"[mermaid:{uuid2}]" in result
+        assert "Start" in result
+        assert "Mid" in result
+        assert "End" in result
+
+
+class TestMermaidTagsToCode:
+    def test_unknown_uuid_removed(self):
+        from utils.text.mermaid_renderer import _code_cache
+        _code_cache.clear()
+        text = "Hello [mermaid:aaaaaaaaaaaaaaaa] World"
+        result = mermaid_tags_to_code(text)
+        assert "[mermaid:" not in result
+        assert "Hello" in result and "World" in result
+
+    def test_known_uuid_replaced(self):
+        from utils.text.mermaid_renderer import _code_cache
+        _code_cache.clear()
+        _code_cache["aaaaaaaaaaaaaaaa"] = "graph LR; A-->B;"
+        text = "Before [mermaid:aaaaaaaaaaaaaaaa] After"
+        result = mermaid_tags_to_code(text)
+        assert "[Mermaid 图表]" in result
+        assert "graph LR; A-->B;" in result
+        assert "[/Mermaid]" in result
+        assert "Before" in result
+        assert "After" in result
+
+    def test_multiple_tags(self):
+        from utils.text.mermaid_renderer import _code_cache
+        _code_cache.clear()
+        _code_cache["aaaa111111111111"] = "graph LR; A;"
+        _code_cache["bbbb222222222222"] = "sequenceDiagram; A->>B;"
+        text = "A [mermaid:aaaa111111111111] B [mermaid:bbbb222222222222] C"
+        result = mermaid_tags_to_code(text)
+        assert "graph LR; A;" in result
+        assert "sequenceDiagram; A->>B;" in result
+
+    def test_no_tags_unchanged(self):
+        text = "Hello World"
+        result = mermaid_tags_to_code(text)
+        assert result == "Hello World"
+
+    def test_mixed_known_and_unknown(self):
+        from utils.text.mermaid_renderer import _code_cache
+        _code_cache.clear()
+        _code_cache["aaaa000000000000"] = "graph TD; X;"
+        text = "[mermaid:aaaa000000000000] [mermaid:bbbb000000000000]"
+        result = mermaid_tags_to_code(text)
+        assert "graph TD; X;" in result
+        assert "bbbb000000000000" not in result
+
+
+class TestRegexPatterns:
+    def test_mermaid_block_re_matches_correctly(self):
+        text = "```mermaid\ngraph LR; A-->B;\n```"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is not None
+        assert match.group(1).strip() == "graph LR; A-->B;"
+
+    def test_mermaid_block_re_non_mermaid_fence(self):
+        text = "```python\nprint('hello')\n```"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is None
+
+    def test_mermaid_block_re_multiline(self):
+        text = "```mermaid\nsequenceDiagram\n    A->>B: Hello\n    B-->>A: World\n```"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is not None
+        assert "sequenceDiagram" in match.group(1)
+
+    def test_mermaid_tag_re_simple(self):
+        text = "Before [mermaid:abc123def4567890] After"
+        match = _MERMAID_TAG_RE.search(text)
+        assert match is not None
+        assert match.group(1) == "abc123def4567890"
+
+    def test_mermaid_tag_re_no_match(self):
+        text = "No mermaid tag here"
+        match = _MERMAID_TAG_RE.search(text)
+        assert match is None
+
+    def test_mermaid_tag_re_wrong_length(self):
+        text = "[mermaid:tooshort]"
+        match = _MERMAID_TAG_RE.search(text)
+        assert match is None

@@ -37,6 +37,8 @@ FIELD_VISIBILITY: Dict[str, str] = {
     "aliyun_image_caption_app_id": "read_only",
     "rerank_api_url": "read_only",
     "webui_cors_origins": "read_only",
+    # --- read_only: Mermaid 缓存路径（内部路径，启动后固定） ---
+    "mermaid_cache_dir": "read_only",
     # --- read_only: 微信桥接（需重启） ---
     "wechat_enable": "read_only",
     "wechat_fake_qq_base": "read_only",
@@ -223,6 +225,11 @@ _FIELD_LABEL_OVERRIDES = {
     "enable_vision": "启用主模型视觉识别",
     "system_prompt": "系统提示词",
     "max_message_length": "单条消息最大长度",
+    # ===== Mermaid 渲染 =====
+    "enable_mermaid_render": "Mermaid 图表渲染",
+    "mermaid_render_service": "Mermaid 渲染服务地址",
+    "mermaid_cache_dir": "Mermaid 缓存路径",
+    "mermaid_render_timeout": "Mermaid 渲染超时(秒)",
     # ===== 消息发送/去重 =====
     "forward_threshold": "合并转发阈值",
     "message_dedup_ttl": "去重窗口(秒)",
@@ -502,6 +509,9 @@ CONFIG_SECTIONS = [
                         "cache_hit_rate_threshold", "cache_hit_streak_limit"]},
             {"key": "chat", "label": "对话设置",
              "fields": ["system_prompt", "enable_vision", "max_message_length"]},
+            {"key": "mermaid", "label": "Mermaid 图表渲染",
+             "fields": ["enable_mermaid_render", "mermaid_render_service",
+                        "mermaid_cache_dir", "mermaid_render_timeout"]},
         ]
     },
     {

@@ -8,12 +8,20 @@
 
 重构说明（2026-05）：
   各步骤的具体实现已提取到 utils/context/steps/ 下的独立模块中。
-  MessageContext 保留为轻量编排器，负责：
+"""
+
+from __future__ import annotations
+
+"""
+消息处理上下文模块 — 模块文档
+
+MessageContext 保留为轻量编排器，负责：
     - 数据持有（通过 MessageContextData 组合）
     - 服务惰性加载（通过 ServiceRegistry）
     - 流程编排（按顺序调用步骤函数）
 
 消息处理管线（共 12 步，Agent 模式下步骤 9 和 12 之间新增延迟提交）：
+
    1. initialize()       - 获取 Bot 昵称，解析引用/转发消息
    2. check_permission() - 权限检查（黑名单/白名单/@触发/关键词）
    3. check_rate_limit() - 用户级限流检查
@@ -62,6 +70,7 @@ if TYPE_CHECKING:
     from nonebot.adapters.onebot.v11 import Bot, MessageEvent
     from base.events import MessageEvent as BaseMessageEvent
     from base.bot_protocol import BotProtocol
+    from base.interfaces import MemoryService
 
 
 class MessageContext:
@@ -269,7 +278,7 @@ class MessageContext:
         return self._llm_service
 
     @property
-    def memory_service(self):
+    def memory_service(self) -> MemoryService | None:
         if self._memory_service is None and self._cfg.enable_long_term_memory:
             self._memory_service = Services.memory()
         return self._memory_service
@@ -388,7 +397,9 @@ class MessageContext:
 
     # ── 步骤 11：存储记忆 ─────────────────────────────────────────
     async def store_memories(self, reply: str) -> None:
-        await _store_memories(self, reply)
+        """存储对话到记忆。若有 reply_for_memory 则优先使用（如 mermaid 代码文本）。"""
+        memory_reply = self.data.reply_for_memory or reply
+        await _store_memories(self, memory_reply)
 
     # ── 步骤 12：发送回复 ─────────────────────────────────────────
     async def send_reply(self, reply: str, send_func, current_active: int = 1) -> None:

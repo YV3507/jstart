@@ -109,6 +109,9 @@ class MessageContextData:
     final_text: str = ""
     """最终发送给 LLM 的完整用户消息文本"""
 
+    reply_for_memory: str = ""
+    """记忆系统应存储的回复版本（如 mermaid 代码文本而非 [mermaid:UUID] 标签）"""
+
     @classmethod
     def from_event(cls, event, bot) -> "MessageContextData":
         """从 NoneBot 消息事件和 Bot 实例构造数据实例（传统模式）。"""

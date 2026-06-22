@@ -59,6 +59,67 @@ def test_my_service():
     assert result == ...
 ```
 
+### 1.1 Mermaid 图表渲染扩展
+
+`utils/text/mermaid_renderer.py` 提供了 Mermaid 图表渲染能力，流程如下：
+
+1. **回复生成** (`reply_generation.py`): `markdown_to_text()` 保护 ` ```mermaid ` 块不被剥离，然后 `process_mermaid_blocks()` 渲染每个块为 PNG
+2. **渲染服务**：默认使用 `mermaid.ink` API（零依赖），可通过 `MERMAID_RENDER_SERVICE` 切换到自建服务
+3. **缓存机制**：渲染结果按 SHA256 哈希缓存到 `data/mermaid_cache/`，相同代码不重复请求
+4. **消息发送** (`message_sender.py`): `[mermaid:UUID]` 标签在 `send_reply()` 中被自动转换为图片段发送
+5. **故障回退**：渲染失败时保留 Mermaid 代码作为纯文本，不阻塞回复流程
+
+### 图片发送协议
+
+发送 Mermaid 渲染后的 PNG 图片时，采用 `file://` URI 方案而非 `base64://` 内嵌：
+
+- **分段发送** (`_OneBotSendStrategy._do_send_segment`): 使用 `Path(seg["content"]).as_uri()` 构造 `file://` URI 传给 `MessageSegment.image(file=...)`
+- **合并转发** (`_OneBotSendStrategy._do_send_forward`): 同理使用 `file://` URI 构造转发节点
+
+**选择原因**：部分 OneBot 实现（如 NapCat、go-cqhttp）在合并转发节点中对 `base64://` 图片渲染支持不佳，导致图片静默丢失。`file://` URI 方案让 OneBot 后端直接从磁盘读取文件，绕过了 base64 解码的兼容性问题。
+
+### Docker 部署适配
+
+当 Jstart 在宿主机运行而 OneBot 实现（如 NapCat）在 Docker 容器中运行时，`file://` URI 指向的宿主路径在容器内不可达。解决方案：
+
+1. **挂载缓存目录**：将 Mermaid 缓存目录挂载到容器内相同路径：
+   ```yaml
+   # docker-compose.yml
+   services:
+     napcat:
+       volumes:
+         - /path/to/jstart/data/mermaid_cache:/path/to/jstart/data/mermaid_cache
+   ```
+2. **容器路径映射**：如果宿主机与容器路径不一致，配置 `container_host_home_map`（NetworkConfig）：
+   ```yaml
+   container_host_home_map: /data/jstart  # 容器内的家目录路径
+   ```
+   当宿主机路径以 `$HOME` 开头时，`get_container_path()` (见 `meme_utils.py`) 自动将宿主机路径替换为容器内路径，确保 `file://` URI 在容器中可读。
+
+### Mermaid 渲染故障隔离
+
+Mermaid 渲染的整个流程（API 调用、文件写入、路径映射）均被异常保护覆盖：
+
+- 渲染 API 超时或返回非 2xx → 保留 Mermaid 代码为纯文本
+- 缓存文件写入失败 → 降级为纯文本
+- 发送时图片文件不存在 → 合并转发降级为分段发送，分段发送跳过该段
+- 容器路径映射后文件仍不可达 → 降级为文本占位 `[Mermaid: UUID]`
+
+### URL 编码格式
+
+mermaid.ink 的 `/img/` 端点使用 URL-safe base64 编码 mermaid 定义（无 padding），格式为：
+
+```
+https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
+```
+
+代码中的 `_build_mermaid_ink_url()` 实现：
+1. 将 mermaid 源码以 UTF-8 编码为字节
+2. 对字节做 URL-safe base64 编码（`base64.urlsafe_b64encode`，`+` → `-`，`/` → `_`）
+3. 移除尾部 `=` padding
+
+如需自建渲染服务，需实现相同的解码逻辑，或自行替换 `mermaid_renderer._render_mermaid()` 函数接入其他渲染引擎（如 Puppeteer）。
+
 ---
 
 ## 二、添加新 Agent 工具

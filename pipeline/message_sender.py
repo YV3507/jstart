@@ -22,13 +22,13 @@ import random
 from pathlib import Path
 from typing import Optional, Callable, Awaitable, TYPE_CHECKING, Union, Any, List, Tuple
 import asyncio
-import base64
 from abc import ABC, abstractmethod
 
 from core.config_view import ContextConfig
 from utils.infra.logger import logger
 from utils.text.text_utils import log_sent_message
-from utils.text.meme_utils import split_meme_segments, resolve_meme_tag
+from utils.text.meme_utils import split_meme_segments, resolve_meme_tag, get_container_path
+from utils.text.mermaid_renderer import get_mermaid_image_path, _MERMAID_TAG_RE
 
 if TYPE_CHECKING:
     from nonebot.adapters.onebot.v11 import Bot, MessageEvent, Message, MessageSegment
@@ -143,6 +143,9 @@ class _BaseSendStrategy(ABC):
           2. 遍历段，段间随机休眠 0.5~3s
           3. 委托 _do_send_segment 发送每个段
         """
+        if not resolved:
+            logger.warning("send_segments: 解析后无有效段，无内容可发送")
+            return
         merged = _merge_consecutive_text_segments(resolved)
         for idx, seg in enumerate(merged):
             if idx > 0:
@@ -375,14 +378,28 @@ class _OneBotSendStrategy(_BaseSendStrategy):
                         msg = Message(seg["content"])
                     await send_func(msg)
                 elif seg_type == "image":
-                    if is_first:
-                        msg = Message(
-                            MessageSegment.reply(self._message_id)
-                            + MessageSegment.image(f"file://{seg['content']}")
+                    img_path = Path(seg.get("host_path", seg["content"]))
+                    try:
+                        img_uri = Path(seg["content"]).as_uri()
+                        if is_first:
+                            msg = Message(
+                                MessageSegment.reply(self._message_id)
+                                + MessageSegment.image(file=img_uri)
+                            )
+                        else:
+                            msg = Message(MessageSegment.image(file=img_uri))
+                        await asyncio.wait_for(send_func(msg), timeout=30)
+                        logger.debug(f"分段发送图片成功: {img_path}")
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            f"分段发送图片超时（路径={img_path}），跳过该段"
                         )
-                    else:
-                        msg = Message(MessageSegment.image(f"file://{seg['content']}"))
-                    await send_func(msg)
+                        break
+                    except Exception as exc:
+                        logger.warning(
+                            f"分段发送图片失败（路径={img_path}），跳过该段: {exc}"
+                        )
+                        break
                 elif seg_type == "mface":
                     mface = MessageSegment("mface", {
                         "emoji_package_id": seg.get("emoji_package_id", ""),
@@ -433,7 +450,6 @@ class _OneBotSendStrategy(_BaseSendStrategy):
         cfg = _get_cfg()
         MAX_LENGTH = cfg.max_message_length
         MAX_FORWARD_NODES = 50
-        MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
         forward_nodes = []
         first_text_done = False
@@ -464,16 +480,15 @@ class _OneBotSendStrategy(_BaseSendStrategy):
                 try:
                     if not img_path.exists():
                         raise FileNotFoundError(str(img_path))
-                    img_bytes = img_path.read_bytes()
-                    if len(img_bytes) > MAX_IMAGE_BYTES:
-                        raise ValueError(f"图片过大 ({len(img_bytes)} bytes)")
-                    img_b64 = base64.b64encode(img_bytes).decode()
+                    # 使用 file:// URI 而非 base64://，避免 OneBot 实现（如 NapCat）
+                    # 在合并转发节点中对 base64 图片渲染失败的问题
+                    img_uri = Path(seg["content"]).as_uri()
                     forward_nodes.append({
                         "type": "node",
                         "data": {
                             "name": self._bot_nickname,
                             "uin": self._bot.self_id,
-                            "content": MessageSegment.image(file=f"base64://{img_b64}"),
+                            "content": MessageSegment.image(file=img_uri),
                         },
                     })
                 except Exception as img_err:
@@ -519,6 +534,33 @@ class _OneBotSendStrategy(_BaseSendStrategy):
         logger.debug(f"已发送合并转发消息，共 {len(forward_nodes)} 条")
         log_sent_message(self._event, is_forward=True, segment_count=len(forward_nodes))
         return True
+
+
+# ════════════════════════════════════════════════════════════
+# Mermaid 缓存文件磁盘恢复
+# ════════════════════════════════════════════════════════════
+
+_MERMAID_CACHE_DIR: Optional[Path] = None
+
+
+def _get_mermaid_cache_dir() -> Path:
+    """获取 mermaid 缓存目录的绝对路径。"""
+    global _MERMAID_CACHE_DIR
+    if _MERMAID_CACHE_DIR is None:
+        from utils.text.mermaid_renderer import _resolve_cache_dir
+        _MERMAID_CACHE_DIR = _resolve_cache_dir()
+    return _MERMAID_CACHE_DIR
+
+
+def _find_mermaid_cache_file(uuid: str) -> Optional[Path]:
+    """当内存 _cache 未命中时，尝试从磁盘扫描恢复缓存的 PNG 文件。"""
+    cache_dir = _get_mermaid_cache_dir()
+    png_path = cache_dir / f"{uuid}.png"
+    if png_path.exists():
+        from utils.text.mermaid_renderer import _restore_cache_entry
+        _restore_cache_entry(uuid, str(png_path.absolute()))
+        return png_path.absolute()
+    return None
 
 
 # ════════════════════════════════════════════════════════════
@@ -582,17 +624,17 @@ class MessageSender:
         发送 LLM 回复。
 
         步骤：
+          0. 将 [mermaid:UUID] 占位符转换为 [表情:mermaid:UUID] 标签
           1. 按表情标签切分回复文本
           2. 解析每个标签为实际内容（图片/表情/文本）
           3. 根据文本长度决定合并转发或分段发送
           4. 递增使用过的表情包计数
         """
-        cfg = _get_cfg()
-        raw_segments = (
-            split_meme_segments(reply)
-            if cfg.enable_meme_decision and meme_service
-            else [{"type": "text", "content": reply}]
-        )
+        # Step 0: 将 [mermaid:UUID] 转为 [表情:mermaid:UUID] 供下游切分
+        reply = _MERMAID_TAG_RE.sub(r'[表情:mermaid:\1]', reply)
+
+        # 始终按 [表情:XX] 标签切分，使 mermaid 图片标签能被下游识别
+        raw_segments = split_meme_segments(reply)
         resolved, meme_paths = await self._resolve_and_filter_segments(raw_segments, meme_service)
 
         if self._should_use_forward(resolved, meme_service):
@@ -620,6 +662,36 @@ class MessageSender:
         for seg in raw_segments:
             seg_type = seg.get("type", "text")
             if seg_type == "tag":
+                # Mermaid 图片标签：从缓存获取图片路径
+                if seg["content"].startswith("mermaid:"):
+                    uuid = seg["content"][8:]  # after "mermaid:"
+                    img_path = get_mermaid_image_path(uuid)
+                    if img_path:
+                        abs_path = Path(img_path).absolute()
+                        resolved.append({
+                            "type": "image",
+                            "content": str(get_container_path(abs_path)),
+                            "host_path": str(abs_path),
+                        })
+                    else:
+                        # 缓存未命中 → 尝试从磁盘恢复路径
+                        disk_path = _find_mermaid_cache_file(uuid)
+                        if disk_path:
+                            resolved.append({
+                                "type": "image",
+                                "content": str(get_container_path(disk_path)),
+                                "host_path": str(disk_path),
+                            })
+                            logger.debug(f"Mermaid 磁盘恢复: {uuid}")
+                        else:
+                            # 完全找不到图片 → 降级为文本，至少用户能看到
+                            logger.warning(f"Mermaid 缓存未命中: {uuid}，降级为文本")
+                            resolved.append({
+                                "type": "text",
+                                "content": f"\n[Mermaid: {uuid}]\n",
+                            })
+                    continue
+
                 seg_type, seg_data = await resolve_meme_tag(seg["content"], meme_service)
                 if seg_type is None:
                     continue

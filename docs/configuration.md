@@ -20,6 +20,7 @@
 | 基础服务 | `config/fields/core.py` | `host`, `port`, `log_level`, `command_start`, `one_bot_api_base` |
 | 管理员与权限 | `config/fields/core.py` | `admin_ids`, `allowed_group_ids`, `allowed_friend_ids`, `keyword_list`, `blacklist_user_ids` |
 | LLM 配置 | `config/fields/llm.py` | `llm_api_base`, `llm_api_key`, `llm_model`, `system_prompt`, `enable_vision` |
+| Mermaid 图表渲染 | `config/fields/llm.py` | `enable_mermaid_render`, `mermaid_render_service`, `mermaid_cache_dir`, `mermaid_render_timeout` |
 | 消息处理 | `config/fields/message.py` | `forward_threshold`, `message_dedup_ttl`, `enable_reply_context`, `reply_max_depth` |
 | 短期上下文 | `config/fields/message.py` | `context_max_turns`, `context_expire_time`, `agent_history_max_msgs` |
 | OCR 配置 | `config/fields/llm.py` | `baidu_ocr_api_key`, `baidu_ocr_secret_key`, `baidu_ocr_language_type` |

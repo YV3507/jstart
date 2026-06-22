@@ -180,3 +180,51 @@ class TestMarkdownToText:
         assert "#" not in result
         assert "**" not in result
         assert "~~" not in result
+
+    # ── Mermaid 块保护测试 ──────────────────────────────────
+
+    def test_mermaid_block_preserved_in_output(self):
+        """mermaid 块应保留不被 markdown_to_text 剥离。"""
+        text = "说明\n```mermaid\ngraph LR; A-->B;\n```\n结束"
+        result = markdown_to_text(text)
+        assert "```mermaid" in result
+        assert "graph LR; A-->B;" in result
+        assert "说明" in result
+        assert "结束" in result
+
+    def test_mermaid_block_with_surrounding_markdown(self):
+        """mermaid 块在 MD 格式文本中应保留。"""
+        text = (
+            "# 图表\n\n"
+            "这是一个 **流程图**：\n\n"
+            "```mermaid\n"
+            "graph TD\n"
+            "    A[开始] --> B[结束]\n"
+            "```\n\n"
+            "> 说明完毕"
+        )
+        result = markdown_to_text(text)
+        assert "```mermaid" in result
+        assert "graph TD" in result
+        assert "A[开始] --> B[结束]" in result
+        assert "流程图" in result
+        assert "#" not in result
+        assert "**" not in result
+        assert "说明完毕" in result
+
+    def test_mermaid_block_with_emoji_tag(self):
+        """mermaid 块和 [表情:XX] 共存时应两全。"""
+        text = "A\n```mermaid\ngraph LR; A-->B;\n```\nB [表情:开心]"
+        result = markdown_to_text(text)
+        assert "```mermaid" in result
+        assert "graph LR; A-->B;" in result
+        assert "[表情:开心]" in result
+
+    def test_non_mermaid_code_block_still_stripped(self):
+        """普通代码块仍应被剥离。"""
+        text = "A\n```python\nx = 1\n```\n```mermaid\ngraph LR; A;\n```\nB"
+        result = markdown_to_text(text)
+        assert "```mermaid" in result
+        assert "graph LR; A;" in result
+        assert "x = 1" in result  # 代码内容保留
+        assert "```python" not in result  # fence 移除

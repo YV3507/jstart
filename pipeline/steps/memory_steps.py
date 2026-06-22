@@ -69,10 +69,13 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
         except Exception as e:
             logger.error(f"长期记忆存储失败: {e}")
 
-    await update_context(
-        ctx.conversation_id, "user", ctx.final_text, user_name=ctx.user_name
-    )
-    await update_context(ctx.conversation_id, "assistant", reply)
+    try:
+        await update_context(
+            ctx.conversation_id, "user", ctx.final_text, user_name=ctx.user_name
+        )
+        await update_context(ctx.conversation_id, "assistant", reply)
+    except Exception as e:
+        logger.error(f"短期上下文更新失败: {e}")
 
     if ctx.images_data and ctx.memory_service and ctx.image_caption_service:
         async def _safe_store_images():
