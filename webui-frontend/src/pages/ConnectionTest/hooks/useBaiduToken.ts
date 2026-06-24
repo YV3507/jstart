@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/hooks/useBaiduToken.ts
+/**
+ * 百度 API Token 管理 Hook。
+ *
+ * 调用后端 /api/config/baidu-token 接口获取百度服务（OCR/审核）的 access_token，
+ * 后端负责缓存（已获取的 token 在有效期内复用），前端只负责展示获取状态。
+ */
+
 import { useState, useCallback } from 'react';
 import { message } from 'antd';
 import { getBaiduToken } from '../../../services/connectionTest';

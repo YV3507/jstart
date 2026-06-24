@@ -36,16 +36,14 @@ from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
 from utils.network.baidu_error_handler import handle_error_response, ErrorCategory
 from utils.throttle import common_retry_with_5xx
-from utils.infra.circuit_breaker import get_or_create_cb
+from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
 from utils.infra.errors import CircuitBreakerOpenError
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
-# 百度内容审核 API 的熔断保护。阈值故意设得宽松（连续 5 次），因为
-# 审核服务熔断时直接放行消息（不阻塞对话），误触发熔断的安全损失大
+# 百度内容审核 API 使用共享的 "baidu" 熔断器（与 BaiduOCRService、
+# BaiduImageCaptionService 共享同一熔断器）。阈值设得宽松（连续 5 次），
+# 因为审核服务熔断时直接放行消息（不阻塞对话），误触发熔断的安全损失大
 # 于短暂等待恢复的代价。冷却 60s 后尝试半开探测。
-_CB_AUDIT_THRESHOLD = 5
-_CB_AUDIT_WINDOW = 60.0
-_CB_AUDIT_COOLDOWN = 60.0
 
 
 class BaiduAuditService(Configurable, AuditService):
@@ -118,7 +116,7 @@ class BaiduAuditService(Configurable, AuditService):
                 logger.warning("审核 无法获取token，暂时放行")
                 return True, "", {}
 
-            cb = await get_or_create_cb("baidu_audit", threshold=_CB_AUDIT_THRESHOLD, window=_CB_AUDIT_WINDOW, cooldown=_CB_AUDIT_COOLDOWN)
+            cb = await get_or_create_cb(BAIDU_CB_NAME, threshold=5, window=60.0, cooldown=60.0)
 
             async def _do_audit_request():
                 url = f"{cfg.text_censor_url}?access_token={token}"

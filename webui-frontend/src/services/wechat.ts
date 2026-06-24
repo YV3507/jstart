@@ -1,5 +1,14 @@
+// webui-frontend/src/services/wechat.ts
+/**
+ * 微信桥接管理 API 封装。
+ *
+ * 提供微信适配器的状态查询、二维码获取、断开/重连/重新登录等操作接口，
+ * 以及 FakeQQ 映射计算工具。
+ */
+
 import request from '../utils/request';
 
+/** 微信桥接运行状态 */
 export interface WeChatStatus {
   enabled: boolean;
   logged_in: boolean;
@@ -30,6 +39,7 @@ export interface WeChatStatus {
   known_users: { wx_user_id: string; fake_qq: number }[];
 }
 
+/** 微信操作响应 */
 export interface WeChatActionResponse {
   success: boolean;
   message: string;
@@ -42,6 +52,7 @@ export interface WeChatActionResponse {
   login_error?: string | null;
 }
 
+/** 二维码响应 */
 export interface QrCodeResponse {
   logged_in: boolean;
   qr_available: boolean;

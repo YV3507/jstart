@@ -60,7 +60,7 @@ adapters/{protocol}/
 ### 已落地情况
 
 - **微信适配器**（`adapters/wechat/`）：完整实现协议前置模式
-- **OneBot 适配器**（`adapters/onebot_v11/`）：暂保留传统模式，已有消息转换层可供未来迁移
+- **OneBot 适配器**（`adapters/onebot_v11/`）：`bot.py` 已实现 `BotProtocol` 接口（`send_message`、`send_forward`、`send_poke` 等），但消息入口仍通过传统 NoneBot 装饰器接收（`handlers/message.py`）。目前处于**双轨运行**状态——消息接收走传统模式，消息发送走 `BotProtocol`
 
 ## Consequences
 

@@ -13,6 +13,8 @@
   ├── message.py                    ← SDK 消息 ↔ 文本降级转换
   ├── event.py                      ← SDK 消息 → base.events.MessageEvent
   ├── bot.py                        ← WeChatBotAdapter（BotProtocol 实现）
+  ├── degrade.py                    ← CQ 码降级纯函数
+  ├── rate_limiter.py               ← 滑动窗口限流器
   └── heartbeat.py                  ← 22h 心跳保活
 
 与 adapters/onebot_v11/ 的关系：
@@ -35,6 +37,8 @@ from .event import (
     set_bot_fake_qq,
     compute_fake_qq,
 )
+from .degrade import degrade_reply
+from .rate_limiter import SlidingWindowRateLimiter
 from .bot import WeChatBotAdapter
 from .heartbeat import (
     update_last_active,
@@ -51,6 +55,8 @@ __all__ = [
     "get_wx_user_id",
     "set_bot_fake_qq",
     "compute_fake_qq",
+    "degrade_reply",
+    "SlidingWindowRateLimiter",
     "WeChatBotAdapter",
     "update_last_active",
     "get_expired_users",

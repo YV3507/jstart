@@ -1,8 +1,10 @@
-// src/utils/request.ts
-// Axios 实例与拦截器（修正版）
-// - 使用类型断言让 get/post 等方法返回正确的泛型 Promise
-// - 保持拦截器原有的解包逻辑，不做二次包装
-// - 服务层可以直接使用 request.get<MyType>(...) 获得正确类型
+// webui-frontend/src/utils/request.ts
+/**
+ * Axios 实例与拦截器（修正版）
+ * - 使用类型断言让 get/post 等方法返回正确的泛型 Promise
+ * - 保持拦截器原有的解包逻辑，不做二次包装
+ * - 服务层可以直接使用 request.get<MyType>(...) 获得正确类型
+ */
 
 import axios from 'axios';
 import type { AxiosRequestConfig } from 'axios';

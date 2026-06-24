@@ -1,6 +1,15 @@
-// src/pages/Settings/fieldConfig.ts
-// 字段悬停作用说明、枚举选项配置
-// 字段标签现在由后端 get_field_label() 生成，随 GET /api/config 的 items[key].label 下发
+// webui-frontend/src/pages/Settings/fieldConfig.ts
+/**
+ * 配置字段前端元数据。
+ *
+ * 包含：
+ *  - FIELD_TOOLTIPS：字段悬停说明文字（展示在 label 的 Tooltip 中）
+ *  - FIELD_OPTIONS：枚举字段的候选值列表（供 SelectField 使用）
+ *  - ApiKeysPanel 常量配置
+ *
+ * 注意：字段标签（label）现在由后端 get_field_label() 生成，
+ * 随 GET /api/config 的 items[key].label 下发，前端不再维护标签文本。
+ */
 
 // ---------- 字段悬停作用描述 ----------
 export const FIELD_TOOLTIPS: Record<string, string> = {

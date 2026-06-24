@@ -1,8 +1,19 @@
+// webui-frontend/src/pages/Settings/fields/MultiTopKField.tsx
+/**
+ * 多级 TopK 配置字段组件。
+ *
+ * 用于配置三个级别的 top_k 值（如记忆检索的简单/中等/复杂对应不同 top_k），
+ * 三个 InputNumber 并列展示，分别对应 [low, medium, high]。
+ *
+ * 内部 MultiTopKInput 子组件处理数组值的读写和 onChange 转换。
+ */
+
 import React from 'react';
 import { InputNumber } from 'antd';
 import type { ConfigItem } from '../../../types';
 import FieldWrapper from './FieldWrapper';
 
+/** MultiTopKField 组件 Props */
 interface Props {
   field: string;
   meta: ConfigItem;
@@ -25,6 +36,10 @@ const MultiTopKField: React.FC<Props> = ({ field, meta }) => {
 
 const DEFAULT_VALUE: number[] = [5, 8, 15];
 
+/**
+ * 三 InputNumber 并列的内联组件。
+ * 分别对应检索 top_k 的三个级别（简单/中等/复杂），值通过 onChange 以数组形式传递。
+ */
 const MultiTopKInput: React.FC<{
   value?: number[];
   onChange?: (value: number[]) => void;

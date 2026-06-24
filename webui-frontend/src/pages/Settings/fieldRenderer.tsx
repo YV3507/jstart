@@ -1,5 +1,16 @@
-// src/pages/Settings/fieldRenderer.tsx
-// 配置字段动态渲染器，根据类型委派到专用子组件
+// webui-frontend/src/pages/Settings/fieldRenderer.tsx
+/**
+ * 配置字段动态渲染器。
+ *
+ * 根据字段类型（bool / number / select / list / longtext / multitopk / text）
+ * 委派到对应的专用子组件渲染。
+ *
+ * 特殊处理：
+ *  - memory_rank_weights → MemoryRankWeights 复合组件
+ *  - memory_role_bonus → RoleBonusSlider 复合组件
+ *  - 其他字段按 type 映射到对应的 Field 组件
+ *  - 未知类型的字段返回 null（不渲染）
+ */
 
 import React from 'react';
 import { Tooltip, Tag, Form } from 'antd';

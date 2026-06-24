@@ -1,3 +1,7 @@
+// webui-frontend/src/main.tsx
+/**
+ * 入口文件，配置 React 应用并渲染到 DOM 中
+ */
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App as AntdApp } from 'antd';

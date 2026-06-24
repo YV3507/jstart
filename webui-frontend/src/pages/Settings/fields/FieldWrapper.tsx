@@ -1,19 +1,38 @@
-// src/pages/Settings/fields/FieldWrapper.tsx
+// webui-frontend/src/pages/Settings/fields/FieldWrapper.tsx
+/**
+ * 配置字段通用包装器组件。
+ *
+ * 为所有类型的配置字段提供统一的外层结构：
+ *  - 标签渲染（含 Tooltip 说明、重启标记）
+ *  - Form.Item 封装
+ *  - 只读状态禁用
+ *  - 额外 label 内容插槽（如批量编辑按钮）
+ *
+ * 所有字段组件（InputField、BoolField、NumberField 等）都通过此组件包裹，
+ * 保证配置页面的视觉和交互一致性。
+ */
 import React from 'react';
 import { Form, Tag, Tooltip } from 'antd';
 import type { ConfigItem } from '../../../types';
 import { FIELD_TOOLTIPS } from '../fieldConfig';
 
+/** FieldWrapper 组件 Props */
 interface FieldWrapperProps {
+  /** 配置字段名称（对应后端配置键名） */
   field: string;
+  /** 字段元数据（标签、可见性、类型、默认值等） */
   meta: ConfigItem;
+  /** 子节点（具体的表单控件，如 Switch、Input、InputNumber 等） */
   children: React.ReactNode;
   /** 插入到 label 右侧的额外内容，如批量编辑按钮 */
   extraLabelContent?: React.ReactNode;
-  /** 直接传递给 Form.Item 的其他属性 */
+  /** 直接传递给 Form.Item 的 valuePropName，如 Switch 用 "checked" */
   valuePropName?: string;
+  /** 自定义 Form.Item getValueFromEvent */
   getValueFromEvent?: (...args: any[]) => any;
+  /** 自定义 Form.Item getValueProps */
   getValueProps?: (value: any) => any;
+  /** 自定义样式 */
   style?: React.CSSProperties;
 }
 

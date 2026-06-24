@@ -1,19 +1,39 @@
-// src/components/common/MemoryRankWeights.tsx
-// 记忆排序权重轨道（不含助手加分）
+// webui-frontend/src/components/common/MemoryRankWeights.tsx
+/**
+ * 记忆排序权重轨道组件。
+ *
+ * 通过四段式拖拽轨道调节记忆检索的排序权重：
+ *  - sim（相似度）：与查询的语义相似程度
+ *  - time（时效性）：记忆的时间新鲜度
+ *  - importance（重要性）：记忆被标记的重要程度
+ *  - access（访问频次）：记忆被检索的次数热度
+ *
+ * 注意：此组件不包含"助手加分"（RoleBonusSlider 组件专责），
+ * 四个权重之和始终为 100%，拖拽一把柄时其他把柄自动等比例收缩。
+ */
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { Tooltip } from 'antd';
 
 
+/** 四维权重值（0-1 小数） */
 interface Weights {
-  sim: number;   // 0-1 小数
+  /** 语义相似度权重 */
+  sim: number;
+  /** 时效性权重 */
   time: number;
+  /** 重要性权重 */
   importance: number;
+  /** 访问频次权重 */
   access: number;
 }
 
+/** MemoryRankWeights 组件 Props */
 interface Props {
+  /** 当前权重值，未传入时使用默认值 { sim: 0.5, time: 0.3, importance: 0.1, access: 0.1 } */
   value?: Weights;
+  /** 权重变化回调 */
   onChange?: (value: Weights) => void;
+  /** 是否禁用拖拽调整 */
   disabled?: boolean;
 }
 

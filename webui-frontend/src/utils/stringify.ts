@@ -1,5 +1,7 @@
-// src/utils/stringify.ts
-// JSON 格式化与校验工具（从结果卡片中提取复用）
+// webui-frontend/src/utils/stringify.ts
+/**
+ *  JSON 格式化与校验工具（从结果卡片中提取复用）
+ */
 
 /**
  * 尝试将 JSON 字符串格式化，失败则返回原始字符串

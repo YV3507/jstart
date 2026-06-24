@@ -4,7 +4,7 @@
 
 职责：
   - 纯数据容器，存储单次消息处理过程中的全部原始数据和中间结果
-  - 通过 from_event() 工厂方法从 NoneBot 事件对象快速构建实例
+  - 通过 from_base() 工厂方法从协议无关事件构建实例
   - 不包含任何业务逻辑，只为 MessageContext 提供数据承载
 
 与 MessageContext 的关系：
@@ -15,14 +15,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, TYPE_CHECKING
+from typing import List, Optional, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from nonebot.adapters.onebot.v11 import Bot, MessageEvent, GroupMessageEvent
     from base.events import MessageEvent as BaseMessageEvent
     from base.bot_protocol import BotProtocol
-
-from pipeline.manager import get_conversation_id
 
 
 @dataclass
@@ -30,38 +27,28 @@ class MessageContextData:
     """
     单次消息处理全生命周期的纯数据容器。
 
-    支持两种构造方式：
-    - from_event() ：从 NoneBot OneBot 事件构建（传统模式）
-    - from_base()  ：从协议无关的 base 事件构建（协议前置模式）
-
+    仅通过 from_base() 构造（协议前置模式），
     字段分组说明：
-    [事件基本信息] event / bot / user_id / is_group / group_id / message_id
-    [协议无关层]   base_event / bot_adapter（协议前置模式使用）
-    [用户信息]      user_name / conversation_id
+    [协议无关层]   base_event / bot_adapter
+    [原始事件引用] original_event / original_bot（平台相关的引用/转发解析使用）
+    [用户信息]      user_id / is_group / group_id / message_id / user_name / conversation_id
     [消息文本]      raw_text（原始） / user_text（解析后） / final_text（加工后）
     [图片数据]      images_data / ocr_text / captions / _captions
     """
 
-    # ── 事件基本信息（传统 OneBot 模式）───────────────────────────
-    event: Optional[MessageEvent] = None
-    """NoneBot 原始消息事件对象，用于获取上下文信息和调用 API（传统模式）"""
-
-    bot: Optional[Bot] = None
-    """当前连接的 Bot 实例，用于调用 OneBot API（传统模式）"""
-
-    # ── 协议无关层（协议前置模式使用）─────────────────────────────
+    # ── 协议无关层 ────────────────────────────────────────────────
     base_event: Optional["BaseMessageEvent"] = None
-    """协议无关的抽象消息事件（协议前置模式）"""
+    """协议无关的抽象消息事件"""
 
     bot_adapter: Optional["BotProtocol"] = None
-    """协议无关的 Bot 适配器（协议前置模式）"""
+    """协议无关的 Bot 适配器"""
 
-    # ── 原始事件引用（协议模式下用于引用/转发解析）────────────────
-    original_event: Optional["MessageEvent"] = None
-    """原始 NoneBot OneBot 事件，协议模式下仍可用于引用/转发消息解析"""
+    # ── 原始事件引用（用于引用/转发消息解析，需要原始平台 API）───
+    original_event: Optional[Any] = None
+    """原始平台事件对象，用于引用/转发消息解析"""
 
-    original_bot: Optional["Bot"] = None
-    """原始 NoneBot Bot 实例，协议模式下仍可用于引用/转发消息解析"""
+    original_bot: Optional[Any] = None
+    """原始平台 Bot 实例，用于引用/转发消息解析"""
 
     # ── 事件基本信息 ─────────────────────────────────────────────
     user_id: int = 0
@@ -113,52 +100,20 @@ class MessageContextData:
     """记忆系统应存储的回复版本（如 mermaid 代码文本而非 [mermaid:UUID] 标签）"""
 
     @classmethod
-    def from_event(cls, event, bot) -> "MessageContextData":
-        """从 NoneBot 消息事件和 Bot 实例构造数据实例（传统模式）。"""
-        from nonebot.adapters.onebot.v11 import GroupMessageEvent
-        is_group = isinstance(event, GroupMessageEvent)
-        user_id = event.user_id
-        group_id = event.group_id if is_group else None
-        message_id = event.message_id
-
-        if is_group:
-            user_name = (
-                event.sender.card or event.sender.nickname or str(user_id)
-            )
-        else:
-            user_name = event.sender.nickname or str(user_id)
-
-        conversation_id = get_conversation_id(user_id, group_id)
-        raw_text = event.get_plaintext().strip()
-
-        return cls(
-            event=event,
-            bot=bot,
-            user_id=user_id,
-            is_group=is_group,
-            group_id=group_id,
-            message_id=message_id,
-            user_name=user_name,
-            conversation_id=conversation_id,
-            raw_text=raw_text,
-            user_text=raw_text,
-        )
-
-    @classmethod
     def from_base(
         cls,
         event: "BaseMessageEvent",
         bot: "BotProtocol",
-        original_event: Optional["MessageEvent"] = None,
-        original_bot: Optional["Bot"] = None,
+        original_event: Optional[Any] = None,
+        original_bot: Optional[Any] = None,
     ) -> "MessageContextData":
         """从协议无关的抽象事件和 Bot 适配器构造数据实例（协议前置模式）。
 
         Args:
             event: 协议无关的抽象消息事件
             bot: 协议无关的 Bot 适配器
-            original_event: 原始 NoneBot OneBot 事件（用于引用/转发消息解析）
-            original_bot: 原始 NoneBot Bot 实例（用于引用/转发消息解析）
+            original_event: 原始平台事件（用于引用/转发消息解析）
+            original_bot: 原始平台 Bot 实例（用于引用/转发消息解析）
         """
         user_id_val = int(event.user_id) if isinstance(event.user_id, (int, str)) and str(event.user_id).isdigit() else 0
         group_id_val = int(event.group_id) if event.group_id and str(event.group_id).isdigit() else None

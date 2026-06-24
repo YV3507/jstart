@@ -1,9 +1,11 @@
-// src/components/ProtectedRoute.tsx
-// 路由认证守卫组件
-// - 检查 localStorage 中是否存在 token 且未过期
-// - 若已登录，渲染 AppLayout 并显示子路由内容
-// - 若未登录或 token 已过期，重定向到 /login
-// - 配合 React Router 嵌套路由使用（<Route element={<ProtectedRoute />}>）
+// webui-frontend/src/components/ProtectedRoute.tsx
+/**
+ * 路由认证守卫组件
+ * - 检查 localStorage 中是否存在 token 且未过期
+ * - 若已登录，渲染 AppLayout 并显示子路由内容
+ * - 若未登录或 token 已过期，重定向到 /login
+ * - 配合 React Router 嵌套路由使用（<Route element={<ProtectedRoute />}>）
+ */
 
 import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';

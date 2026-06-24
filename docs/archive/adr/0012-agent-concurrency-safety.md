@@ -45,7 +45,7 @@ Agent 模式下，LLM 可能多次调用工具（搜索、查 Wiki、抓网页�
 # pipeline/message_context.py
 class MessageContext:
     async def generate_reply(self) -> ReplyResult:
-        # Agent 模式：返回 (local_history, final_text)
+        # Agent 模式：返回 (reply_text, pending_history)
         # 不修改 self.data.conversation_id 对应的全局上下文
         ...
 
@@ -53,12 +53,14 @@ class MessageContext:
         # 发送成功 → return True
         ...
 
-# 调用方（handler）
+# 调用方（handler）— pipeline/manager 的顶层函数
+from pipeline.manager import commit_agent_history
+
 result = await ctx.generate_reply()
 # ... 可能做输出审核 ...
 reply = build_reply(result)
 if await ctx.send_reply(reply, send_func):
-    await ctx.commit_agent_history(result.local_history)  # per-conversation 锁
+    await commit_agent_history(ctx.conversation_id, result.pending_history)  # per-conversation 锁
 ```
 
 ## Consequences
@@ -77,6 +79,8 @@ if await ctx.send_reply(reply, send_func):
 
 ## Related
 
-- `pipeline/message_context.py` — `generate_reply()`、`send_reply()`、`commit_agent_history()`
+- `pipeline/message_context.py` — `generate_reply()`、`send_reply()`
+- `pipeline/manager.py` — `commit_agent_history()`（顶层函数）、全局上下文的 per-conversation 锁
 - `pipeline/steps/reply_generation.py` — Agent 模式的回复生成
-- `pipeline/manager.py` — 全局上下文的 per-conversation 锁
+- `handlers/message.py` — 调用方 handler 中 `commit_agent_history` 的实际调用点
+- `handlers/wechat_bridge.py` — 微信桥接 handler 中 `commit_agent_history` 的实际调用点

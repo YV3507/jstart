@@ -52,7 +52,20 @@ HALF_OPEN ──(探测失败)──────────→ OPEN
 - `window`: 默认 60 秒（失败计数窗口）
 - `cooldown`: 默认 30 秒（熔断后冷却时间）
 
-熔断器通过 `@cb` 装饰器使用，对应外部服务各一个实例（`chromadb_cb`、`dashscope_cb` 等）。
+**共享熔断器策略（Shared Circuit Breaker）**：
+
+同一外部服务的不同端点共享同一熔断器实例，通过 `BAIDU_CB_NAME = "baidu"` 常量标识：
+
+| 服务 | 端点 | 熔断器名 | 实现文件 |
+|------|------|----------|----------|
+| 百度云 | OCR / 内容审核 / 图像描述 | `baidu`（共享） | `core/services/ocr.py`, `core/services/audit.py`, `utils/media/image_caption/baidu.py` |
+| ChromaDB | 添加/检索/统计 | `chromadb`（独立） | `memory/chroma_backend.py` |
+| DashScope | 嵌入向量 | `dashscope`（独立） | `memory/chroma_backend.py` |
+| DashScope | Rerank 重排序 | `rerank`（独立） | `utils/network/rerank.py` |
+
+共享熔断器原理：当百度 OCR 连续 5 次失败 → 熔断器进入 OPEN 状态 → 审核服务和图像描述服务的下一次调用也会被快速拒绝（无需等待各自的超时），整个百度 API 调用链同步冷却，冷却 60s 后半开探测恢复。
+
+熔断器通过 `@cb` 装饰器（同步）或 `cb.async_call()`（异步）使用。共享熔断器通过 `get_or_create_cb(BAIDU_CB_NAME, ...)` 获取，首次调用自动创建，后续复用已有实例。
 
 ### 三、限流
 
@@ -83,6 +96,29 @@ HALF_OPEN ──(探测失败)──────────→ OPEN
 
 在 `pipeline/parser.py` 中，对相同 `message_id` 的并发 `get_msg` 调用进行请求合并——第一个请求发起后，后续相同 ID 的请求等待同一个 Future 完成，避免重复 API 调用。
 
+### 六、Prometheus 指标暴露
+
+提供 Prometheus 格式的运行时指标，供 Prometheus Server 抓取和 Grafana 可视化。
+
+**暴露指标**：
+
+| 指标名 | 类型 | 标签 | 来源 |
+|--------|------|------|------|
+| `jstart_cb_info` | Gauge | `name` | 熔断器状态（0=CLOSED, 1=HALF_OPEN, 2=OPEN） |
+| `jstart_cb_failures_total` | Counter | `name` | 熔断器累计失败次数 |
+| `jstart_cb_successes_total` | Counter | `name` | 熔断器累计成功次数 |
+| `jstart_cache_hit_rate` | Gauge | 无 | LLM 缓存命中率（0~100%） |
+| `jstart_cache_requests_total` | Counter | 无 | LLM 缓存总请求数 |
+| `jstart_pipeline_duration_seconds` | Histogram | `step` | 管线各步骤处理耗时 |
+
+**端点**：`GET /api/metrics`（无认证，Prometheus 原生格式）
+
+**设计原则**：
+- 熔断器指标通过 `get_all_cb_stats()` 注册表拉取，新增熔断器自动纳入
+- 缓存指标从 `cache_usage.tracker` 单例读取
+- 管线延迟通过 `_timed_step()` 辅助函数在 `MessageContext` 各步骤方法中自动埋点
+- 所有指标在 `/metrics` 响应前通过 `update_metrics()` 刷新，确保反映最新状态
+
 ## Consequences
 
 ### 正向影响
@@ -95,13 +131,15 @@ HALF_OPEN ──(探测失败)──────────→ OPEN
 ### 负向影响
 
 1. **内存开销**：滑动窗口限流和熔断器需要在内存维护时间戳队列，大量用户并发时占用内存。
-2. **熔断粒度**：每个外部服务一个熔断器实例，但同一个 API 的不同端点（如百度 OCR 和百度审核）共享同一网络出口，理论上一个端点故障应影响另一个——当前未做共享熔断。
-3. **无法持久化**：熔断器/限流状态在进程重启后丢失，但这对 Jstart 的可接受重启时间来说不是问题。
+2. **无法持久化**：熔断器/限流状态在进程重启后丢失，但这对 Jstart 的可接受重启时间来说不是问题。
 
 ## Related
 
 - `utils/infra/errors.py` — 统一错误层次
-- `utils/infra/circuit_breaker.py` — 熔断器实现
+- `utils/infra/circuit_breaker.py` — 熔断器实现（含 `BAIDU_CB_NAME` 共享熔断器常量）
+- `utils/infra/metrics.py` — Prometheus 指标定义与生成
+- `webui/api/metrics.py` — `/metrics` HTTP 端点
+- `pipeline/message_context.py` — 管线步骤计时埋点（`_timed_step()`）
 - `utils/throttle/throttle.py` — 限流与重试
 - `utils/throttle/__init__.py` — `common_retry`、`common_retry_with_5xx`
 - `pipeline/parser.py` — 请求合并示例

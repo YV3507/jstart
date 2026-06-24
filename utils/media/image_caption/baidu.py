@@ -1,10 +1,35 @@
 # utils/media/image_caption/baidu.py
+"""
+百度图像描述服务（百度图像理解 API）。
+
+职责：
+  作为 ImageCaptionService 接口的百度实现，通过百度图像理解 API
+  对图片进行描述（异步任务轮询模式）。
+
+使用方式：
+  由 core/services/image_caption.py 的 ImageCaptionFactory 根据
+  IMAGE_CAPTION_PROVIDER=baidu 自动创建。一般模块不应直接实例化。
+
+依赖：
+  - 百度云图像理解 API（需 API Key + Secret Key）
+  - 熔断器保护：与百度共享网络出口，熔断由 BaiduTokenManager 统一管理
+
+架构位置：
+  base/interfaces.py ← ImageCaptionService（协议抽象）
+    └── utils/media/image_caption/baidu.py ← BaiduImageCaptionService（实现）
+    └── utils/media/image_caption/aliyun.py ← AliyunImageCaptionService（实现）
+    └── utils/media/image_caption/custom.py ← CustomImageCaptionService（实现）
+    └── utils/media/image_caption/mock.py   ← MockImageCaptionService（测试用）
+"""
+
 import httpx
 
 from base.interfaces import ImageCaptionService
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
 from utils.throttle import common_retry_with_5xx
+from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
+from utils.infra.errors import CircuitBreakerOpenError
 
 
 class BaiduImageCaptionService(ImageCaptionService):
@@ -28,72 +53,84 @@ class BaiduImageCaptionService(ImageCaptionService):
             if not access_token:
                 logger.error("百度图像描述服务：获取 access_token 失败")
                 return None
-            request_headers = {"Content-Type": "application/x-www-form-urlencoded"}
-            request_data = {
-                "access_token": access_token,
-                "image": image_data,
-                "question": question,
-            }
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                submit_resp = await client.post(
-                    f"{self.request_url}?access_token={access_token}",
-                    data=request_data,
-                    headers=request_headers,
-                )
-                if submit_resp.status_code != 200:
-                    logger.error(f"百度图像描述提交失败: {submit_resp.status_code} - {submit_resp.text}")
-                    return None
-                submit_result = submit_resp.json()
-                error_code = submit_result.get("error_code", 0)
-                if error_code != 0:
-                    error_msg = submit_result.get("error_msg", "未知错误")
-                    if error_code in (110, 111, 100):
-                        return f"[ERROR:token] Token 错误 ({error_code}): {error_msg}"
-                    if error_code in (4, 17, 18, 19):
-                        logger.warning(f"百度图像描述配额/限流 ({error_code}): {error_msg}")
-                        return None
-                    if error_code == 222300:
-                        return f"[ERROR:invalid_image] 图片格式/大小不合法: {error_msg}"
-                    if error_code == 222301:
-                        return f"[ERROR:permission] 接口权限不足: {error_msg}"
-                    logger.warning(f"百度图像描述提交异常 ({error_code}): {error_msg}")
-                    return None
-                task_id = submit_result.get("result", {}).get("task_id")
-                if not task_id:
-                    logger.error(f"百度图像描述提交结果无 task_id: {submit_result}")
-                    return None
-                import asyncio
-                import time
-                start_time = time.time()
-                while time.time() - start_time < self.timeout:
-                    await asyncio.sleep(self.poll_interval)
-                    result_resp = await client.post(
-                        f"{self.result_url}?access_token={access_token}",
-                        data={"access_token": access_token, "task_id": task_id},
+
+            # 使用共享的 "baidu" 熔断器，与 OCR / 审核共享
+            cb = await get_or_create_cb(BAIDU_CB_NAME, threshold=5, window=60.0, cooldown=60.0)
+
+            async def _do_caption():
+                request_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                request_data = {
+                    "access_token": access_token,
+                    "image": image_data,
+                    "question": question,
+                }
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    submit_resp = await client.post(
+                        f"{self.request_url}?access_token={access_token}",
+                        data=request_data,
                         headers=request_headers,
                     )
-                    if result_resp.status_code != 200:
-                        logger.error(f"百度图像描述轮询失败: {result_resp.status_code}")
+                    if submit_resp.status_code != 200:
+                        logger.error(f"百度图像描述提交失败: {submit_resp.status_code} - {submit_resp.text}")
                         return None
-                    result_data = result_resp.json()
-                    ret_code = result_data.get("result", {}).get("ret_code", -1)
-                    if ret_code == 1:
-                        description = result_data.get("result", {}).get("description", "")
-                        if description:
-                            return description.strip()
-                        continue
-                    elif ret_code == 0:
-                        description = result_data.get("result", {}).get("description", "")
-                        if description:
-                            return description.strip()
+                    submit_result = submit_resp.json()
+                    error_code = submit_result.get("error_code", 0)
+                    if error_code != 0:
+                        error_msg = submit_result.get("error_msg", "未知错误")
+                        if error_code in (110, 111, 100):
+                            return f"[ERROR:token] Token 错误 ({error_code}): {error_msg}"
+                        if error_code in (4, 17, 18, 19):
+                            logger.warning(f"百度图像描述配额/限流 ({error_code}): {error_msg}")
+                            return None
+                        if error_code == 222300:
+                            return f"[ERROR:invalid_image] 图片格式/大小不合法: {error_msg}"
+                        if error_code == 222301:
+                            return f"[ERROR:permission] 接口权限不足: {error_msg}"
+                        logger.warning(f"百度图像描述提交异常 ({error_code}): {error_msg}")
                         return None
-                    elif ret_code == 3:
-                        logger.warning(f"百度图像描述任务失败: {result_data}")
+                    task_id = submit_result.get("result", {}).get("task_id")
+                    if not task_id:
+                        logger.error(f"百度图像描述提交结果无 task_id: {submit_result}")
                         return None
-                    else:
-                        await asyncio.sleep(1)
-                logger.error("百度图像描述轮询超时")
+                    import asyncio
+                    import time
+                    start_time = time.time()
+                    while time.time() - start_time < self.timeout:
+                        await asyncio.sleep(self.poll_interval)
+                        result_resp = await client.post(
+                            f"{self.result_url}?access_token={access_token}",
+                            data={"access_token": access_token, "task_id": task_id},
+                            headers=request_headers,
+                        )
+                        if result_resp.status_code != 200:
+                            logger.error(f"百度图像描述轮询失败: {result_resp.status_code}")
+                            return None
+                        result_data = result_resp.json()
+                        ret_code = result_data.get("result", {}).get("ret_code", -1)
+                        if ret_code == 1:
+                            description = result_data.get("result", {}).get("description", "")
+                            if description:
+                                return description.strip()
+                            continue
+                        elif ret_code == 0:
+                            description = result_data.get("result", {}).get("description", "")
+                            if description:
+                                return description.strip()
+                            return None
+                        elif ret_code == 3:
+                            logger.warning(f"百度图像描述任务失败: {result_data}")
+                            return None
+                        else:
+                            await asyncio.sleep(1)
+                    logger.error("百度图像描述轮询超时")
+                    return None
+
+            try:
+                return await cb.async_call(_do_caption)
+            except CircuitBreakerOpenError:
+                logger.warning("百度图像描述 熔断打开，跳过图片描述")
                 return None
+
         except httpx.TimeoutException:
             logger.error("百度图像描述 API 超时")
             return None

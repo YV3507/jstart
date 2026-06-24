@@ -243,13 +243,13 @@ sequenceDiagram
     end
 ```
 
-> **机器人昵称获取**：协议前置模式下通过 `BotProtocol.get_self_info()` 获取，传统模式下通过 `Bot.get_login_info()` 获取。若获取失败（网络异常或 API 不支持），默认 fallback 为 `"Bot"`（协议模式）或 `"QQ用户"`（传统模式），合并转发消息时使用此名称作为发送者。
+> **机器人昵称获取**：通过 `BotProtocol.get_self_info()` 获取。若获取失败（网络异常或 API 不支持），默认 fallback 为 `"Bot"`，合并转发消息时使用此名称作为发送者。
 
 > **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) 源码注释中。
 
 > **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
 
-> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](file:///d:/jstart/pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。两种构造方式：`from_event()`（传统 OneBot 模式）和 `from_base()`（协议前置模式）。
+> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](file:///d:/jstart/pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。唯一构造方式：`from_base()`（协议前置模式）。
 
 ### 2.3.1 Pipeline 事务性回滚
 
@@ -283,7 +283,7 @@ async def some_step(ctx: MessageContext):
 ```
 [config_loader.py]                       _SettingsMeta 元类自动映射
        │                                 从 config.py 的 UPPER_CASE 常量自动生成
-       │                                 220 个 Pydantic 字段，消除重复 Field
+       │                                 238 个 Pydantic 字段，消除重复 Field
        │                                 热重载时 lambda 捕获模块引用而非值
        │
        │  — 仅 config_view.py 内部 from_global() 方法引用 —
@@ -321,7 +321,7 @@ class _SettingsMeta(type(BaseSettings)):
                 )
 ```
 
-这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 230+ 个字段。
+这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 238 个字段。
 
 **ConfigViewBase** (`base/config_view_base.py`)：
 ```python
@@ -656,7 +656,7 @@ sequenceDiagram
 
 ### 5.2 图片下载与容器路径映射
 
-当图片 URL 无法从消息段直接获取时，使用 `one_bot_api_base` 拼接 OneBot HTTP API 路径 `{base}/data/images/{file}` 作为图片下载地址。此配置在 `NetworkConfig` 中定义，由 [media.py](../utils/media/media.py) 中 `extract_images_from_event()` 的 fallback 路径使用。
+当图片 URL 无法从消息段直接获取时，使用 `one_bot_api_base` 拼接 OneBot HTTP API 路径 `{base}/data/images/{file}` 作为图片下载地址。此配置在 `NetworkConfig` 中定义，由 [image_processing.py](../pipeline/steps/image_processing.py) 中 `_extract_images_from_base_event()` 的 fallback 路径使用。
 
 在 Docker 部署场景中，`container_host_home_map` 用于将表情包文件从宿主机路径映射为容器内可访问路径，由 `get_container_path()` 函数处理。
 
@@ -690,16 +690,33 @@ sequenceDiagram
 
 ## 七、全局状态管理
 
-所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
+所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类（`GlobalState`）通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
 
-各状态域及其核心导出定义详见：
-- 会话短期上下文：[`utils/state/conversation_store.py`](file:///d:/jstart/utils/state/conversation_store.py)
-- 缓存清理器注册表：[`utils/state/cache_cleaners.py`](file:///d:/jstart/utils/state/cache_cleaners.py)
-- 消息去重：[`utils/state/message_dedup.py`](file:///d:/jstart/utils/state/message_dedup.py)
-- LLM 缓存用量：[`utils/state/cache_usage.py`](file:///d:/jstart/utils/state/cache_usage.py)
-- Agent 压缩历史：[`utils/state/compaction.py`](file:///d:/jstart/utils/state/compaction.py)
-- 限流：[`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py)
-- 熔断器：[`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py)
+设计原则：
+- **域分离**：每个状态域仅维护单一类别的可变状态，域间零耦合
+- **模块级单例**：各域使用模块级变量而非类实例，import 即获取引用
+- **可清理**：每个域提供 `reset()` 方法，热重载时统一调用
+- **可观测**：`GlobalState.stats()` 返回所有容器当前大小
+
+### 状态域清单
+
+| 域 | 模块 | 保存内容 | 清理方式 |
+|----|------|---------|---------|
+| 会话短期上下文 | [`utils/state/conversation_store.py`](file:///d:/jstart/utils/state/conversation_store.py) | `{conv_id: {messages, last_time}}` 字典 + `asyncio.Lock` | `clear()` 清空字典 |
+| 缓存清理器注册表 | [`utils/state/cache_cleaners.py`](file:///d:/jstart/utils/state/cache_cleaners.py) | 清理回调列表 `List[Callable]` | `reset()` 清空列表 |
+| 消息去重 | [`utils/state/message_dedup.py`](file:///d:/jstart/utils/state/message_dedup.py) | TTLCache（已处理消息 ID）+ 活跃处理器计数 | `reset()` 清空缓存 |
+| LLM 缓存用量 | [`utils/state/cache_usage.py`](file:///d:/jstart/utils/state/cache_usage.py) | Token 计数 + 滑动窗口命中率（`_CacheUsageTracker` 模块级单例） | `reset()` 清零计数器 |
+| Agent 压缩历史 | [`utils/state/compaction.py`](file:///d:/jstart/utils/state/compaction.py) | `List[CompactionHistoryEntry]` + backoff 计数 + `asyncio.Lock` | `reset()` 清空列表 |
+| 限流 | [`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py) | 用户级 + 全局请求窗口（`deque` 列表） | 已注册 cache_cleaner，热重载自动清理 |
+| 熔断器 | [`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `clear_breakers()` 清空字典 |
+| 缓存注册表 API | [`utils/infra/cache_registry.py`](file:///d:/jstart/utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
+
+### 使用建议
+
+- **模块内状态**：模块级变量（如 parser.py 的 `_consecutive_timeouts`）无需迁移到 domains.py，直接留在原模块
+- **跨模块状态**：被多个模块读写的全局变量（如限流 deque、会话上下文）应通过 domains.py 管理
+- **新状态域**：新增全局可变状态时，在 `utils/state/` 下创建新文件，定义模块级变量和 `reset()`，然后在 `domains.py` 中添加对应域类
+- **测试隔离**：`ServiceRegistry.isolate()` 上下文管理器隔离服务注册表；状态域测试前调用 `GlobalState.reset()`
 
 ---
 

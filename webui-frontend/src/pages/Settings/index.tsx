@@ -1,5 +1,8 @@
-// src/pages/Settings/index.tsx
-// Tab/Card 层级结构由后端 GET /api/config 的 sections 下发，前端据此动态渲染
+// webui-frontend/src/pages/Settings/index.tsx
+/**
+ * 管理后台配置页面
+ * - Tab/Card 层级结构由后端 GET /api/config 的 sections 下发，前端据此动态渲染
+ */
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { Tabs, Form, Button, Space, App, Typography, Spin, Modal, Descriptions, Tag } from 'antd';

@@ -1,11 +1,26 @@
 # pipeline/steps/reply_generation.py
 """
-回复生成步骤
+回复生成步骤 — 消息管线的第 9 步。
 
-集成了：
-  - P0: 消息序列稳定化（确保 [system][compressed_summary][workspace] 固定顺序）
-  - P0: 缓存穿透防护（会话切换时清除本地缓存）
-  - P0: 系统提示词缓存失效
+职责：
+  根据路由结果选择回复模式，构造 LLM 调用所需的完整消息列表，
+  执行 LLM 调用并处理返回结果。
+
+两种模式：
+  - 普通对话模式：直接调用 LLM，无工具调用能力
+  - Agent 模式：启用工具调用循环（search_memory / web_search / oni_wiki 等）
+
+集成的关键机制：
+  - 消息序列稳定化：确保 [system][memory][compressed_summary][workspace] 固定顺序
+  - 缓存穿透防护：会话切换时清除本地缓存，避免跨会话数据污染
+  - 系统提示词缓存失效：热重载后提示词变更即时生效
+  - Mermaid 渲染：识别 ```mermaid 代码块并转换为 PNG 图片
+  - Adaptive RAG：根据复杂度动态调整记忆检索深度
+  - Agent 历史延迟提交：Agent 运行期间维护本地历史副本，
+    待 send_reply 成功后由 commit_agent_history() 以 per-conversation 锁追加
+
+架构位置：
+  pipeline/steps/reply_generation.py — 被 pipeline/message_context.py 的 generate_reply() 调用
 """
 
 import base64
@@ -285,7 +300,26 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
 
 
 async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, complexity) -> str:
-    """普通对话模式回复生成。"""
+    """
+    普通对话模式回复生成 — 无 Agent 工具调用。
+
+    消息序列：[system] → [memory] → [compressed_session] → [context_messages] → [user_msg]
+
+    根据复杂度选择模型：
+      - complexity >= 1: 使用 deepseek_reasoner_model（推理模型，适用于复杂问题）
+      - complexity < 1: 使用 llm_model（默认对话模型）
+
+    Args:
+        ctx: 消息处理上下文
+        system_prompt: 系统提示词
+        memory_messages: 长期记忆辅助消息列表
+        context_messages: 短期上下文消息列表
+        user_msg: 用户当前消息字典
+        complexity: 路由复杂度等级（用于模型选择）
+
+    Returns:
+        LLM 生成的回复文本字符串
+    """
     current_messages = [{"role": "system", "content": system_prompt}]
     current_messages.extend(memory_messages)
 

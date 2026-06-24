@@ -10,7 +10,7 @@
 
 ## Decision
 
-19 个 ConfigView（`_FIELD_NAMES` 风格） + 统一 `from_global()` 惰性读取。
+按业务域分组的多个 ConfigView（约 20+ 个，`_FIELD_NAMES` 风格） + 统一 `from_global()` 惰性读取。
 
 - **按域分组**：高内聚，每个业务模块只声明自己需要的字段
 - **惰性计算**：首次访问时从 Settings 单例读取

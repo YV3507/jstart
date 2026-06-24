@@ -1,4 +1,10 @@
-// src/pages/ConnectionTest/components/LLMResultCard.tsx
+// webui-frontend/src/pages/ConnectionTest/components/LLMResultCard.tsx
+/**
+ * LLM 测试结果卡片。
+ *
+ * 展示 LLM 测试的模型名称、响应延迟、Token 用量和生成文本内容。
+ */
+
 import React from 'react';
 import { Card, Typography, Row, Col } from 'antd';
 import type { LLMTestResponse } from '../../../types';

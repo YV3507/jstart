@@ -1,7 +1,18 @@
 #!/usr/bin/env python3
 # tests/utils/test_circuit_breaker.py
 """
-测试断路器状态机
+测试断路器状态机（utils/infra/circuit_breaker.py）。
+
+覆盖状态转换的完整路径：
+  CLOSED → OPEN（连续失败达到阈值）
+  OPEN → HALF_OPEN（冷却期后自动尝试）
+  HALF_OPEN → CLOSED（探测成功）
+  HALF_OPEN → OPEN（探测失败）
+  旧失败记录的自动过期（滑动窗口裁剪）
+
+同时测试：
+  - 全局断路器注册表（register_cb / get_all_cb_stats）
+  - async_call 在熔断时抛出 CircuitBreakerOpenError
 """
 import sys
 import time

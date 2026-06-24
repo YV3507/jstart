@@ -1,17 +1,26 @@
-// src/hooks/useStatus.ts
-// 获取系统状态的 Hook（安全限制：禁止无限制获取全部日志）
-// - 自动轮询 /status/ 接口（默认 10 秒间隔）
-// - 返回 status、loading、error 状态
-// - 组件卸载时自动清除定时器
-// - 强制最小 logsLimit 为 200，防止客户端意外请求全部日志导致性能问题
+// webui-frontend/src/hooks/useStatus.ts
+/**
+ * 系统状态获取 Hook。
+ *
+ * 自动轮询 /status/ 接口获取机器人运行状态和日志，
+ * 组件卸载时自动清除定时器。
+ *
+ * 安全限制：强制最小 logsLimit 为 200，防止客户端意外请求全部日志导致性能问题。
+ *
+ * 使用方式：
+ *   const { status, loading, error, refresh } = useStatus({ interval: 5000 });
+ */
 
 import { useEffect, useState, useCallback } from 'react';
 import { getStatus } from '../services/status';
 import type { SystemStatus } from '../types';
 
+/** useStatus 配置选项 */
 interface UseStatusOptions {
-  interval?: number;    // 轮询间隔，默认 10000 ms
-  logsLimit?: number;   // 期望获取的日志条数，内部会强制安全最小值 200
+  /** 轮询间隔（毫秒），默认 10000 */
+  interval?: number;
+  /** 期望获取的日志条数，内部会强制安全最小值 200 */
+  logsLimit?: number;
 }
 
 interface UseStatusReturn {

@@ -13,21 +13,23 @@
     get_or_create_fake_qq（伪QQ映射）
 """
 
+import asyncio
 import sys
 import time
-import asyncio
 import unittest
-from unittest.mock import MagicMock
 from pathlib import Path
+from unittest.mock import MagicMock
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from adapters.wechat import message as _wechat_message
-from adapters.wechat import heartbeat as _wechat_heartbeat
-from adapters.wechat.bot import WeChatBotAdapter
+from adapters.wechat import degrade as _wechat_degrade
 from adapters.wechat import event as _wechat_event
+from adapters.wechat import heartbeat as _wechat_heartbeat
+from adapters.wechat import message as _wechat_message
+from adapters.wechat import rate_limiter as _wechat_rate_limiter
+from adapters.wechat.bot import WeChatBotAdapter
 
 
 def _make_msg(text: str = "", msg_type: str = "text",
@@ -305,43 +307,94 @@ class TestWechatEvent(unittest.TestCase):
 
 
 class TestDegradeReply(unittest.TestCase):
-    """测试 _degrade_reply：CQ 码降级为微信可读文本标签。"""
+    """测试 degrade_reply：CQ 码降级为微信可读文本标签。"""
 
     def test_normal_text_passthrough(self):
-        result = WeChatBotAdapter._degrade_reply("你好世界")
+        result = _wechat_degrade.degrade_reply("你好世界")
         self.assertEqual(result, "你好世界")
 
     def test_cq_image_replaced(self):
-        result = WeChatBotAdapter._degrade_reply("看 [CQ:image,file=a.jpg]")
+        result = _wechat_degrade.degrade_reply("看 [CQ:image,file=a.jpg]")
         self.assertEqual(result, "看 [图片]")
 
     def test_cq_face_replaced(self):
-        result = WeChatBotAdapter._degrade_reply("[CQ:face,id=123]")
+        result = _wechat_degrade.degrade_reply("[CQ:face,id=123]")
         self.assertEqual(result, "[表情]")
 
     def test_cq_record_replaced(self):
-        result = WeChatBotAdapter._degrade_reply("[CQ:record,file=voice.amr]")
+        result = _wechat_degrade.degrade_reply("[CQ:record,file=voice.amr]")
         self.assertEqual(result, "[语音]")
 
     def test_cq_video_replaced(self):
-        result = WeChatBotAdapter._degrade_reply("[CQ:video,file=movie.mp4]")
+        result = _wechat_degrade.degrade_reply("[CQ:video,file=movie.mp4]")
         self.assertEqual(result, "[视频]")
 
     def test_multiple_cq_replaced(self):
-        result = WeChatBotAdapter._degrade_reply(
+        result = _wechat_degrade.degrade_reply(
             "A [CQ:image,f=1] B [CQ:face,i=2] C"
         )
         self.assertEqual(result, "A [图片] B [表情] C")
 
     def test_empty_string(self):
-        self.assertEqual(WeChatBotAdapter._degrade_reply(""), "")
+        self.assertEqual(_wechat_degrade.degrade_reply(""), "")
 
     def test_none_input_returns_empty(self):
-        self.assertEqual(WeChatBotAdapter._degrade_reply(None), "")
+        self.assertEqual(_wechat_degrade.degrade_reply(None), "")
+
+
+class TestSlidingWindowRateLimiter(unittest.IsolatedAsyncioTestCase):
+    """测试 SlidingWindowRateLimiter：独立限流器。"""
+
+    async def test_no_limit_when_disabled(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(0)
+        for _ in range(20):
+            self.assertTrue(await limiter.acquire())
+
+    async def test_acquire_within_limit(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(5)
+        for _ in range(5):
+            self.assertTrue(await limiter.acquire())
+
+    async def test_rejects_when_exceeded(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(3)
+        for _ in range(3):
+            self.assertTrue(await limiter.acquire())
+        self.assertFalse(await limiter.acquire())
+
+    async def test_window_slides_after_60s(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(3)
+        for _ in range(3):
+            self.assertTrue(await limiter.acquire())
+        loop_time = asyncio.get_event_loop().time()
+        limiter._window[0] = loop_time - 61
+        self.assertTrue(await limiter.acquire())
+
+    async def test_independent_instances(self):
+        limiter1 = _wechat_rate_limiter.SlidingWindowRateLimiter(2)
+        limiter2 = _wechat_rate_limiter.SlidingWindowRateLimiter(2)
+        self.assertTrue(await limiter1.acquire())
+        self.assertTrue(await limiter1.acquire())
+        self.assertFalse(await limiter1.acquire())
+        self.assertTrue(await limiter2.acquire())
+
+    async def test_reset_clears_window(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(3)
+        for _ in range(3):
+            self.assertTrue(await limiter.acquire())
+        await limiter.reset()
+        for _ in range(3):
+            self.assertTrue(await limiter.acquire())
+
+    async def test_max_per_minute_setter(self):
+        limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(0)
+        self.assertTrue(await limiter.acquire())
+        limiter.max_per_minute = 1
+        self.assertTrue(await limiter.acquire())
+        self.assertFalse(await limiter.acquire())
 
 
 class TestRateLimiter(unittest.IsolatedAsyncioTestCase):
-    """测试 WeChatBotAdapter._check_rate_limit：滑动窗口限流。"""
+    """测试 WeChatBotAdapter._check_rate_limit：通过适配器代理的滑动窗口限流。"""
 
     async def test_no_limit_when_disabled(self):
         adapter = WeChatBotAdapter(_make_mock_cfg({"wechat_rate_limit": 0}))
@@ -364,7 +417,7 @@ class TestRateLimiter(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             self.assertTrue(await adapter._check_rate_limit())
         loop_time = asyncio.get_event_loop().time()
-        adapter._rate_window[0] = loop_time - 61
+        adapter._rate_limiter._window[0] = loop_time - 61
         self.assertTrue(await adapter._check_rate_limit())
 
     async def test_independent_instances(self):

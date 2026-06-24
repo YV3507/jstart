@@ -1,3 +1,16 @@
+// webui-frontend/src/pages/WeChatManage/index.tsx
+/**
+ * 微信桥接管理页面。
+ *
+ * 功能：
+ *  - 微信连接状态展示：登录状态、连接状态、心跳状态
+ *  - 扫码登录：未登录时自动轮询获取二维码，登录后停止轮询
+ *  - 操作按钮：断开/重连/重新登录
+ *  - FakeQQ 映射查询：输入微信用户 ID 查询对应的伪 QQ 号
+ *
+ * 注意：二维码轮询使用 useRef 管理 interval，组件卸载时清除定时器。
+ */
+
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Card, Tag, Button, Spin, Space, App, Row, Col, Statistic, Typography, QRCode, Input } from 'antd';
 import {
@@ -13,6 +26,10 @@ import type { WeChatStatus } from '../../services/wechat';
 
 const { Text } = Typography;
 
+/**
+ * 状态指示灯徽章组件。
+ * 显示绿/红圆点 + 标签 + 正常/异常文字。
+ */
 const StatBadge: React.FC<{ ok: boolean; label: string }> = ({ ok, label }) => (
   <span style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 }}>
     <span style={{

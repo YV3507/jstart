@@ -1,4 +1,11 @@
-// src/pages/ConnectionTest/panels/BaiduServicePanel.tsx
+// webui-frontend/src/pages/ConnectionTest/panels/BaiduServicePanel.tsx
+/**
+ * 百度云服务连通性测试面板。
+ *
+ * 测试百度 OCR / 审核等服务的连通性，支持自定义请求 URL 和参数，
+ * 返回专用类型 'baidu' 的结果数据。
+ */
+
 import React, { useCallback, useState, useEffect } from 'react';
 import {
   Form,

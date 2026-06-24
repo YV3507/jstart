@@ -1,6 +1,8 @@
-// src/utils/logParser.ts
-// 日志解析工具：将原始日志字符串转换为结构化对象
-// 统一解析逻辑，避免在页面中重复定义
+// webui-frontend/src/utils/logParser.ts
+/**
+ * 日志解析工具：将原始日志字符串转换为结构化对象
+ * 统一解析逻辑，避免在页面中重复定义
+ */
 
 /** 单条日志的结构化表示 */
 export interface LogEntry {

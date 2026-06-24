@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/templates.ts
+/**
+ * 代理测试模板和百度服务测试模板。
+ *
+ * 提供通用的 HTTP 测试预设模板，用户可直接选择使用，
+ * 减少手动填写 URL、请求头、请求体的工作量。
+ */
+
 // 通用代理及百度服务模板
 export interface ProxyTemplate {
   label: string;

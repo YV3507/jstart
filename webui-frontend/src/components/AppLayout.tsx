@@ -1,10 +1,11 @@
-// src/components/AppLayout.tsx
-// 管理后台布局组件（自适应高度 · 统一滚动）
-// - 深色侧边栏、顶栏、内容区
-// - 右侧主体使用 100vh 高度，Content 自动填充剩余空间并采用 flex column
-// - Content 本身不产生滚动，由各子页面自行控制内部滚动（保证表头固定等需求）
-// - 顶栏左侧：折叠按钮 + 标题，侧边栏底部：退出登录
-
+// webui-frontend/src/components/AppLayout.tsx
+/**
+ * 管理后台布局组件（自适应高度 · 统一滚动）
+ * - 深色侧边栏、顶栏、内容区
+ * - 右侧主体使用 100vh 高度，Content 自动填充剩余空间并采用 flex column
+ * - Content 本身不产生滚动，由各子页面自行控制内部滚动（保证表头固定等需求）
+ * - 顶栏左侧：折叠按钮 + 标题，侧边栏底部：退出登录
+ */
 import React, { useState, useEffect, useMemo } from 'react';
 import { Layout, Menu } from 'antd';
 import { useNavigate, useLocation } from 'react-router-dom';

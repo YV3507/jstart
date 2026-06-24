@@ -1,5 +1,9 @@
-// src/pages/ConnectionTest/panels/IQSTestPanel.tsx
-// 阿里云 IQS 独立搜索测试（返回专用类型 'iqs'）
+// webui-frontend/src/pages/ConnectionTest/panels/IQSTestPanel.tsx
+/**
+ * 阿里云 IQS 搜索服务连通性测试面板。
+ *
+ * 独立搜索测试，返回专用类型 'iqs' 的结果数据。
+ */
 
 import React, { useCallback } from 'react';
 import { Form, Input, Button, Select, Card, Switch, InputNumber, Typography } from 'antd';

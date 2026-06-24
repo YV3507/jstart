@@ -1,5 +1,9 @@
-// src/pages/ConnectionTest/components/IQSResultCard.tsx
-// 阿里云 IQS 搜索结果专用卡片
+// webui-frontend/src/pages/ConnectionTest/components/IQSResultCard.tsx
+/**
+ * 阿里云 IQS 搜索结果专用卡片。
+ *
+ * 展示 IQS 搜索测试的响应状态码、耗时、搜索结果列表和原始响应头/体。
+ */
 
 import React from 'react';
 import {

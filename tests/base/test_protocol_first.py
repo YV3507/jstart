@@ -335,7 +335,6 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         from pipeline.message_context import MessageContext
         ctx = MessageContext.from_base(self.base_event, self.mock_bot, cfg=self.cfg)
         self.assertIsNotNone(ctx)
-        self.assertTrue(ctx._is_protocol_mode)
         self.assertEqual(ctx.user_id, 555555)
         self.assertEqual(ctx.is_group, True)
         self.assertEqual(ctx.group_id, 99999)

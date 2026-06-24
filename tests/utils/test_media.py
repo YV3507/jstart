@@ -4,8 +4,7 @@
 测试媒体处理模块 (utils/media/media.py)。
 
 覆盖：
-  - download_image / _download_with_semaphore：成功下载和各类失败
-  - extract_images_from_event：URL 和 file 两种路径，异常处理
+  - download_image：成功下载和各类失败
   - process_images：OCR 与描述生成的正常/异常路径
   - store_images_as_memory：记忆存储的流程控制
   - _reset_media_semaphores：热重载信号量重置
@@ -14,45 +13,14 @@
 
 import sys
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock, PropertyMock
+from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# ---------------------------------------------------------------------------
-# Mock nonebot 及其子模块（仅用于 import 通过）
-# ---------------------------------------------------------------------------
-_MOCK_NONEBOT = MagicMock()
-_MOCK_ADAPTERS = MagicMock()
-_MOCK_ONEBOT = MagicMock()
-_MOCK_V11 = MagicMock()
-_MOCK_V11.MessageEvent = MagicMock
-_MOCK_ADAPTERS.onebot = _MOCK_ONEBOT
-_MOCK_ONEBOT.v11 = _MOCK_V11
-_MOCK_NONEBOT.adapters = _MOCK_ADAPTERS
-_MOCK_NONEBOT.adapters.onebot.v11 = _MOCK_V11
-
-for mod_name, mod in {
-    "nonebot": _MOCK_NONEBOT,
-    "nonebot.adapters": _MOCK_ADAPTERS,
-    "nonebot.adapters.onebot": _MOCK_ONEBOT,
-    "nonebot.adapters.onebot.v11": _MOCK_V11,
-}.items():
-    if mod_name not in sys.modules:
-        sys.modules[mod_name] = mod
-
 from core.config_view import NetworkConfig
-
-# tenacity 可能缺失，确保 mock
-if "tenacity" not in sys.modules:
-    _MOCK_TENACITY = MagicMock()
-    _MOCK_TENACITY.retry = lambda **kw: lambda f: f
-    sys.modules["tenacity"] = _MOCK_TENACITY
-    _TENACITY_WAS_MOCKED = True
-else:
-    _TENACITY_WAS_MOCKED = False
 
 _MOCK_NET_CFG = NetworkConfig(
     image_download_concurrency=3,
@@ -67,8 +35,6 @@ _MOCK_NET_CFG = NetworkConfig(
 
 from utils.media.media import (
     download_image,
-    _download_with_semaphore,
-    extract_images_from_event,
     process_images,
     store_images_as_memory,
     _reset_media_semaphores,
@@ -115,92 +81,6 @@ class TestDownloadImage(unittest.IsolatedAsyncioTestCase):
         result = await download_image("http://example.com/error.jpg")
         self.assertIsNone(result)
 
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    @patch("utils.media.media.download_image", return_value=b"data")
-    async def test_download_with_semaphore(self, mock_download, mock_cfg):
-        result = await _download_with_semaphore("http://example.com/test.jpg")
-        self.assertEqual(result, b"data")
-
-
-class TestExtractImagesFromEvent(unittest.IsolatedAsyncioTestCase):
-    """测试从事件提取图片"""
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    @patch("utils.media.media.download_image", return_value=b"img_data")
-    async def test_extract_with_url(self, mock_download, mock_cfg):
-        event = MagicMock()
-        seg = MagicMock()
-        seg.type = "image"
-        seg.data = {"url": "http://example.com/img.jpg", "file": "img.jpg"}
-        event.get_message.return_value = [seg]
-
-        results = await extract_images_from_event(event)
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0], b"img_data")
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    @patch("utils.media.media.download_image", return_value=b"img_data")
-    async def test_extract_with_file_fallback(self, mock_download, mock_cfg):
-        event = MagicMock()
-        seg = MagicMock()
-        seg.type = "image"
-        seg.data = {"file": "local_img.jpg"}
-        event.get_message.return_value = [seg]
-
-        results = await extract_images_from_event(event)
-        self.assertEqual(len(results), 1)
-        mock_download.assert_called_with("http://127.0.0.1:3000/data/images/local_img.jpg")
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    async def test_extract_without_url_or_file(self, mock_cfg):
-        event = MagicMock()
-        seg = MagicMock()
-        seg.type = "image"
-        seg.data = {}
-        event.get_message.return_value = [seg]
-
-        with patch("utils.media.media.download_image") as mock_download:
-            results = await extract_images_from_event(event)
-            self.assertEqual(results, [])
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    async def test_no_images_in_event(self, mock_cfg):
-        event = MagicMock()
-        seg = MagicMock()
-        seg.type = "text"
-        event.get_message.return_value = [seg]
-
-        with patch("utils.media.media.download_image") as mock_download:
-            results = await extract_images_from_event(event)
-            self.assertEqual(results, [])
-            mock_download.assert_not_called()
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    async def test_download_failure_skipped(self, mock_cfg):
-        event = MagicMock()
-        seg = MagicMock()
-        seg.type = "image"
-        seg.data = {"url": "http://example.com/img.jpg"}
-        event.get_message.return_value = [seg]
-
-        with patch("utils.media.media.download_image", return_value=None):
-            results = await extract_images_from_event(event)
-            self.assertEqual(results, [])
-
-    @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
-    async def test_multiple_images(self, mock_cfg):
-        event = MagicMock()
-        seg1 = MagicMock()
-        seg1.type = "image"
-        seg1.data = {"url": "http://example.com/1.jpg"}
-        seg2 = MagicMock()
-        seg2.type = "image"
-        seg2.data = {"url": "http://example.com/2.jpg"}
-        event.get_message.return_value = [seg1, seg2]
-
-        with patch("utils.media.media.download_image", return_value=b"data"):
-            results = await extract_images_from_event(event)
-            self.assertEqual(len(results), 2)
 
 
 class TestProcessImages(unittest.IsolatedAsyncioTestCase):
@@ -361,9 +241,3 @@ class TestMediaSemaphores(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-def tearDownModule():
-    """清理模块级 mock，避免污染其他测试文件"""
-    if _TENACITY_WAS_MOCKED:
-        sys.modules.pop("tenacity", None)

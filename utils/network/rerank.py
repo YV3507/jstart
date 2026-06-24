@@ -1,4 +1,33 @@
 # utils/network/rerank.py
+"""
+DashScope Rerank（重排序）服务客户端。
+
+职责：
+  对 FTS5 检索到的候选记忆文档做语义重排序，使用 DashScope Rerank API
+  根据查询与文档的语义相关性重新排列，提升排序准确性。
+
+API 规格（DashScope Rerank）：
+  - 请求：POST {rerank_api_url}
+    Authorization: Bearer {rerank_api_key}
+    Content-Type: application/json
+    Body: {
+      "model": str,                          # 模型名（如 "gte-rerank"）
+      "input": { "query": str, "documents": [str] },
+      "parameters": { "top_n": int }
+    }
+  - 响应：
+    { "output": { "results": [ { "index": int, "relevance_score": float } ] } }
+
+熔断策略：
+  阈值 3 次，因为 Rerank 是可选增强——熔断后自动降级到 FTS5 原始排序，
+  用户体验几乎不受影响，无需等待重试耗尽。冷却 60s 后半开探测。
+
+降级行为：
+  - API Key 未配置 → 直接截断返回
+  - 熔断中 → 降级使用原始排序
+  - 请求异常 → 降级使用原始排序
+"""
+
 import httpx
 from typing import List, Optional
 from utils.infra.logger import logger
@@ -24,6 +53,24 @@ async def rerank_documents(
     documents: List[str],
     top_k: Optional[int] = None
 ) -> List[str]:
+    """
+    对 FTS5 检索结果进行语义重排序。
+
+    处理流程：
+      1. 检查配置开关（rag_enable_rerank）→ 未开启时直接截断返回
+      2. 检查 API Key → 未配置时降级使用原始顺序
+      3. 文档数 <= top_k → 无需排序，直接返回
+      4. 调用 DashScope Rerank API（受熔断器保护）
+      5. 熔断/异常 → 降级使用原始顺序
+
+    Args:
+        query: 用户查询文本
+        documents: 候选文档列表
+        top_k: 返回的最大文档数，None 时从配置读取 rerank_top_k
+
+    Returns:
+        重排序后的文档列表（按相关性降序），失败时返回原始顺序的前 top_k 条
+    """
     cfg = _get_cfg()
     if not cfg.rag_enable_rerank:
         if top_k is None:
@@ -58,6 +105,43 @@ async def rerank_documents(
 
 @common_retry_with_5xx
 async def _rerank_request(query: str, documents: List[str], top_k: int) -> List[str]:
+    """
+    执行 DashScope Rerank API 请求的实际 HTTP 调用。
+
+    被 rerank_documents 调用，通过 @common_retry_with_5xx 装饰器自动重试
+    5xx 服务端错误。
+
+    API 请求格式：
+      POST {rerank_api_url}
+      Headers: Authorization: Bearer {rerank_api_key}
+      Body: {
+        "model": "{rerank_model}",
+        "input": { "query": str, "documents": [str, ...] },
+        "parameters": { "top_n": int }
+      }
+
+    响应格式：
+      {
+        "output": {
+          "results": [
+            { "index": 0, "relevance_score": 0.95 },
+            { "index": 1, "relevance_score": 0.82 },
+            ...
+          ]
+        }
+      }
+
+    Args:
+        query: 用户查询文本
+        documents: 候选文档列表（原始顺序）
+        top_k: 返回的最大结果数
+
+    Returns:
+        重排序后的文档列表（按 relevance_score 降序），API 格式异常时返回原始前 top_k 条
+
+    Raises:
+        Exception: API 返回非 200 状态码时抛出（由 common_retry_with_5xx 处理重试）
+    """
     cfg = _get_cfg()
     headers = {
         "Authorization": f"Bearer {cfg.rerank_api_key}",

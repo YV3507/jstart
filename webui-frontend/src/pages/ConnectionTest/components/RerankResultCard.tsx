@@ -1,4 +1,10 @@
-// src/pages/ConnectionTest/components/RerankResultCard.tsx
+// webui-frontend/src/pages/ConnectionTest/components/RerankResultCard.tsx
+/**
+ * 重排序测试结果卡片。
+ *
+ * 展示重排序测试的模型名称、响应延迟和排序结果列表。
+ */
+
 import React from 'react';
 import { Card, Tag, Typography, Row, Col } from 'antd';
 import type { RerankTestResponse } from '../../../types';

@@ -1,4 +1,13 @@
-// src/pages/Settings/fields/ListField.tsx
+// webui-frontend/src/pages/Settings/fields/ListField.tsx
+/**
+ * 列表类型配置字段组件。
+ *
+ * 使用 Select（多选模式）渲染列表型配置项，如白名单 ID、黑名单列表等。
+ * 支持"批量编辑"模式：弹窗中每行一个值，按换行符分割。
+ *
+ * 配置项如 ADMIN_IDS、ALLOWED_GROUP_IDS 等使用此组件。
+ */
+
 import React, { useState } from 'react';
 import { Select, Button, Modal, Input, Typography, Form } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
@@ -7,10 +16,13 @@ import FieldWrapper from './FieldWrapper';
 
 const { Text } = Typography;
 
+/** ListField 组件 Props */
 interface Props {
+  /** 配置字段名称 */
   field: string;
+  /** 字段元数据 */
   meta: ConfigItem;
-  /** 是否显示批量编辑按钮（由上层判断） */
+  /** 是否显示批量编辑按钮（由上层判断，如管理员 ID 列表需要此功能） */
   showBulkEdit?: boolean;
 }
 

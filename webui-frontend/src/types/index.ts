@@ -1,5 +1,7 @@
-// src/types/index.ts
-// 全局类型定义：系统状态、表情包、配置项、连接测试联合类型（含错误变体）
+// webui-frontend/src/types/index.ts
+/**
+ * 全局类型定义：系统状态、表情包、配置项、连接测试联合类型（含错误变体）
+ */
 
 /** 后端 /status/ 返回的 CPU 信息 */
 export interface CpuInfo {

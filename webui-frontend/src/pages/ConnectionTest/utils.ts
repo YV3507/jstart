@@ -1,3 +1,7 @@
+// webui-frontend/src/pages/ConnectionTest/utils.ts
+/**
+ * 连接测试页面的工具函数
+ */
 import { message } from 'antd';
 
 /**

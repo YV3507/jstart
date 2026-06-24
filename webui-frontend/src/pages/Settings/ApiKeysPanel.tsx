@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/Settings/ApiKeysPanel.tsx
+/**
+ * API Key 管理面板。
+ *
+ * 专门用于管理 write_only 可见性的敏感配置字段（API Key、Secret 等），
+ * 单独的路由和提交接口（/api/config/apikeys），读取时返回脱敏值。
+ */
+
 import React, { useState, useMemo } from 'react';
 import { Form, Input, Button, Card, Typography, App } from 'antd';
 import { KeyOutlined, SaveOutlined } from '@ant-design/icons';

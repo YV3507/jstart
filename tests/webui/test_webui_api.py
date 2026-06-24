@@ -104,6 +104,8 @@ class _WebUIMockMixin:
     @classmethod
     def setUpClass(cls):
         """注入 mock，记录被替换的原始模块"""
+        # 快照当前 sys.modules 键集合，用于 tearDownClass 发现污染
+        cls._pre_mock_modules = set(sys.modules.keys())
         cls._saved_modules = {}
         cls._injected_keys = []
         mocks = cls._build_mocks()
@@ -124,13 +126,28 @@ class _WebUIMockMixin:
 
     @classmethod
     def tearDownClass(cls):
-        """恢复被替换的原始模块"""
+        """恢复被替换的原始模块。"""
+        # 恢复被替换的模块（fastapi, jwt 等以及被驱逐的 webui.*）
         for mod_name in list(cls._saved_modules.keys()):
             sys.modules[mod_name] = cls._saved_modules[mod_name]
+        # 移除纯注入的 mock 键
         for mod_name in cls._injected_keys:
             sys.modules.pop(mod_name, None)
+
+        # 清理 mock 期间新出现的项目模块（它们可能缓存了 mock 引用）
+        # 例如：webui.* 模块在 setUpClass 之后首次导入时，
+        # from fastapi import FastAPI 获取的是 MagicMock，
+        # 导致模块内部 FastAPI 永远指向 mock 对象。
+        # 必须将其从 sys.modules 驱逐，下次 import 才能获取真实模块。
+        _post_modules = set(sys.modules.keys())
+        _contaminated = _post_modules - cls._pre_mock_modules
+        for _k in _contaminated:
+            if _k.startswith("webui.") or _k.startswith("webui.api"):
+                sys.modules.pop(_k, None)
+
         cls._saved_modules.clear()
         cls._injected_keys.clear()
+        cls._pre_mock_modules.clear()
 
 
 # =============================================================================

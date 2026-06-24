@@ -1,5 +1,11 @@
-// src/pages/Settings/configTransform.ts
-// 配置值类型转换、记忆权重复合字段拆分与合并
+// webui-frontend/src/pages/Settings/configTransform.ts
+/**
+ * 配置值类型转换与记忆权重复合字段拆分/合并。
+ *
+ * 后端将记忆排序权重存储为 5 个独立字段，前端将其合并为 2 个复合组件
+ * （MemoryRankWeights + RoleBonusSlider）展示。
+ * 提交时再反解回原始 5 个字段写入后端。
+ */
 
 import type { ConfigMap, ConfigSection } from '../../types';
 

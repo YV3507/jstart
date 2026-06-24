@@ -51,6 +51,7 @@ from base.service_registry import Services
 from core.config_view import MessageContextConfig
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
+from utils.infra.metrics import jstart_pipeline_duration_seconds
 from utils.throttle import is_rate_limited
 from pipeline.parser import get_enhanced_user_message
 from pipeline.message_context_data import MessageContextData
@@ -68,48 +69,64 @@ from pipeline.steps import (
 )
 
 if TYPE_CHECKING:
-    from nonebot.adapters.onebot.v11 import Bot, MessageEvent
     from base.events import MessageEvent as BaseMessageEvent
     from base.bot_protocol import BotProtocol
     from base.interfaces import MemoryService
 
 
+# ── 管线步骤计时辅助 ──────────────────────────────────────────────
+# 在管线步骤执行前后记录耗时，更新 Prometheus 直方图指标。
+# 用于监控各步骤延迟，帮助定位性能瓶颈。
+import time as _time
+
+
+async def _timed_step(step_name: str, coro):
+    """执行一步管线并记录耗时到 Prometheus 指标。
+
+    Args:
+        step_name: 步骤名称，用作 histogram label 'step' 的值
+        coro: 待执行的协程
+
+    Returns:
+        协程的返回值
+    """
+    start = _time.monotonic()
+    try:
+        return await coro
+    finally:
+        elapsed = _time.monotonic() - start
+        jstart_pipeline_duration_seconds.labels(step=step_name).observe(elapsed)
+
+
 class MessageContext:
     """
-    消息处理上下文：单次消息处理的完整生命周期编排器。
+    消息处理上下文：单次消息处理的完整生命周期编排器（协议前置模式）。
 
-    支持两种构造方式：
-    - __init__(event, bot) ：从 NoneBot OneBot 事件构建（传统模式）
-    - from_base(event, bot) ：从协议无关的抽象事件构建（协议前置模式）
+    MessageContext 保留为轻量编排器，负责：
+      - 数据持有（通过 MessageContextData 组合）
+      - 服务惰性加载（通过 ServiceRegistry）
+      - 流程编排（按顺序调用步骤函数）
 
-    使用方式（传统模式）：
-        ctx = MessageContext(event, bot, cfg)
+    使用方式：
+        ctx = MessageContext.from_base(event, bot_adapter, cfg)
         await ctx.initialize()
         if not await ctx.check_permission(): return
         ...
         await ctx.send_reply(reply, send_func)
-
-    使用方式（协议前置模式）：
-        ctx = MessageContext.from_base(event, bot, cfg)
-        await ctx.initialize()
-        ...
-        await ctx.send_reply(reply, send_func)
     """
 
-    def __init__(self, event: "MessageEvent", bot: "Bot", cfg: Optional[MessageContextConfig] = None):
-        self.data = MessageContextData.from_event(event, bot)
-        self._cfg = cfg or MessageContextConfig.from_global()
-
-        self._llm_service = None
-        self._memory_service = None
-        self._ocr_service = None
-        self._audit_service = None
-        self._meme_service = None
-        self._image_caption_service = None
-
-        self._is_rate_limited = False
-        self._cleanup_tasks: List[Callable[[], Awaitable[None]]] = []
-        self._enhance_task: Optional[asyncio.Task] = None
+    # 实例属性声明（由 from_base() 动态赋值，供类型检查器识别）
+    data: MessageContextData
+    _cfg: MessageContextConfig
+    _llm_service: Any  # Optional[LLMService] 延迟加载
+    _memory_service: Any
+    _ocr_service: Any
+    _audit_service: Any
+    _meme_service: Any
+    _image_caption_service: Any
+    _is_rate_limited: bool
+    _cleanup_tasks: List[Callable[[], Awaitable[None]]]
+    _enhance_task: Optional[asyncio.Task]
 
     @classmethod
     def from_base(
@@ -117,9 +134,18 @@ class MessageContext:
         event: "BaseMessageEvent",
         bot: "BotProtocol",
         cfg: Optional[MessageContextConfig] = None,
-        original_event: Optional["MessageEvent"] = None,
-        original_bot: Optional["Bot"] = None,
+        original_event: Optional[Any] = None,
+        original_bot: Optional[Any] = None,
     ) -> "MessageContext":
+        """从协议无关的抽象事件和 Bot 适配器构造上下文。
+
+        Args:
+            event: 协议无关的抽象消息事件
+            bot: 协议无关的 Bot 适配器
+            cfg: 消息上下文配置（可选，默认从全局读取）
+            original_event: 原始平台事件（用于引用/转发消息解析，协议前置模式可选）
+            original_bot: 原始平台 Bot 实例（用于引用/转发消息解析，协议前置模式可选）
+        """
         ctx = cls.__new__(cls)
         ctx.data = MessageContextData.from_base(event, bot, original_event, original_bot)
         ctx._cfg = cfg or MessageContextConfig.from_global()
@@ -136,20 +162,8 @@ class MessageContext:
 
     # ── 数据属性委托 ──────────────────────────────────────────────
     @property
-    def _is_protocol_mode(self) -> bool:
-        return self.data.bot_adapter is not None
-
-    @property
-    def event(self):
-        return self.data.event
-
-    @property
     def base_event(self) -> Optional["BaseMessageEvent"]:
         return self.data.base_event
-
-    @property
-    def bot(self):
-        return self.data.bot
 
     @property
     def base_bot(self) -> Optional["BotProtocol"]:
@@ -331,22 +345,13 @@ class MessageContext:
     # ── 步骤 1：初始化上下文 ──────────────────────────────────────
     async def initialize(self) -> bool:
         """初始化上下文：获取 Bot 昵称 + 解析引用/转发消息。"""
-        if self._is_protocol_mode:
-            assert self.base_bot is not None
-            try:
-                info = await self.base_bot.get_self_info()
-                self.bot_nickname = info.nickname or "小叽"
-            except Exception as e:
-                logger.warning(f"获取 Bot 昵称失败，使用默认值: {e}")
-                self.bot_nickname = "Bot"
-        else:
-            assert self.bot is not None
-            try:
-                login_info = await self.bot.get_login_info()
-                self.bot_nickname = login_info.get("nickname", "小叽")
-            except Exception as e:
-                logger.warning(f"获取 Bot 昵称失败，使用默认值: {e}")
-                self.bot_nickname = "QQ用户"
+        assert self.base_bot is not None
+        try:
+            info = await self.base_bot.get_self_info()
+            self.bot_nickname = info.nickname or "小叽"
+        except Exception as e:
+            logger.warning(f"获取 Bot 昵称失败，使用默认值: {e}")
+            self.bot_nickname = "Bot"
 
         if self._cfg.enable_reply_context or self._cfg.enable_forward_context:
             self._enhance_task = asyncio.create_task(self._do_enhance_message())
@@ -355,16 +360,9 @@ class MessageContext:
     async def _do_enhance_message(self) -> None:
         """后台任务：解析引用/转发消息。"""
         try:
-            if self._is_protocol_mode:
-                if self.data.original_event is not None and self.data.original_bot is not None:
-                    self.user_text = await get_enhanced_user_message(
-                        self.data.original_event, self.data.original_bot, self.raw_text
-                    )
-            else:
-                assert self.bot is not None
-                assert self.event is not None
+            if self.data.original_event is not None and self.data.original_bot is not None:
                 self.user_text = await get_enhanced_user_message(
-                    self.event, self.bot, self.raw_text
+                    self.data.original_event, self.data.original_bot, self.raw_text
                 )
         except Exception as e:
             logger.error(f"解析引用/转发消息失败: {e}")
@@ -380,35 +378,40 @@ class MessageContext:
 
     # ── 步骤 2：权限检查 ──────────────────────────────────────────
     async def check_permission(self) -> bool:
-        return await _check_permission(self)
+        return await _timed_step("check_permission", _check_permission(self))
 
     # ── 步骤 3：用户级限流检查 ────────────────────────────────────
     async def check_rate_limit(self) -> bool:
-        if await is_rate_limited(self.user_id):
-            self._is_rate_limited = True
-            return False
-        logger.debug(f"限流检查通过 user={mask_qq(self.user_id)}")
-        return True
+        start = _time.monotonic()
+        try:
+            if await is_rate_limited(self.user_id):
+                self._is_rate_limited = True
+                return False
+            logger.debug(f"限流检查通过 user={mask_qq(self.user_id)}")
+            return True
+        finally:
+            elapsed = _time.monotonic() - start
+            jstart_pipeline_duration_seconds.labels(step="check_rate_limit").observe(elapsed)
 
     # ── 步骤 4：下载图片 ──────────────────────────────────────────
     async def extract_images(self) -> None:
-        await _extract_images(self)
+        await _timed_step("extract_images", _extract_images(self))
 
     # ── 步骤 5：处理图片 ──────────────────────────────────────────
     async def process_images(self) -> None:
-        await _process_images(self)
+        await _timed_step("process_images", _process_images(self))
 
     # ── 步骤 6：组装最终文本 ──────────────────────────────────────
     async def build_final_text(self) -> None:
-        await _build_final_text(self)
+        await _timed_step("build_final_text", _build_final_text(self))
 
     # ── 步骤 7：输入审核 ──────────────────────────────────────────
     async def audit_input(self) -> bool:
-        return await _audit_input(self)
+        return await _timed_step("audit_input", _audit_input(self))
 
     # ── 步骤 8：自适应路由 ────────────────────────────────────────
     async def route(self, send_func=None) -> Tuple[int, bool]:
-        return await _route(self, send_func)
+        return await _timed_step("route", _route(self, send_func))
 
     # ── 步骤 9：生成回复 ──────────────────────────────────────────
     #
@@ -418,22 +421,23 @@ class MessageContext:
     async def generate_reply(
         self, use_agent: bool, complexity: int, send_func=None,
     ) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
-        return await _generate_reply(self, use_agent, complexity, send_func)
+        return await _timed_step("generate_reply", _generate_reply(self, use_agent, complexity, send_func))
 
     # ── 步骤 10：输出审核 ─────────────────────────────────────────
     async def audit_output(self, reply: str) -> bool:
-        return await _audit_output(self, reply)
+        return await _timed_step("audit_output", _audit_output(self, reply))
 
     # ── 步骤 11：存储记忆 ─────────────────────────────────────────
     async def store_memories(self, reply: str) -> None:
         """存储对话到记忆。若有 reply_for_memory 则优先使用（如 mermaid 代码文本）。"""
         memory_reply = self.data.reply_for_memory or reply
-        await _store_memories(self, memory_reply)
+        await _timed_step("store_memories", _store_memories(self, memory_reply))
 
     # ── 步骤 12：发送回复 ─────────────────────────────────────────
     async def send_reply(self, reply: str, send_func, current_active: int = 1) -> None:
-        if self._is_protocol_mode:
-            assert self.base_bot is not None
+        assert self.base_bot is not None
+        start = _time.monotonic()
+        try:
             sender = MessageSender.from_base(
                 target_id=str(self.group_id) if self.is_group else str(self.user_id),
                 is_group=self.is_group,
@@ -441,17 +445,7 @@ class MessageContext:
                 bot_adapter=self.base_bot,
                 message_id=self.message_id,
             )
-        else:
-            assert self.bot is not None
-            assert self.event is not None
-            assert self.bot_nickname is not None
-            sender = MessageSender(
-                bot=self.bot,
-                event=self.event,
-                is_group=self.is_group,
-                group_id=self.group_id,
-                user_id=self.user_id,
-                message_id=self.message_id,
-                bot_nickname=self.bot_nickname,
-            )
-        await sender.send_reply(reply, send_func, current_active, self.meme_service)
+            await sender.send_reply(reply, send_func, current_active, self.meme_service)
+        finally:
+            elapsed = _time.monotonic() - start
+            jstart_pipeline_duration_seconds.labels(step="send_reply").observe(elapsed)

@@ -1,3 +1,15 @@
+// webui-frontend/src/pages/ExpressionManage/index.tsx
+/**
+ * 表情映射管理页面。
+ *
+ * 功能：
+ *  - 三个 Tab 页签分别管理 Emoji、小表情（mface）、大表情（face）的文本标签映射
+ *  - 每个映射由（标签 → 表情值）组成，支持增、删、改操作
+ *  - FaceImg 组件：带加载失败回退的图片渲染
+ *
+ * 注意：表情图片 URL 来自后端，有可能加载失败，FaceImg 组件内部监听 onerror 事件处理。
+ */
+
 import React, { useEffect, useState, useCallback } from 'react';
 import { Card, Table, Button, Modal, Input, Space, App, Tabs, Tag, Form, Typography } from 'antd';
 import {
@@ -18,6 +30,12 @@ import {
 } from '../../services/expression';
 import type { MfaceMapping, FaceValue } from '../../services/expression';
 
+/**
+ * 表情图片渲染组件（带加载失败回退）。
+ *
+ * 监听 img.onerror 事件，加载失败时显示"加载失败"文本替代破碎图标。
+ * 每次 src 变化时重新绑定事件监听器。
+ */
 const FaceImg: React.FC<{ src: string }> = ({ src }) => {
   const [failed, setFailed] = React.useState(false);
   const imgRef = React.useRef<HTMLImageElement>(null);

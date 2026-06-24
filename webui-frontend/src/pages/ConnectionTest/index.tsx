@@ -1,4 +1,16 @@
-// src/pages/ConnectionTest/index.tsx
+// webui-frontend/src/pages/ConnectionTest/index.tsx
+/**
+ * 连接测试页面。
+ *
+ * 功能：
+ *  - 通过 Tab 页签切换测试不同外部服务：
+ *    - LLM 模型 / 嵌入模型 / 重排序模型 / 代理 / 百度服务 / IQS 搜索
+ *  - 各测试面板从全局配置读取 API Key 和端点信息
+ *  - 测试结果（TestResult）在面板间共享，切换 Tab 不丢失
+ *
+ * 使用方式：
+ *  各子面板接收 defaultModel / testing / result / onTestStart / onTestEnd 等 Props。
+ */
 import React, { useEffect, useState, useCallback } from 'react';
 import { Tabs, Spin, App } from 'antd';
 import {

@@ -1,6 +1,16 @@
-// src/components/Hitokoto.tsx
-// 一言组件：从 v1.hitokoto.cn 获取随机句子，支持刷新和复制
-// 修复：成功响应中缺失字段时不再错误地回退到默认值
+// webui-frontend/src/components/Hitokoto.tsx
+/**
+ * "一言"展示组件。
+ *
+ * 从 v1.hitokoto.cn 获取随机句子并展示，支持：
+ *  - 刷新按钮重新获取
+ *  - 复制按钮将当前句子复制到剪贴板
+ *  - 请求超时自动中止（8 秒）
+ *  - 网络失败时使用默认句子回退
+ *
+ * @remarks 修复：成功响应中缺失字段时不再错误地回退到默认值。
+ * 请求使用 AbortController 控制超时，组件卸载时自动清理未完成的请求。
+ */
 import React, { useEffect, useState, useCallback } from 'react';
 import { Card, Button, Typography, Space, Spin, App } from 'antd';
 import { ReloadOutlined, CopyOutlined } from '@ant-design/icons';

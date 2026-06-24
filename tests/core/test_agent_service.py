@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
 # tests/core/test_agent_service.py
+"""
+测试 Agent 服务核心功能（core/services/agent.py）。
+
+覆盖范围：
+  - ToolRegistry 工具注册/获取/列表
+  - AgentService 工具启用/禁用过滤
+  - 工具执行（execute_tool）
+  - Agent 运行循环（run）
+  - 并发安全（异步锁、历史提交）
+
+配置依赖：
+  通过 AgentServiceConfig 和 ToolConfig 构造器注入，不依赖全局配置。
+  Agent OpenAI 客户端通过 @patch('core.services.agent.AsyncOpenAI') 模拟。
+"""
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch

@@ -1,4 +1,10 @@
-// src/pages/ConnectionTest/components/EmbeddingResultCard.tsx
+// webui-frontend/src/pages/ConnectionTest/components/EmbeddingResultCard.tsx
+/**
+ * 嵌入模型测试结果卡片。
+ *
+ * 展示嵌入测试的模型名称、响应延迟、向量维度和向量样例数据。
+ */
+
 import React from 'react';
 import { Card, Typography, Row, Col } from 'antd';
 import type { EmbeddingTestResponse } from '../../../types';

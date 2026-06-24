@@ -41,6 +41,7 @@ from .api import auth, status, meme, wechat, expression
 from .api import config as config_api
 from .api import test_endpoints
 from .api import memory
+from .api import metrics as metrics_api
 
 # ── 请求体大小限制 ─────────────────────────────────────────────
 _MAX_REQUEST_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -156,6 +157,7 @@ def create_webui_app() -> FastAPI:
     api_router.include_router(config_api.router, prefix="/config", tags=["配置管理"])
     api_router.include_router(test_endpoints.test_router, prefix="/config", tags=["模型测试"])
     api_router.include_router(memory.router, prefix="/memory", tags=["记忆管理"])
+    api_router.include_router(metrics_api.router, prefix="", tags=["指标"])
 
     app.include_router(api_router)
 

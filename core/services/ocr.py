@@ -38,16 +38,17 @@ from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
 from utils.network.baidu_error_handler import handle_error_response, ErrorCategory
 from utils.throttle import common_retry_with_5xx
-from utils.infra.circuit_breaker import get_or_create_cb
+from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
 from utils.infra.errors import CircuitBreakerOpenError
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
-# 百度 OCR API 的熔断保护。连续 5 次失败（网络超时、5xx 等）在 60s
-# 窗口内触发熔断，冷却 60s 后尝试半开探测。熔断期间返回降级提示，
-# 不阻塞消息管线。
-_CB_OCR_THRESHOLD = 5
-_CB_OCR_WINDOW = 60.0
-_CB_OCR_COOLDOWN = 60.0
+# 百度 OCR API 使用共享的 "baidu" 熔断器（与 BaiduAuditService、
+# BaiduImageCaptionService 共享同一熔断器），一个端点连续失败时
+# 自动阻断所有百度 API 调用，减少无效重试和配额消耗。
+# 阈值 5 次 / 窗口 60s / 冷却 60s。
+_CB_BAIDU_THRESHOLD = 5
+_CB_BAIDU_WINDOW = 60.0
+_CB_BAIDU_COOLDOWN = 60.0
 
 
 class BaiduOCRService(Configurable, OCRService):
@@ -108,7 +109,7 @@ class BaiduOCRService(Configurable, OCRService):
 
             img_base64 = base64.b64encode(image_data).decode("utf-8")
 
-            cb = await get_or_create_cb("baidu_ocr", threshold=_CB_OCR_THRESHOLD, window=_CB_OCR_WINDOW, cooldown=_CB_OCR_COOLDOWN)
+            cb = await get_or_create_cb(BAIDU_CB_NAME, threshold=_CB_BAIDU_THRESHOLD, window=_CB_BAIDU_WINDOW, cooldown=_CB_BAIDU_COOLDOWN)
 
             async def _do_ocr_request():
                 url = f"{cfg.baidu_ocr_url}?access_token={access_token}"

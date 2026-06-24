@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/panels/LLMTestPanel.tsx
+/**
+ * LLM 模型连通性测试面板。
+ *
+ * 提供模型名称、提示词、最大 Token 数等参数配置，
+ * 调用 /api/config/test-llm 接口测试 LLM 服务的连通性和响应速度。
+ */
+
 import React, { useCallback } from 'react';
 import { Form, Input, InputNumber, Button, Card } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';

@@ -2,8 +2,14 @@
 """
 动作命令业务逻辑层（协议无关）
 
-提取自 commands/actions.py 的核心逻辑，便于测试。
-不含任何 OneBot 或 NoneBot 特定依赖。
+提取自 commands/actions.py 的核心解析逻辑，便于单元测试。
+不含任何 OneBot 或 NoneBot 特定依赖，可在纯 Python 环境中运行。
+
+提供的函数：
+  - parse_poke_targets() — 解析 /戳 命令的目标用户列表
+  - _strip_command_prefix() — 去除命令前缀
+  - _extract_number_targets() — 提取参数中的数字 QQ
+  - _has_invalid_token() — 参数校验
 """
 
 from typing import List, Tuple, Set

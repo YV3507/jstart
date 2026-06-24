@@ -1,4 +1,12 @@
-// src/pages/Settings/fields/LongTextField.tsx
+// webui-frontend/src/pages/Settings/fields/LongTextField.tsx
+/**
+ * 长文本类型配置字段组件。
+ *
+ * 使用 TextArea 渲染多行文本配置项（如系统提示词、黑名单关键词等），
+ * 提供弹出式大编辑框（Modal）方便编辑大段文本内容。
+ * 仅 read_write 可见性的字段显示"编辑"按钮。
+ */
+
 import React, { useState } from 'react';
 import { Input, Button, Modal, Form } from 'antd';
 import { EditOutlined } from '@ant-design/icons';

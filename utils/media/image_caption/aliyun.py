@@ -1,4 +1,23 @@
 # utils/media/image_caption/aliyun.py
+"""
+阿里云百炼图像描述服务（DashScope 多模态生成 API）。
+
+职责：
+  作为 ImageCaptionService 接口的阿里云实现，通过 DashScope 多模态
+  生成 API 对图片进行描述。
+
+使用方式：
+  由 core/services/image_caption.py 的 ImageCaptionFactory 根据
+  IMAGE_CAPTION_PROVIDER=aliyun 自动创建。一般模块不应直接实例化。
+
+依赖：
+  - 阿里云百炼 DashScope API（需 App ID + API Key）
+  - 熔断器：使用 dashscope_cb，配置见 utils/infra/circuit_breaker.py
+
+架构位置：
+  同 baidu.py，通过统一接口 ImageCaptionService 被服务层消费。
+"""
+
 import base64
 
 import httpx

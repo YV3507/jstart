@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/panels/ProxyTestPanel.tsx
+/**
+ * 通用代理/API 连通性测试面板。
+ *
+ * 支持自定义 HTTP 方法、URL、请求头、请求体，
+ * 可测试任意 HTTP 端点的连通性和响应时间。
+ */
+
 import React, { useCallback } from 'react';
 import {
   Form,

@@ -9,14 +9,7 @@
 设计：
   - _BaseSendStrategy：模板方法基类（通用编排逻辑）
   - _ProtocolSendStrategy：协议前置模式的发送实现（使用 BotProtocol）
-  - _OneBotSendStrategy：传统 OneBot 模式的发送实现（使用 Bot + send_func）
   - MessageSender：通用编排器（段解析、转发决策、meme 计数）
-
-重构说明（2026-06）：
-  原 _ProtocolSendStrategy 和 _OneBotSendStrategy 存在大量重复代码。
-  通过模板方法模式将迭代、分块、退避等公共编排逻辑上移到 _BaseSendStrategy，
-  各子类仅需实现平台相关的 _do_send_segment 和 _do_send_forward。
-  代码量减少约 40%。
 """
 
 import random
@@ -32,8 +25,6 @@ from utils.text.meme_utils import split_meme_segments, resolve_meme_tag, get_con
 from utils.text.mermaid_renderer import get_mermaid_image_path, _MERMAID_TAG_RE
 
 if TYPE_CHECKING:
-    from nonebot.adapters.onebot.v11 import Bot, MessageEvent, Message, MessageSegment
-    from nonebot.adapters.onebot.v11.exception import ActionFailed
     from base.bot_protocol import BotProtocol
     from base.message import OutgoingMessage
 
@@ -321,223 +312,6 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 
 
 # ════════════════════════════════════════════════════════════
-# 传统 OneBot 模式实现（nonebot Bot + send_func）
-# ════════════════════════════════════════════════════════════
-
-class _OneBotSendStrategy(_BaseSendStrategy):
-    """传统 OneBot 模式的发送实现。"""
-
-    def __init__(
-        self, bot, event, is_group: bool,
-        group_id: Optional[int], user_id: int, message_id: int,
-        bot_nickname: str,
-    ):
-        self._bot = bot
-        self._event = event
-        self._is_group_val = is_group
-        self._group_id = group_id
-        self._user_id_val = user_id
-        self._message_id_val = message_id
-        self._bot_nickname_val = bot_nickname
-
-    @property
-    def self_id(self) -> str:
-        return str(self._bot.self_id)
-
-    @property
-    def _is_group(self) -> bool:
-        return self._is_group_val
-
-    @property
-    def _user_id(self) -> int:
-        return self._user_id_val
-
-    @property
-    def _message_id(self) -> int:
-        return self._message_id_val
-
-    @property
-    def _bot_nickname(self) -> str:
-        return self._bot_nickname_val
-
-    async def _do_send_segment(self, seg: dict, is_first: bool, send_func: Optional[SendFunc] = None) -> None:
-        from nonebot.adapters.onebot.v11 import Message, MessageSegment
-        from nonebot.adapters.onebot.v11.exception import ActionFailed
-
-        assert send_func is not None, "send_func is required in OneBot mode"
-
-        seg_type = seg["type"]
-        for attempt in range(3):
-            try:
-                if seg_type == "text":
-                    if is_first:
-                        msg = Message(
-                            MessageSegment.reply(self._message_id)
-                            + MessageSegment.text(seg["content"])
-                        )
-                    else:
-                        msg = Message(seg["content"])
-                    await send_func(msg)
-                elif seg_type == "image":
-                    img_path = Path(seg.get("host_path", seg["content"]))
-                    try:
-                        img_uri = Path(seg["content"]).as_uri()
-                        if is_first:
-                            msg = Message(
-                                MessageSegment.reply(self._message_id)
-                                + MessageSegment.image(file=img_uri)
-                            )
-                        else:
-                            msg = Message(MessageSegment.image(file=img_uri))
-                        await asyncio.wait_for(send_func(msg), timeout=30)
-                        logger.debug(f"分段发送图片成功: {img_path}")
-                    except asyncio.TimeoutError:
-                        logger.warning(
-                            f"分段发送图片超时（路径={img_path}），跳过该段"
-                        )
-                        break
-                    except Exception as exc:
-                        logger.warning(
-                            f"分段发送图片失败（路径={img_path}），跳过该段: {exc}"
-                        )
-                        break
-                elif seg_type == "mface":
-                    mface = MessageSegment("mface", {
-                        "emoji_package_id": seg.get("emoji_package_id", ""),
-                        "emoji_id": seg.get("emoji_id", ""),
-                        "key": seg.get("key", ""),
-                        "summary": seg.get("summary", ""),
-                    })
-                    if is_first:
-                        msg = Message(MessageSegment.reply(self._message_id)) + mface
-                    else:
-                        msg = Message() + mface
-                    await send_func(msg)
-                elif seg_type == "face":
-                    face = MessageSegment.face(int(seg["id"]))
-                    if is_first:
-                        msg = Message(MessageSegment.reply(self._message_id)) + face
-                    else:
-                        msg = Message() + face
-                    await send_func(msg)
-                break
-            except ActionFailed as af:
-                if "每分钟" in str(af):
-                    wait = (attempt + 1) * 6
-                    logger.warning(
-                        f"分段发送触发限速，{wait}s 后重试 ({attempt + 1}/3)"
-                    )
-                    await asyncio.sleep(wait)
-                else:
-                    logger.warning(
-                        f"分段发送失败（段类型={seg_type}），跳过该段: {af}"
-                    )
-                    break
-            except Exception as exc:
-                logger.warning(f"分段发送异常（段类型={seg_type}），跳过该段: {exc}")
-                break
-
-    async def send_segments(
-        self, resolved: list, send_func: Optional[SendFunc], is_parallel: bool,
-        original_reply: str = "",
-    ) -> None:
-        """覆写基类：保留 OneBot 特有的日志记录。"""
-        await super().send_segments(resolved, send_func, is_parallel, original_reply)
-        log_sent_message(self._event, original_reply, is_forward=False)
-
-    async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
-        from nonebot.adapters.onebot.v11 import Message, MessageSegment
-
-        cfg = _get_cfg()
-        MAX_LENGTH = cfg.max_message_length
-        MAX_FORWARD_NODES = 50
-
-        forward_nodes = []
-        first_text_done = False
-
-        for seg in resolved:
-            seg_type = seg["type"]
-            if seg_type == "text":
-                for chunk in _chunk_text(seg["content"], MAX_LENGTH):
-                    if is_parallel and not first_text_done:
-                        content = Message(
-                            MessageSegment.at(self._user_id)
-                            + MessageSegment.text(" ")
-                            + MessageSegment.text(chunk)
-                        )
-                        first_text_done = True
-                    else:
-                        content = MessageSegment.text(chunk)
-                    forward_nodes.append({
-                        "type": "node",
-                        "data": {
-                            "name": self._bot_nickname,
-                            "uin": self._bot.self_id,
-                            "content": content,
-                        },
-                    })
-            elif seg_type == "image":
-                img_path = Path(seg.get("host_path", seg["content"]))
-                try:
-                    if not img_path.exists():
-                        raise FileNotFoundError(str(img_path))
-                    # 使用 file:// URI 而非 base64://，避免 OneBot 实现（如 NapCat）
-                    # 在合并转发节点中对 base64 图片渲染失败的问题
-                    img_uri = Path(seg["content"]).as_uri()
-                    forward_nodes.append({
-                        "type": "node",
-                        "data": {
-                            "name": self._bot_nickname,
-                            "uin": self._bot.self_id,
-                            "content": MessageSegment.image(file=img_uri),
-                        },
-                    })
-                except Exception as img_err:
-                    logger.warning(
-                        f"合并转发嵌入图片失败: {img_err}，降级为分段发送以保持顺序"
-                    )
-                    return False
-            elif seg_type == "mface":
-                forward_nodes.append({
-                    "type": "node",
-                    "data": {
-                        "name": self._bot_nickname,
-                        "uin": self._bot.self_id,
-                        "content": MessageSegment("mface", {
-                            "emoji_package_id": seg.get("emoji_package_id", ""),
-                            "emoji_id": seg.get("emoji_id", ""),
-                            "key": seg.get("key", ""),
-                            "summary": seg.get("summary", ""),
-                        }),
-                    },
-                })
-            elif seg_type == "face":
-                forward_nodes.append({
-                    "type": "node",
-                    "data": {
-                        "name": self._bot_nickname,
-                        "uin": self._bot.self_id,
-                        "content": MessageSegment.face(int(seg["id"])),
-                    },
-                })
-
-        if not forward_nodes:
-            return False
-
-        if len(forward_nodes) > MAX_FORWARD_NODES:
-            logger.warning(
-                f"合并转发节点数 ({len(forward_nodes)}) 超限 ({MAX_FORWARD_NODES})，降级为分段发送"
-            )
-            return False
-
-        kwargs = {"group_id": self._group_id} if self._is_group else {"user_id": self._user_id}
-        await self._bot.send_forward_msg(**kwargs, messages=forward_nodes)
-        logger.debug(f"已发送合并转发消息，共 {len(forward_nodes)} 条")
-        log_sent_message(self._event, is_forward=True, segment_count=len(forward_nodes))
-        return True
-
-
-# ════════════════════════════════════════════════════════════
 # Mermaid 缓存文件磁盘恢复
 # ════════════════════════════════════════════════════════════
 
@@ -579,25 +353,16 @@ class MessageSender:
     """
 
     def __init__(
-        self, bot=None, event=None,
-        is_group: bool = False, group_id: Optional[int] = None, user_id: int = 0,
+        self, is_group: bool = False, group_id: Optional[int] = None, user_id: int = 0,
         message_id: int = 0, bot_nickname: str = "",
         bot_adapter: Optional["BotProtocol"] = None,
     ):
-        self._strategy: _BaseSendStrategy
-        if bot_adapter is not None:
-            self._strategy = _ProtocolSendStrategy(
-                bot_adapter=bot_adapter, is_group=is_group,
-                group_id=group_id, user_id=user_id,
-                message_id=message_id, bot_nickname=bot_nickname,
-            )
-        else:
-            assert bot is not None and event is not None
-            self._strategy = _OneBotSendStrategy(
-                bot=bot, event=event, is_group=is_group,
-                group_id=group_id, user_id=user_id,
-                message_id=message_id, bot_nickname=bot_nickname,
-            )
+        assert bot_adapter is not None
+        self._strategy = _ProtocolSendStrategy(
+            bot_adapter=bot_adapter, is_group=is_group,
+            group_id=group_id, user_id=user_id,
+            message_id=message_id, bot_nickname=bot_nickname,
+        )
 
     @classmethod
     def from_base(

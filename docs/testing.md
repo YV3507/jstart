@@ -25,7 +25,7 @@ python tests/run_all_tests.py
 python -m pytest tests/ --cov=jstart --cov-report=term
 
 # 仅基准测试
-python -m pytest tests/test_benchmarks.py -v
+python -m pytest tests/utils/test_benchmarks.py -v
 ```
 
 ## 二、测试覆盖范围

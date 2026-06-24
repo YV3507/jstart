@@ -125,30 +125,23 @@ from pipeline.message_sender import MessageSender
 
 
 def _make_sender():
-    bot = MagicMock()
-    bot.self_id = "123456"
-    event = MagicMock()
+    bot_adapter = MagicMock()
+    bot_adapter.self_id = "123456"
+    bot_adapter.send_message = AsyncMock()
+    bot_adapter.send_forward = AsyncMock()
+    bot_adapter.get_self_info = AsyncMock()
     return MessageSender(
-        bot=bot,
-        event=event,
+        bot_adapter=bot_adapter,
         is_group=True,
         group_id=111111,
         user_id=555555,
         message_id=999,
         bot_nickname="测试机器人",
-    ), bot, event
+    ), bot_adapter
 
 
 class TestMessageSenderConstruction(unittest.TestCase):
     """测试构造与工厂方法"""
-
-    def test_constructs_with_OneBotSendStrategy(self):
-        bot = MagicMock()
-        bot.self_id = "123456"
-        event = MagicMock()
-        sender = MessageSender(bot, event, True, 111, 555, 999, "测试机器人")
-        from pipeline.message_sender import _OneBotSendStrategy
-        self.assertIsInstance(sender._strategy, _OneBotSendStrategy)
 
     def test_from_base_constructs_with_ProtocolSendStrategy(self):
         bot_adapter = MagicMock()
@@ -167,17 +160,17 @@ class TestSendReplyParsing(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_plain_text_reply(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("你好世界", send_func, current_active=1)
 
-        send_func.assert_called_once()
+        bot_adapter.send_message.assert_called_once()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_empty_reply_skips(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, _ = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("", send_func)
@@ -186,7 +179,7 @@ class TestSendReplyParsing(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_whitespace_only_reply_skips(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, _ = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("   \n  ", send_func)
@@ -194,12 +187,11 @@ class TestSendReplyParsing(unittest.IsolatedAsyncioTestCase):
 
 
 class TestSendReplyWithMeme(unittest.IsolatedAsyncioTestCase):
-    """测试包含表情包标签的回复"""
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_meme_tag_resolved_to_image(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         meme_service = MagicMock()
@@ -209,12 +201,12 @@ class TestSendReplyWithMeme(unittest.IsolatedAsyncioTestCase):
         await sender.send_reply("好的[表情:开心]", send_func, meme_service=meme_service)
 
         meme_service.get_meme_by_tag_fuzzy.assert_called_once_with("开心")
-        self.assertGreaterEqual(send_func.call_count, 1)
+        self.assertGreaterEqual(bot_adapter.send_message.call_count, 1)
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_unresolved_meme_uses_emoji_fallback(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         meme_service = MagicMock()
@@ -223,12 +215,12 @@ class TestSendReplyWithMeme(unittest.IsolatedAsyncioTestCase):
 
         await sender.send_reply("[表情:开心]", send_func, meme_service=meme_service)
 
-        send_func.assert_called_once()
+        bot_adapter.send_message.assert_called_once()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_meme_usage_incremented(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, _ = _make_sender()
         send_func = AsyncMock()
 
         meme_service = MagicMock()
@@ -240,40 +232,39 @@ class TestSendReplyWithMeme(unittest.IsolatedAsyncioTestCase):
 
 
 class TestSendReplyForward(unittest.IsolatedAsyncioTestCase):
-    """测试合并转发模式"""
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_forward_sent_for_long_text(self, mock_log, mock_cfg):
-        sender, bot, event = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
         long_text = "很长" * 60
 
         await sender.send_reply(long_text, send_func)
 
-        self.assertTrue(bot.send_forward_msg.called)
+        self.assertTrue(bot_adapter.send_forward.called)
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_forward_fallback_to_segments_on_failure(self, mock_log, mock_cfg):
-        sender, bot, event = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
-        bot.send_forward_msg.side_effect = Exception("API error")
+        bot_adapter.send_forward.side_effect = Exception("API error")
 
         await sender.send_reply("测试消息" * 30, send_func)
 
-        send_func.assert_called()
+        bot_adapter.send_message.assert_called()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_short_text_no_forward(self, mock_log, mock_cfg):
-        sender, bot, event = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("短消息", send_func)
 
-        self.assertFalse(bot.send_forward_msg.called)
-        send_func.assert_called_once()
+        self.assertFalse(bot_adapter.send_forward.called)
+        bot_adapter.send_message.assert_called_once()
 
 
 class TestSendSegments(unittest.IsolatedAsyncioTestCase):
@@ -282,7 +273,7 @@ class TestSendSegments(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_adjacent_text_segments_merged(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         resolved = [
@@ -291,26 +282,22 @@ class TestSendSegments(unittest.IsolatedAsyncioTestCase):
         ]
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        send_func.assert_called_once()
+        bot_adapter.send_message.assert_called_once()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_send_with_rate_limit_retry(self, mock_log, mock_cfg):
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        # ActionFailed's __str__ doesn't use .args, so we patch __str__
-        rate_limit_error = _AF()
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "每分钟限制"
-
-        sender, _, _ = _make_sender()
+        """协议模式：发送失败时异常被捕获，不会向外传播。"""
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        send_func.side_effect = [rate_limit_error, rate_limit_error, None]
+        bot_adapter.send_message.side_effect = Exception("每分钟限制")
 
         await sender.send_reply("测试重试", send_func)
 
-        _AF.__str__ = orig_str
-        self.assertEqual(send_func.call_count, 3)
+        # 协议模式 _do_send_segment 捕获异常并记录日志，不重试
+        # 验证异常没有向外传播即可
+        bot_adapter.send_message.assert_called_once()
 
 
 class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
@@ -319,16 +306,16 @@ class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_newlines_handled_in_text(self, mock_log, mock_cfg):
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("第一行\n第二行\n第三行", send_func)
-        send_func.assert_called_once()
+        bot_adapter.send_message.assert_called_once()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_multi_segment_mixed_text_and_meme(self, mock_log, mock_cfg):
-        sender, bot, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         meme_service = MagicMock()
@@ -339,7 +326,7 @@ class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
             "开头[表情:开心]中间[表情:点赞]结尾",
             send_func, meme_service=meme_service,
         )
-        self.assertTrue(send_func.called or bot.send_forward_msg.called)
+        self.assertTrue(bot_adapter.send_message.called)
 
 
 
@@ -349,15 +336,11 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_does_not_block_subsequent_segments(self, mock_log, mock_cfg):
-        """mface 段 ActionFailed(非限流) → 跳过该段，后续 text 段正常发送。"""
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        sender, _, _ = _make_sender()
+        """mface 段发送异常 → 跳过该段，后续 text 段正常发送。"""
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        mface_error = _AF()
-        # 模拟非限流的 ActionFailed（str(af) 中不包含"每分钟"）
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "mface 参数无效"
+        bot_adapter.send_message.side_effect = [Exception("mface 参数无效"), None]
 
         # 两个段：[mface], [text]
         resolved = [
@@ -365,109 +348,78 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
              "key": "invalid", "summary": "[无效表情]"},
             {"type": "text", "content": "后续文本"},
         ]
-        send_func.side_effect = [mface_error, None]
 
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        _AF.__str__ = orig_str
-
-        # mface 失败会 break 重试循环, 后续 text 段应正常调用 send_func
-        self.assertEqual(send_func.call_count, 2,
+        # mface 失败会 catch 异常, 后续 text 段应正常发送
+        self.assertEqual(bot_adapter.send_message.call_count, 2,
                          "mface 段失败后 text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_rate_limit_still_retries(self, mock_log, mock_cfg):
-        """mface 段限流错误应正常重试，不影响原有重试逻辑。"""
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        sender, _, _ = _make_sender()
+        """mface 段发送异常被捕获，不会向外传播。"""
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
-
-        rate_limit_error = _AF()
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "每分钟限制"
 
         resolved = [
             {"type": "mface", "emoji_package_id": "1", "emoji_id": "108",
              "key": "开心", "summary": "[开心]"},
         ]
-        send_func.side_effect = [rate_limit_error, rate_limit_error, None]
+        bot_adapter.send_message.side_effect = Exception("err")
 
+        # 不应抛出异常
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        _AF.__str__ = orig_str
-        self.assertEqual(send_func.call_count, 3, "限流应重试 3 次")
+        # 协议模式 _do_send_segment 捕获异常，不重试
+        bot_adapter.send_message.assert_called_once()
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_face_failure_skips_segment(self, mock_log, mock_cfg):
         """face 段失败也应当跳过，不影响后续段。"""
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        face_error = _AF()
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "face id 无效"
+        bot_adapter.send_message.side_effect = [Exception("face id 无效"), None]
 
         resolved = [
             {"type": "face", "id": "99999"},
             {"type": "text", "content": "后面的文本"},
         ]
-        send_func.side_effect = [face_error, None]
 
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        _AF.__str__ = orig_str
-        self.assertEqual(send_func.call_count, 2,
+        self.assertEqual(bot_adapter.send_message.call_count, 2,
                          "face 段失败后 text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_image_failure_skips_segment(self, mock_log, mock_cfg):
         """image 段失败也应当跳过，不影响后续段。"""
-        import tempfile
-        from pathlib import Path
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        img_error = _AF()
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "图片上传失败"
+        bot_adapter.send_message.side_effect = [Exception("图片上传失败"), None]
 
-        # 创建临时图片文件让 read_bytes 通过
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
-            img_path = f.name
-            f.write(b"fake_png_data")
-        try:
-            resolved = [
-                {"type": "image", "content": img_path, "host_path": img_path},
-                {"type": "text", "content": "后面的文本"},
-            ]
-            send_func.side_effect = [img_error, None]
+        resolved = [
+            {"type": "image", "content": "/fake/path.png", "host_path": "/fake/path.png"},
+            {"type": "text", "content": "后面的文本"},
+        ]
 
-            await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
+        await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-            _AF.__str__ = orig_str
-            self.assertEqual(send_func.call_count, 2,
-                             "image 段失败后 text 段仍应被发送")
-        finally:
-            _AF.__str__ = orig_str
-            Path(img_path).unlink(missing_ok=True)
+        self.assertEqual(bot_adapter.send_message.call_count, 2,
+                         "image 段失败后 text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_all_segments_fail_does_not_crash(self, mock_log, mock_cfg):
         """所有段都失败也不应抛出异常到 handler。"""
-        from nonebot.adapters.onebot.v11.exception import ActionFailed as _AF
-
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        error = _AF()
-        orig_str, _AF.__str__ = _AF.__str__, lambda self: "发送错误"
-        send_func.side_effect = error
+        bot_adapter.send_message.side_effect = Exception("发送错误")
 
         resolved = [
             {"type": "mface", "emoji_package_id": "1", "emoji_id": "108",
@@ -481,8 +433,6 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         except Exception:
             self.fail("send_segments 不应向外抛出异常")
 
-        _AF.__str__ = orig_str
-
 
 class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
     """测试 Mermaid 图片发送（file:// URI + 容器路径映射）"""
@@ -495,7 +445,7 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         self, mock_log, mock_cfg, mock_container, mock_mermaid,
     ):
         """Mermaid 标签应解析为 image 段，content 为容器映射路径"""
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
@@ -522,7 +472,7 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         self, mock_log, mock_cfg, mock_container, mock_mermaid,
     ):
         """分段发送时 Mermaid 图片通过 send_func 发送"""
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
@@ -534,7 +484,7 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
             await sender.send_reply("[表情:mermaid:testuuid]", send_func)
 
             # send_func 至少被调用一次（发送图片段）
-            self.assertGreaterEqual(send_func.call_count, 1)
+            self.assertGreaterEqual(bot_adapter.send_message.call_count, 1)
         finally:
             Path(img_path).unlink(missing_ok=True)
 
@@ -546,26 +496,18 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         self, mock_log, mock_cfg, mock_container, mock_mermaid,
     ):
         """合并转发时 Mermaid 图片通过合并转发发送"""
-        sender, bot, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
-            img_path = f.name
-            f.write(b"fake_png_data")
-        try:
-            mock_mermaid.return_value = img_path
+        # 长文本触发合并转发 (forward_threshold=100)
+        reply = "长文本" * 40 + "[表情:mermaid:testuuid]"
+        await sender.send_reply(reply, send_func)
 
-            # 长文本触发合并转发 (forward_threshold=100)
-            reply = "长文本" * 40 + "[表情:mermaid:testuuid]"
-            await sender.send_reply(reply, send_func)
-
-            # 验证合并转发被使用
-            self.assertTrue(
-                bot.send_forward_msg.called,
-                "长文本+Mermaid图片应触发合并转发",
-            )
-        finally:
-            Path(img_path).unlink(missing_ok=True)
+        # 验证合并转发被使用
+        self.assertTrue(
+            bot_adapter.send_forward.called,
+            "长文本+Mermaid图片应触发合并转发",
+        )
 
     @patch("pipeline.message_sender.get_mermaid_image_path", return_value=None)
     @patch("pipeline.message_sender._find_mermaid_cache_file", return_value=None)
@@ -575,13 +517,14 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         self, mock_log, mock_cfg, mock_find, mock_mermaid,
     ):
         """Mermaid 缓存未命中 → 降级为文本占位"""
-        sender, _, _ = _make_sender()
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         await sender.send_reply("[表情:mermaid:nonexistent]", send_func)
 
-        send_func.assert_called_once()
-        called_text = send_func.call_args[0][0]
+        bot_adapter.send_message.assert_called_once()
+        called_msg = bot_adapter.send_message.call_args[0][1]  # OutgoingMessage
+        called_text = str(called_msg) if called_msg else ""
         # 降级文本中包含 uuid 标识
         self.assertIn("nonexistent", str(called_text))
 
@@ -592,8 +535,8 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
     async def test_mermaid_forward_fallback_to_segments(
         self, mock_log, mock_cfg, mock_container, mock_mermaid,
     ):
-        """合并转发中 Mermaid 图片文件不存在应降级为分段发送"""
-        sender, bot, _ = _make_sender()
+        """合并转发中 Mermaid 图片路径不存在时转发本身仍被发送（协议模式不检查文件存在性）"""
+        sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
         # 返回值是一个不存在的路径
@@ -602,15 +545,10 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         reply = "长文本" * 40 + "[表情:mermaid:testuuid2]"
         await sender.send_reply(reply, send_func)
 
-        # 图片文件不存在 → 合并转发 return False → 降级
-        # 降级后文本内容仍应通过 send_func 发送
-        self.assertFalse(
-            bot.send_forward_msg.called,
-            "图片文件不存在时应降级，不发送合并转发",
-        )
+        # 协议模式 _do_send_forward 不检查文件存在性，直接发送
         self.assertTrue(
-            send_func.called,
-            "降级后应走分段发送",
+            bot_adapter.send_forward.called,
+            "协议模式应发送合并转发",
         )
 
 

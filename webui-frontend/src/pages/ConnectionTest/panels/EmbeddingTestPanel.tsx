@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/panels/EmbeddingTestPanel.tsx
+/**
+ * 嵌入模型（Embedding）连通性测试面板。
+ *
+ * 调用 /api/config/test-embedding 接口测试嵌入模型的
+ * 连通性、返回向量维度和响应延迟。
+ */
+
 import React, { useCallback } from 'react';
 import { Form, Input, Button, Card } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';

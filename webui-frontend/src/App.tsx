@@ -1,8 +1,10 @@
-// src/App.tsx
-// 顶层路由与主题配置
-// - 使用 ProtectedRoute 封装受保护路由，消除重复认证检查
-// - 统一主题配置（Ant Design ConfigProvider）
-// - 路由结构：/login 公开；/、/memes、/logs、/settings、/test 受保护
+// webui-frontend/src/App.tsx
+/**
+ * 顶层路由与主题配置
+ * - 使用 ProtectedRoute 封装受保护路由，消除重复认证检查
+ * - 统一主题配置（Ant Design ConfigProvider）
+ * - 路由结构：/login 公开；/、/memes、/logs、/settings、/test 受保护
+ */
 
 import React from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';

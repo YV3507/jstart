@@ -80,6 +80,35 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             logger.info("文件记忆数据一致性对账任务已启动")
 
     def _init_db(self):
+        """
+        初始化 SQLite 数据库：创建 FTS5 全文索引 + 元数据表 + 实体关系图谱表。
+
+        数据库架构说明：
+          memory_fts（FTS5 虚拟表）：核心全文索引
+            - conversation_id: 会话标识，用于按会话限定检索
+            - role: user/assistant，区分消息角色
+            - content: 消息原文，FTS5 对其建立全文索引
+            - timestamp: 消息时间戳，用于时间范围过滤
+            - source_type: message/summary/entity，区分数据来源
+            - tokenize='unicode61': 支持 CJK 字符的 unicode 分词
+
+          memory_meta（关联元数据表）：存储每个文档的辅助信息
+            - doc_id: 唯一文档标识（格式为 {conversation_id}_{timestamp_ms}_{role}）
+            - importance: 重要性评分，用于搜索结果排序的加权因子
+            - access_count: 访问次数，用于排序加权的热度因子
+            - 索引策略：按 conversation_id / source_type / timestamp 分别建索引
+
+          memory_entities（实体表）：LLM 从摘要中提取的知识图谱实体
+          memory_relations（关系表）：实体间的语义关系（subject → predicate → object）
+            - 外键约束引用 memory_entities(id)
+            - confidence: 提取置信度（0-1）
+            - 索引策略：subject_id / predicate 分别建索引
+
+        设计原则：
+          - FTS5 + metadata 分离：全文搜索与排序权重解耦
+          - 实体关系分离图谱数据与对话数据，避免索引膨胀
+          - PRAGMA 调优：通过配置控制 cache_size 和 temp_store
+        """
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         _cfg = self._get_cfg()
         sync_conn = sqlite3.connect(str(self._db_path))
@@ -167,6 +196,28 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         return self._log_dir / f"{week_key or self._iso_week()}.jsonl"
 
     async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+        """
+        写入一条记忆记录（双写策略：JSONL 日志 + FTS5 索引）。
+
+        写入流程（双写保证持久性）：
+          1. JSONL 先写：追加到按 ISO 周分片的 raw_logs/*.jsonl 文件
+             - 以 aiofiles 异步写入，不阻塞主事件循环
+             - 作为原始数据持久层，即使 FTS5 索引损坏也可重建
+          2. FTS5 后写：同时写入 memory_fts 全文索引和 memory_meta 元数据表
+             - 重要性评分由 guess_importance() 根据角色和关键词自动计算
+             - doc_id 格式为 {conversation_id}_{timestamp_ms}_{role}，用于去重
+
+        设计原则：
+          - JSONL 优先：即使 FTS5 写入失败，原始日志不丢失
+          - 数据一致性：由 _reconciliation_loop 定期对账 JSONL ↔ FTS5
+          - 空内容跳过：content 为空或全空白时直接返回
+
+        Args:
+            conversation_id: 会话唯一标识
+            role: 消息角色（user / assistant / system）
+            content: 消息文本内容
+            metadata: 可选元数据，支持 user_id / user_name / type 字段
+        """
         if not content or not content.strip():
             return
         meta = metadata or {}
@@ -206,6 +257,40 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             logger.error(f"写入 FTS 索引失败: {e}")
 
     async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+        """
+        全文搜索记忆（三层递进搜索策略）。
+
+        搜索流程（三层回退）：
+          1. FTS5 精确搜索：对查询词做 escape + 引号包裹后执行 MATCH 搜索
+             - 支持 enhanced_search 模式下的查询词扩展（同义词/相关词）
+             - 排除最近 N 秒内的记录（memory_search_recent_exclude_seconds）
+             - 排序依据：FTS5 rank（BM25 变体）+ 自定义加权排序
+          2. LIKE 模糊搜索（enhanced_search 回退）：
+             - FTS5 无结果时，使用 LIKE '%term%' 做子串匹配
+             - 适用于 CJK 关键词被 FTS5 unicode61 分词不合理的情况
+          3. 时间倒序兜底：前两层均无结果时，按 timestamp DESC 返回最近记录
+
+        排序算法（组合加权评分）：
+          final_score = time_weight * exp(-0.1 * age_days)
+                      + importance_weight * importance
+                      + access_weight * log(1 + access_count)
+                      + role_bonus（assistant 角色额外加分）
+                      + cjk_relevance_boost（enhanced_search 模式下的语义相关性加分）
+
+        关联外部函数：
+          - expand_query(): query 扩展（同义词/相关词追加）
+          - guess_importance(): 基于关键词和角色的重要性评分
+          - cjk_relevance_boost(): CJK 查询与内容的相关性加分计算
+
+        Args:
+            conversation_id: 会话标识，"*" 表示跨会话全局搜索
+            query: 搜索关键词（支持自然语言，不需要特殊语法）
+            top_k: 返回的最大结果数
+            source_type: 可选，过滤指定来源类型（message / summary / entity）
+
+        Returns:
+            搜索到的记忆文本列表，按综合评分降序排列
+        """
         _t0 = time.perf_counter()
         if not query or not query.strip():
             return []
@@ -316,6 +401,30 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             return []
 
     async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
+        """
+        自适应 RAG 检索 — 根据复杂度动态调整检索策略。
+
+        三种复杂度等级的检索配置：
+
+        | 等级 | top_k | 查询改写 | 多路召回 | 适用场景 |
+        |------|-------|---------|---------|---------|
+        | 0    | rag_simple_top_k | 否 | 否 | 日常问候、简单问答 |
+        | 1    | rag_medium_top_k | 可选 | 否 | 知识性问题、需要回忆 |
+        | 2    | rag_deep_top_k   | 开启 | 启用多路 | 复杂推理、多轮分析 |
+
+        增强特性（复杂度 >= 1 时按配置启用）：
+          - query_rewrite: 调用 LLM 生成多个查询变体，扩展检索覆盖面
+          - multi_recall: 使用多个 top_k 值分别检索后合并结果去重
+          - rerank: 使用 DashScope Rerank 模型对候选结果重新排序（在后端调用方处理）
+
+        Args:
+            conversation_id: 会话标识
+            query: 用户查询文本
+            complexity: 路由复杂度等级（0/1/2）
+
+        Returns:
+            检索到的记忆文本列表（已去重）
+        """
         cfg = self._get_cfg()
         if not cfg.enable_long_term_memory:
             return []

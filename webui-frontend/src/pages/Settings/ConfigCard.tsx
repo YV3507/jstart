@@ -1,6 +1,11 @@
-// src/pages/Settings/ConfigCard.tsx
-// 单个配置分区卡片，显示标题，内部用 Row/Col 栅格放置字段
-// 卡片结构现在由后端 GET /api/config 的 sections[].cards[] 下发
+// webui-frontend/src/pages/Settings/ConfigCard.tsx
+/**
+ * 配置分区卡片组件。
+ *
+ * 展示后端下发的 sections[].cards[] 结构中的单个配置卡片，
+ * 卡片内的字段通过 FieldRenderer 动态渲染，使用 Row/Col 栅格布局。
+ * 卡片结构由后端 GET /api/config 的 sections[].cards[] 定义。
+ */
 
 import React from 'react';
 import { Card, Row, Col, Typography } from 'antd';

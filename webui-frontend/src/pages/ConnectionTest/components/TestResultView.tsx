@@ -1,5 +1,10 @@
-// src/pages/ConnectionTest/components/TestResultView.tsx
-// 测试结果统一展示容器，根据 result.type 渲染对应卡片
+// webui-frontend/src/pages/ConnectionTest/components/TestResultView.tsx
+/**
+ * 测试结果统一展示容器。
+ *
+ * 根据 result.type（llm / embedding / rerank / proxy / baidu / iqs）
+ * 渲染对应的结果卡片组件。出错时展示 Alert 错误提示。
+ */
 
 import React from 'react';
 import { Alert } from 'antd';

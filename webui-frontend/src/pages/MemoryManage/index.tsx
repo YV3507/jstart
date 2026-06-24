@@ -1,6 +1,15 @@
-// src/pages/MemoryManage/index.tsx
-// 长期记忆管理页面（会话筛选 + 记忆表格 + 搜索/编辑/删除）
-// 调整：内容预览列移除 Tooltip，仅保留单行省略
+// webui-frontend/src/pages/MemoryManage/index.tsx
+/**
+ * 长期记忆管理页面。
+ *
+ * 功能：
+ *  - 会话列表筛选：左侧选择会话后，右侧显示该会话的记忆条目
+ *  - 记忆表格：分页展示，支持关键词搜索、角色筛选（user/assistant）
+ *  - 编辑/删除：行内操作，弹窗编辑记忆内容
+ *  - 自适应滚动高度：使用 useTableHeight Hook
+ *
+ * 注意：内容预览列仅保留单行省略，无 Tooltip（避免遮挡操作按钮）。
+ */
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {

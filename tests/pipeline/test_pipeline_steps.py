@@ -127,10 +127,8 @@ class TestImageProcessingSteps(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.ctx = MagicMock()
-        self.ctx._is_protocol_mode = False
         self.ctx._cfg.enable_vision = False
-        self.ctx.event = MagicMock()
-        self.ctx.base_event = None
+        self.ctx.base_event = MagicMock()
         self.ctx.images_data = []
         self.ctx.ocr_text = ""
         self.ctx.captions = []
@@ -215,7 +213,6 @@ class TestImageProcessingSteps(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未能提取到有效文本", self.ctx.final_text)
 
     async def test_extract_images_protocol_mode(self):
-        self.ctx._is_protocol_mode = True
         self.ctx.base_event = MagicMock()
         self.ctx.base_event.message.get_images.return_value = []
         from pipeline.steps.image_processing import extract_images

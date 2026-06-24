@@ -1,4 +1,22 @@
 # utils/media/image_caption/custom.py
+"""
+自定义图像描述服务（通用 HTTP API 适配）。
+
+职责：
+  作为 ImageCaptionService 接口的自定义实现，对接任意支持
+  base64 图片输入 + 文本描述输出的 HTTP API。
+
+使用方式：
+  由 core/services/image_caption.py 的 ImageCaptionFactory 根据
+  IMAGE_CAPTION_PROVIDER=custom 自动创建，需配置 CUSTOM_IMAGE_CAPTION_URL。
+
+适用场景：
+  - 自建图像描述服务（如 VLM 本地部署）
+  - 非百度/阿里云的其他商业 API
+
+架构位置：
+  同 baidu.py，通过统一接口 ImageCaptionService 被服务层消费。
+"""
 
 import base64
 

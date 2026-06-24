@@ -1,7 +1,9 @@
-// src/pages/Login/index.tsx
-// 管理员登录页
-// - 使用普通 Input 输入 QQ 号，提交时转为数字
-// - 保持 App.useApp() 获取 message 实例
+// webui-frontend/src/pages/Login/index.tsx
+/**
+ * 管理员登录页
+ * - 使用普通 Input 输入 QQ 号，提交时转为数字
+ * - 保持 App.useApp() 获取 message 实例
+ */
 
 import React, { useState } from 'react';
 import { Form, Input, Button, Card, Typography, App } from 'antd';

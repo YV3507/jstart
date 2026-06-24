@@ -1,9 +1,15 @@
-// src/pages/Dashboard/index.tsx
-// 机器人状态仪表盘（已移除重复标题，标题由顶栏统一显示）
-// - 使用 useStatus Hook 获取系统状态
-// - 展示在线状态、运行时间、记忆条数、当前模型
-// - CPU / 内存信息（环形进度条）
-// - 底部使用“一言”组件
+// webui-frontend/src/pages/Dashboard/index.tsx
+/**
+ * 机器人状态仪表盘页面。
+ *
+ * 功能：
+ *  - 使用 useStatus Hook 自动轮询获取系统状态
+ *  - 展示机器人在线状态、运行时间、记忆条数、当前模型
+ *  - CPU / 内存信息（环形进度条）
+ *  - 底部使用"一言"组件（Hitokoto）
+ *
+ * 注意：页面标题由顶栏统一显示，此组件不再重复渲染标题。
+ */
 
 import React from 'react';
 import { Card, Row, Col, Statistic, Spin, Progress, Descriptions, Tag, App } from 'antd';

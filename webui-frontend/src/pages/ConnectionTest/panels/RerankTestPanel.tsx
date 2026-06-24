@@ -1,3 +1,11 @@
+// webui-frontend/src/pages/ConnectionTest/panels/RerankTestPanel.tsx
+/**
+ * 重排序模型（Rerank）连通性测试面板。
+ *
+ * 调用 /api/config/test-rerank 接口测试重排序服务的
+ * 连通性、相关度评分和响应延迟。
+ */
+
 import React, { useCallback } from 'react';
 import { Form, Input, Button, Card } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';

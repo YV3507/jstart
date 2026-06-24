@@ -159,7 +159,12 @@ from utils.infra.errors import CircuitBreakerOpenError
 
 # ==================== 全局熔断器注册表（模块级状态） ====================
 
-import asyncio
+# ── 共享熔断器名称常量 ─────────────────────────────────────────────
+# 同一外部服务的不同端点共享同一熔断器。例如所有百度 API（OCR / 审核 / 图像描述）
+# 使用 "baidu" 熔断器，一个端点连续失败时自动阻断所有百度 API 调用，
+# 减少无效重试和配额消耗。
+BAIDU_CB_NAME = "baidu"
+"""百度云服务共享熔断器名（OCR / 审核 / 图像描述 共用）。"""
 
 _breakers: dict = {}
 _cb_lock: asyncio.Lock = asyncio.Lock()

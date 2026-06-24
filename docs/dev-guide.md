@@ -44,8 +44,8 @@
 
 发送 Mermaid 渲染后的 PNG 图片时，采用 `file://` URI 方案而非 `base64://` 内嵌：
 
-- **分段发送** (`_OneBotSendStrategy._do_send_segment`): 使用 `Path(seg["content"]).as_uri()` 构造 `file://` URI 传给 `MessageSegment.image(file=...)`
-- **合并转发** (`_OneBotSendStrategy._do_send_forward`): 同理使用 `file://` URI 构造转发节点
+- **分段发送** (`_ProtocolSendStrategy._do_send_segment`): 使用 `Path(seg["content"]).as_uri()` 构造 `file://` URI 传给 `MessageSegment.image(file=...)`
+- **合并转发** (`_ProtocolSendStrategy._do_send_forward`): 同理使用 `file://` URI 构造转发节点
 
 **选择原因**：部分 OneBot 实现（如 NapCat、go-cqhttp）在合并转发节点中对 `base64://` 图片渲染支持不佳，导致图片静默丢失。`file://` URI 方案让 OneBot 后端直接从磁盘读取文件，绕过了 base64 解码的兼容性问题。
 
@@ -122,7 +122,18 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`core/tools/base.py`](file:///d:/jstart/core/tools/base.py)。
 
-内置 7 个工具的功能、启用 RTK 状态和可选特性（output_filter、缓存预热、requires_conversation_id）定义在 [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py) 的 `_tool_registry` 中。
+内置 6 个 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+
+| 工具类 | 文件 | 用途 |
+|--------|------|------|
+| `SearchMemoryTool` | [`core/tools/search_memory.py`](file:///d:/jstart/core/tools/search_memory.py) | 检索长期记忆，支持按会话限定/跨会话全局检索/精确实体检索 |
+| `WebSearchTool` | [`core/tools/web_search.py`](file:///d:/jstart/core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
+| `OniWikiTool` | [`core/tools/oni_wiki.py`](file:///d:/jstart/core/tools/oni_wiki.py) | 《缺氧》Wiki 查询（持久缓存 >> RAG 知识库 >> MediaWiki API 兜底） |
+| `OniRagSearchTool` | [`core/tools/oni_rag.py`](file:///d:/jstart/core/tools/oni_rag.py) | 《缺氧》本地 RAG 知识库关键词匹配检索 |
+| `FetchUrlTool` | [`core/tools/fetch_url.py`](file:///d:/jstart/core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级） |
+| `SystemTimeTool` | [`core/tools/system_time.py`](file:///d:/jstart/core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
+
+工具基类规范见 [`core/tools/base.py`](file:///d:/jstart/core/tools/base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
 
 ### 关联配置（添加新工具时必填）
 
@@ -235,7 +246,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 服务 | 实现文件 | 配置字段 |
 |------|---------|---------|
 | LLM API（OpenAI 兼容） | [`core/services/llm.py`](file:///d:/jstart/core/services/llm.py) | `config/fields/llm.py` |
-| 百度云 OCR | [`utils/media/media.py`](file:///d:/jstart/utils/media/media.py) | `config/fields/core.py` |
+| 百度云 OCR | [`core/services/ocr.py`](file:///d:/jstart/core/services/ocr.py) | `config/fields/core.py` |
 | 百度云内容审核 | [`core/services/audit.py`](file:///d:/jstart/core/services/audit.py) | `config/fields/core.py` |
 | DashScope Rerank | [`utils/network/rerank.py`](file:///d:/jstart/utils/network/rerank.py) | `config/fields/llm.py` |
 | 阿里云 IQS（联网搜索） | [`utils/network/aliyun_iqs.py`](file:///d:/jstart/utils/network/aliyun_iqs.py) | `config/fields/llm.py` |
@@ -284,7 +295,8 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 服务接口 | [`base/interfaces.py`](file:///d:/jstart/base/interfaces.py) |
 | 配置注入 | [`base/configurable.py`](file:///d:/jstart/base/configurable.py) |
 | ConfigView 基类 | [`base/config_view_base.py`](file:///d:/jstart/base/config_view_base.py) |
-| 熔断器 | [`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py) |
+| 熔断器 | [`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py)（含 `BAIDU_CB_NAME` 共享熔断器常量） |
+| Prometheus 指标 | [`utils/infra/metrics.py`](file:///d:/jstart/utils/infra/metrics.py) + [`webui/api/metrics.py`](file:///d:/jstart/webui/api/metrics.py) |
 | 限流与重试 | [`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py) |
 | 提示词注册表 | [`config/prompts.py`](file:///d:/jstart/config/prompts.py) |
 | 错误层次结构 | [`utils/infra/errors.py`](file:///d:/jstart/utils/infra/errors.py) |
@@ -320,6 +332,19 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | WebUI API — 表情映射 | [`webui/api/expression.py`](file:///d:/jstart/webui/api/expression.py) |
 | WebUI API — 微信 | [`webui/api/wechat.py`](file:///d:/jstart/webui/api/wechat.py) |
 | WebUI API — 连接测试 | [`webui/api/test_endpoints.py`](file:///d:/jstart/webui/api/test_endpoints.py) |
+
+### 9.1 事件处理器（handlers/）
+
+事件处理器与命令（commands/）的区别：命令**需要用户输入命令前缀**触发，而事件处理器**自动响应**消息/通知事件。注册方式统一在 [`core/event_bindings.py`](file:///d:/jstart/core/event_bindings.py) 中通过 `dispatcher.register_message_handler()` / `register_notice_handler()` 完成。
+
+| 处理器 | 文件 | 触发条件 | 职责 |
+|--------|------|---------|------|
+| 主消息处理器 | [`handlers/message.py`](file:///d:/jstart/handlers/message.py) | 任何非命令的群/私聊消息 | 消息去重 → 协议前置转换 → 创建 MessageContext → 执行12步管线（项目**唯一**直接使用 NoneBot `on_message` 装饰器的文件） |
+| 戳一戳通知 | [`handlers/poke.py`](file:///d:/jstart/handlers/poke.py) | 机器人被戳一戳 | 根据配置回戳或回复消息 |
+| 表情包收集 | [`handlers/collector.py`](file:///d:/jstart/handlers/collector.py) | 群聊中的图片消息 | 自动将图片添加至表情包库 |
+| 微信桥接 | [`handlers/wechat_bridge.py`](file:///d:/jstart/handlers/wechat_bridge.py) | 启动时（`on_startup` 事件） | 注册微信消息回调，将微信消息转换为 MessageContext 管线处理 |
+
+所有 handler 均为纯函数，接收 `(event, adapter, send_func, finish_func)` 四个参数。
 
 ---
 

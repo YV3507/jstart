@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 # tests/utils/test_cache_usage.py
 """
-测试缓存用量追踪测试
+测试 LLM 缓存用量追踪器（utils/state/cache_usage.py）。
+
+覆盖：
+  - token 计数追踪（total_requests / cache_read_tokens / cache_miss_tokens）
+  - 滑动窗口缓存命中率计算（hit_rate）
+  - 低命中率告警阈值判定（low_hit_streak）
+  - 重置行为（reset 后所有计数器归零）
 """
 
 import pytest

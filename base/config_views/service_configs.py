@@ -31,7 +31,7 @@ class LLMServiceConfig(ConfigViewBase):
     用于 core/services/llm.py，控制 LLM API 连接、路由评估、缓存监控等。
     """
     _FIELD_NAMES = [
-        "llm_api_key", "llm_api_base", "llm_timeout",
+        "llm_api_key", "llm_api_base", "llm_model", "llm_timeout",
         "agent_tool_model", "enable_adaptive_routing",
         "unified_routing_prompt_template", "routing_retries",
         "routing_model", "routing_temperature", "routing_max_tokens",

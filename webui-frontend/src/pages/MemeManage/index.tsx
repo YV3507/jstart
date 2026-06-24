@@ -1,5 +1,16 @@
-// src/pages/MemeManage/index.tsx
-// 表情包管理表格页面（上传逻辑优化为 beforeUpload 拦截）
+// webui-frontend/src/pages/MemeManage/index.tsx
+/**
+ * 表情包管理页面。
+ *
+ * 功能：
+ *  - 表情包列表：分页展示，支持按标签筛选
+ *  - 上传新表情包：beforeUpload 拦截，FormData 上传
+ *  - 编辑/删除：弹窗修改标签，Popconfirm 确认删除
+ *  - 图片预览：点击图片行查看大图（blob URL 避免缓存问题）
+ *  - 自适应滚动高度：使用 useTableHeight Hook
+ *
+ * 注意：上传逻辑使用 beforeUpload 拦截，不依赖 Upload 组件的自动上传行为。
+ */
 
 import React, { useState, useEffect } from 'react';
 import {

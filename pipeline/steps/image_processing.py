@@ -8,9 +8,8 @@
   - build_final_text：组装最终发送给 LLM 的用户消息文本
 
 设计原则：
-  - 支持协议前置/传统两种模式的事件提取
   - 图片下载和 OCR 均受信号量控制并发数
-  - 协议前置模式下通过 BotProtocol 获取图片 URL
+  - 通过 BotProtocol 获取平台无关的图片 URL
 """
 
 from typing import TYPE_CHECKING
@@ -19,7 +18,6 @@ import httpx
 
 from utils.infra.logger import logger
 from utils.media import (
-    extract_images_from_event,
     download_image,
     process_images as _process_images,
 )
@@ -32,14 +30,10 @@ async def extract_images(ctx: "MessageContext") -> None:
     """
     提取并下载图片 — 消息管线的第 4 步。
 
-    从事件中提取图片 URL 并下载二进制数据。
-    兼容协议前置（通过 BotProtocol）和传统 OneBot 两种事件提取路径。
+    通过 BotProtocol 从协议无关事件中提取图片 URL 并下载二进制数据。
     """
-    if ctx._is_protocol_mode and ctx.base_event:
-        ctx.images_data = await _extract_images_from_base_event(ctx)
-    else:
-        assert ctx.event is not None
-        ctx.images_data = await extract_images_from_event(ctx.event)
+    assert ctx.base_bot is not None
+    ctx.images_data = await _extract_images_from_base_event(ctx)
     logger.debug(f"下载到 {len(ctx.images_data)} 张图片")
 
 

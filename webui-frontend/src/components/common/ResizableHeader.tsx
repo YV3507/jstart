@@ -1,16 +1,40 @@
-// src/components/ResizableHeader.tsx
-// 可拖拽调整列宽的表头单元格
-// - 支持通过 align 属性控制文本对齐方式（默认 left）
-// - 样式继承 global.css 中 .resize-handle
+// webui-frontend/src/components/common/ResizableHeader.tsx
+/**
+ * 可拖拽调整列宽的表头单元格组件。
+ *
+ * 配合 Ant Design Table 的 `components.header.cell` 使用，
+ * 拖拽手柄（右侧细线）的样式定义在 global.css 中的 `.resize-handle`。
+ *
+ * 使用方式：
+ *   const columns = [{
+ *     title: ({ showSorterTooltip, ...rest }) => (
+ *       <ResizableHeader colKey="time" width={100} onResize={handleResize} showHandle>
+ *         时间
+ *       </ResizableHeader>
+ *     ),
+ *     onHeaderCell: () => ({ width: columnWidths.time }),
+ *     ...
+ *   }];
+ *
+ * @remarks 拖拽过程中会临时修改对应 <col> 元素的 width 样式以实现实时预览，
+ * 拖拽结束后调用 onResize 回调持久化列宽。
+ */
 
 import React, { useCallback, useRef } from 'react';
 
+/** ResizableHeader 组件 Props */
 interface ResizableHeaderProps {
+  /** 列标识 key，用于关联对应的 <col> 元素（data-colkey 属性） */
   colKey: string;
+  /** 当前列宽度（像素），作为拖拽起始值 */
   width: number;
+  /** 宽度变化回调，拖拽结束时调用 */
   onResize: (key: string, newWidth: number) => void;
+  /** 是否显示拖拽手柄 */
   showHandle: boolean;
-  align?: 'left' | 'center' | 'right';  // 新增对齐属性
+  /** 文本对齐方式 */
+  align?: 'left' | 'center' | 'right';
+  /** 子节点（列标题文本） */
   children: React.ReactNode;
 }
 

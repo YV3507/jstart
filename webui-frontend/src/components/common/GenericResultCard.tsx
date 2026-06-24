@@ -1,5 +1,17 @@
-// src/components/common/GenericResultCard.tsx
-// 统一代理测试结果展示卡片，替换 ProxyResultCard 与 BaiduResultCard
+// webui-frontend/src/components/common/GenericResultCard.tsx
+/**
+ * 通用代理/服务测试结果展示卡片。
+ *
+ * 用于展示连接测试面板中的 HTTP 响应详情，包含：
+ *  - 状态码（彩色 Tag 区分 2xx / 4xx / 5xx）
+ *  - 响应耗时
+ *  - 响应体类型与大小
+ *  - 响应体预览（格式化 JSON / 文本截断）
+ *  - 响应头折叠面板
+ *  - 自定义内容区域（预留扩展）
+ *
+ * 取代了之前的 ProxyResultCard 和 BaiduResultCard 两个专用组件。
+ */
 
 import React from 'react';
 import {
@@ -17,11 +29,16 @@ import { CopyOutlined } from '@ant-design/icons';
 import type { ProxyTestResponse } from '../../types';
 import { formatJsonBody, isValidJson } from '../../utils/stringify';
 
+/** GenericResultCard 组件 Props */
 interface Props {
-  title: string;                // 卡片标题，如“代理响应”、“百度服务响应”
+  /** 卡片标题，如"代理响应"、"百度服务响应" */
+  title: string;
+  /** 测试响应数据（状态码、耗时、响应体、响应头） */
   data: ProxyTestResponse;
-  showHeaders?: boolean;        // 是否显示响应头折叠面板，默认 true
-  customContent?: React.ReactNode;   // 预留额外自定义内容区域
+  /** 是否显示响应头折叠面板，默认 true */
+  showHeaders?: boolean;
+  /** 预留额外自定义内容区域 */
+  customContent?: React.ReactNode;
 }
 
 const GenericResultCard: React.FC<Props> = ({

@@ -25,7 +25,6 @@
 """
 
 import asyncio
-import re
 import sqlite3
 from pathlib import Path
 from typing import Optional, Callable, Awaitable, List, Any
@@ -38,6 +37,8 @@ from utils.infra.logger import logger
 
 from .message import onebot_message_to_text
 from . import message as _wechat_message
+from .degrade import degrade_reply
+from .rate_limiter import SlidingWindowRateLimiter
 from .event import (
     wechat_message_to_base_event,
     get_or_create_fake_qq,
@@ -51,19 +52,6 @@ from .heartbeat import (
     mark_no_reply,
     is_passive,
 )
-
-
-# CQ 码正则（用于 text_only 降级模式）
-_CQ_IMAGE_PATTERN = re.compile(r'\[CQ:image,[^\]]*\]')
-_CQ_RECORD_PATTERN = re.compile(r'\[CQ:record,[^\]]*\]')
-_CQ_VIDEO_PATTERN = re.compile(r'\[CQ:video,[^\]]*\]')
-_CQ_FACE_PATTERN = re.compile(r'\[CQ:face,[^\]]*\]')
-_ALL_CQ_PATTERNS = [
-    (_CQ_IMAGE_PATTERN, "[图片]"),
-    (_CQ_RECORD_PATTERN, "[语音]"),
-    (_CQ_VIDEO_PATTERN, "[视频]"),
-    (_CQ_FACE_PATTERN, "[表情]"),
-]
 
 
 class WeChatBotAdapter:
@@ -103,9 +91,8 @@ class WeChatBotAdapter:
         # ── 心跳保活 ────────────────────────────────────────────────
         self._heartbeat_task: Optional[asyncio.Task] = None
 
-        # ── 限流器 ───────────────────────────────────────────────────
-        self._rate_window = []
-        self._rate_lock = asyncio.Lock()
+        # ── 限流器（滑动窗口，独立于主项目限流） ─────────────────────
+        self._rate_limiter = SlidingWindowRateLimiter(cfg.wechat_rate_limit)
 
         # ── 凭证路径 ─────────────────────────────────────────────────
         self._cred_path: Path = Path("~/.wechatbot/credentials.json").expanduser()
@@ -263,7 +250,7 @@ class WeChatBotAdapter:
         text = onebot_message_to_text(message)
         if not text.strip():
             text = "（空消息）"
-        text = self._degrade_reply(text)
+        text = degrade_reply(text)
         text = text[:2048]
 
         try:
@@ -405,43 +392,11 @@ class WeChatBotAdapter:
 
     # ────────────────────────── 降级处理 ──────────────────────────
 
-    @staticmethod
-    def _degrade_reply(original_text: Optional[str]) -> str:
-        """
-        将回复文本中的 CQ 码降级为微信可读的文本标签。
-
-        CQ 码是 OneBot 协议的消息段格式，WeChat SDK 无法识别。
-        text_only 模式下所有 CQ 码都被替换为文字描述（如 [CQ:image,...] → [图片]）。
-        正常模式下仅为兜底处理，实际消息在发送前已由 onebot_message_to_text() 处理。
-
-        Args:
-            original_text: 可能含 CQ 码的文本
-
-        Returns:
-            降级后的纯文本
-        """
-        if not original_text:
-            return original_text or ""
-        result = original_text
-        for pattern, replacement in _ALL_CQ_PATTERNS:
-            result = pattern.sub(replacement, result)
-        return result
-
     # ────────────────────────── 限流 ──────────────────────────────
 
     async def _check_rate_limit(self) -> bool:
-        """微信消息频率限制（滑动窗口，独立于主项目的限流器）。"""
-        limit = self._cfg.wechat_rate_limit
-        if limit <= 0:
-            return True
-        async with self._rate_lock:
-            now = asyncio.get_event_loop().time()
-            while self._rate_window and self._rate_window[0] < now - 60:
-                self._rate_window.pop(0)
-            if len(self._rate_window) >= limit:
-                return False
-            self._rate_window.append(now)
-            return True
+        """微信消息频率限制（委托给 SlidingWindowRateLimiter）。"""
+        return await self._rate_limiter.acquire()
 
     # ────────────────────────── 心跳保活 ──────────────────────────
 

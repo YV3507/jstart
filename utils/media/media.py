@@ -11,8 +11,6 @@ import httpx
 from pathlib import Path
 from typing import List, Tuple, Optional
 
-from nonebot.adapters.onebot.v11 import MessageEvent
-
 from core.config_view import NetworkConfig
 from utils.infra.logger import logger
 from utils.throttle import common_retry
@@ -84,48 +82,6 @@ async def download_image(url: str, timeout: float = 10.0) -> Optional[bytes]:
     except Exception as e:
         logger.error(f"下载图片失败 {url[:50]}: {e}")
     return None
-
-
-async def _download_with_semaphore(url: str) -> Optional[bytes]:
-    async with _get_download_semaphore():
-        return await download_image(url)
-
-async def extract_images_from_event(event: MessageEvent) -> List[bytes]:
-    """
-    从 OneBot MessageEvent 中提取所有图片并下载。
-
-    支持 url 字段和 file 字段两种图片寻址方式。
-    并发下载受 IMAGE_DOWNLOAD_CONCURRENCY 限制。
-
-    Args:
-        event: OneBot V11 MessageEvent
-
-    Returns:
-        下载成功的图片二进制数据列表
-    """
-    tasks = []
-    for seg in event.get_message():
-        if seg.type == "image":
-            img_url = seg.data.get("url")
-            if not img_url:
-                img_file = seg.data.get("file")
-                if img_file:
-                    base = _get_cfg().one_bot_api_base.rstrip('/')
-                    img_url = f"{base}/data/images/{img_file}"
-                else:
-                    logger.warning(f"图片 segment 既无 url 也无 file 字段: {seg}")
-                    continue
-            tasks.append(_download_with_semaphore(img_url))
-    if not tasks:
-        return []
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    valid_images = []
-    for res in results:
-        if isinstance(res, Exception):
-            logger.warning(f"图片下载异常: {res}")
-        elif isinstance(res, bytes):
-            valid_images.append(res)
-    return valid_images
 
 
 async def process_images(

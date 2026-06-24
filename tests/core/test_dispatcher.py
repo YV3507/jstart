@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 # tests/core/test_dispatcher.py
 """
-测试 core/dispatcher.py 事件注册中心。
+测试事件注册中心（core/dispatcher.py）。
+
+覆盖：
+  - 命令注册与分发（register_command）
+  - 消息处理器注册（register_message_handler）
+  - 通知处理器注册（register_notice_handler）
+  - 处理器优先级排序与阻断机制（block）
+  - 别名注册与匹配
+  - 入站消息的协议前置转换
 """
 import sys
 import unittest
