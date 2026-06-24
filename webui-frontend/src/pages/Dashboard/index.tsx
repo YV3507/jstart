@@ -59,6 +59,7 @@ const Dashboard: React.FC = () => {
               value={status?.bot_online ? '在线' : '离线'}
               styles={{ content: { color: status?.bot_online ? '#3f8600' : '#cf1322' } }}
               prefix={<RobotOutlined />}
+              suffix={status?.self_id ? <span style={{ fontSize: 13, color: '#595959' }}>#{status.self_id}</span> : undefined}
             />
           </Card>
         </Col>

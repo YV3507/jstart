@@ -280,10 +280,12 @@ async def some_step(ctx: MessageContext):
 
 为了避免全局 `config` 对象的直接耦合，项目全面采用 **ConfigView 依赖注入** 模式。所有业务模块通过 `_get_cfg()` 辅助函数动态读取配置，保证热重载生效。
 
+> **Pydantic V2-only**：项目依赖 `pydantic>=2.12.0` + `pydantic-settings>=2.13.0`，利用 V2 的 `field_validator`、`model_dump`、`SettingsConfigDict` 等 API。配置加载器不支持 Pydantic V1。
+
 ```
 [config_loader.py]                       _SettingsMeta 元类自动映射
        │                                 从 config.py 的 UPPER_CASE 常量自动生成
-       │                                 238 个 Pydantic 字段，消除重复 Field
+       │                                 240+ 个 Pydantic 字段，消除重复 Field
        │                                 热重载时 lambda 捕获模块引用而非值
        │
        │  — 仅 config_view.py 内部 from_global() 方法引用 —
@@ -321,7 +323,7 @@ class _SettingsMeta(type(BaseSettings)):
                 )
 ```
 
-这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 238 个字段。
+这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 240+ 个字段。
 
 **ConfigViewBase** (`base/config_view_base.py`)：
 ```python
@@ -414,7 +416,7 @@ ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py`
 - **关闭容错**：旧服务关闭异常不会导致回滚或服务中断
 - **原子切换**：单次 dict 赋值，无中间状态
 
-**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，与可见性 `read_only` 正交。`read_write` 且 `needs_restart=true` 的字段（如 `host`, `port`）在 WebUI 中可修改，但会标注"修改后需重启才能生效"。
+**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](file:///d:/jstart/config/constants.py#L109) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
 
 **缓存注册表** (`utils/infra/cache_registry.py`) 要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
 
@@ -496,7 +498,7 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 | `read_only` | 只读（需重启） | 禁用输入框，橙色「需重启」标签 |
 | `hidden` | 不可见 | 过滤不渲染 |
 
-新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合从 `read_only` 字段自动推导，详见源码注释。
+新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合独立于可见性定义，详见 [`config/constants.py`](file:///d:/jstart/config/constants.py#L109)。
 
 ### 2.9 日志架构
 

@@ -269,16 +269,15 @@ class AgentService(Configurable, AgentCompactionMixin):
 
 
 def _ensure_dict(msg) -> dict:
-    """将 pydantic ChatCompletionMessage 统一转换为 dict，兼容两种类型"""
+    """将 pydantic ChatCompletionMessage 转为 dict。
+
+    项目仅依赖 Pydantic V2（参见 docs/architecture.md），
+    openai SDK 返回的 ChatCompletionMessage 始终支持 model_dump()。
+    """
     if isinstance(msg, dict):
         return msg
-    # Pydantic v2 BaseModel → dict
     if hasattr(msg, "model_dump"):
-        d = msg.model_dump()
-        return d
-    # Pydantic v1 fallback
-    if hasattr(msg, "dict"):
-        return msg.dict()
+        return msg.model_dump()
     # 兜底：手动构造
     return {"role": getattr(msg, "role", "assistant"), "content": getattr(msg, "content", None)}
 

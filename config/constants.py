@@ -28,7 +28,6 @@ FIELD_VISIBILITY: Dict[str, str] = {
     "webui_enabled": "read_only",
     "webui_mount_path": "read_only",
     "webui_enable_docs": "read_only",
-    "one_bot_api_base": "read_only",
     # --- read_only: 内部路径/结构 ---
     "long_term_memory_path": "read_only",
     "meme_storage_path": "read_only",
@@ -109,7 +108,7 @@ def _derive_all_from_visibility() -> None:
 RESTART_REQUIRED_FIELDS: Set[str] = {
     "host", "port", "log_level", "log_format", "command_start",
     "webui_enabled", "webui_mount_path", "webui_enable_docs",
-    "one_bot_api_base",
+    "webui_cors_origins",
     "wechat_enable",
     "wechat_fake_qq_base",
 }

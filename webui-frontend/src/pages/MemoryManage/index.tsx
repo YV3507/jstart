@@ -30,16 +30,20 @@ import {
   App,
   Tooltip,
   Pagination,
+  Tabs,
+  Timeline,
 } from 'antd';
 import {
   SearchOutlined,
   ReloadOutlined,
   EditOutlined,
   DeleteOutlined,
+  HistoryOutlined,
 } from '@ant-design/icons';
 import {
   getConversations,
   getMemoryList,
+  getMemoryTimeline,
   deleteMemory,
   updateMemory,
 } from '../../services/memory';
@@ -47,6 +51,123 @@ import type { ConversationInfo, MemoryItem } from '../../types';
 import { useTableHeight } from '../../hooks/useTableHeight';
 
 const { Text } = Typography;
+
+const ROLE_LABEL: Record<string, string> = {
+  user: '用户',
+  assistant: '助手',
+  summary: '摘要',
+};
+
+// =============================================================================
+// TimelineView — 时间线视图子组件
+// =============================================================================
+
+const TimelineView: React.FC<{ conversationId?: string }> = ({ conversationId }) => {
+  const [items, setItems] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [limit, setLimit] = useState(50);
+  const { message } = App.useApp();
+
+  const fetchTimeline = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await getMemoryTimeline({
+        conversation_id: conversationId,
+        limit,
+      });
+      setItems(res.items);
+      setTotal(res.total);
+    } catch {
+      message.error('获取时间线失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [conversationId, limit, message]);
+
+  useEffect(() => {
+    fetchTimeline();
+  }, [fetchTimeline]);
+
+  const colorMap: Record<string, string> = {
+    user: 'blue',
+    assistant: 'green',
+    summary: 'orange',
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+        <Space>
+          <Text type="secondary">共 {total} 条记忆，按时间降序排列</Text>
+          <Select
+            value={limit}
+            onChange={(v) => setLimit(v)}
+            style={{ width: 100 }}
+            size="small"
+          >
+            <Select.Option value={20}>20 条</Select.Option>
+            <Select.Option value={50}>50 条</Select.Option>
+            <Select.Option value={100}>100 条</Select.Option>
+            <Select.Option value={200}>200 条</Select.Option>
+          </Select>
+        </Space>
+        <Button
+          icon={<ReloadOutlined />}
+          onClick={fetchTimeline}
+          loading={loading}
+          size="small"
+        >
+          刷新
+        </Button>
+      </div>
+
+      <div style={{ height: 'calc(100vh - 260px)', minHeight: 200, overflow: 'auto', paddingRight: 8 }}>
+        {loading ? (
+          <div style={{ textAlign: 'center', padding: '60px 0' }}><Spin /></div>
+        ) : items.length === 0 ? (
+          <div style={{ textAlign: 'center', color: '#999', padding: 60 }}>
+            {conversationId ? '该会话暂无记忆' : '暂无记忆数据'}
+          </div>
+        ) : (
+          <Timeline
+            items={items.map((item) => ({
+              color: colorMap[item.role] || 'gray',
+              children: (
+                <div key={item.id} style={{ marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                    <Tag color={colorMap[item.role] || 'default'} style={{ margin: 0, fontSize: 11 }}>
+                      {ROLE_LABEL[item.role] || item.role}
+                    </Tag>
+                    {item.source_type && (
+                      <Tag style={{ margin: 0, fontSize: 11 }}>{item.source_type}</Tag>
+                    )}
+                    <Text style={{ fontSize: 11, color: '#999' }}>{item.date}</Text>
+                  </div>
+                  <div style={{
+                    background: '#f6f8fa',
+                    borderRadius: 8,
+                    padding: '8px 12px',
+                    fontSize: 13,
+                    lineHeight: 1.6,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-all',
+                  }}>
+                    {item.content}
+                  </div>
+                </div>
+              ),
+            }))}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+// =============================================================================
+// MemoryManage — 主页面
+// =============================================================================
 
 const MemoryManage: React.FC = () => {
   const { message } = App.useApp();
@@ -308,57 +429,75 @@ const MemoryManage: React.FC = () => {
 
         <Col span={20}>
           <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <Space wrap>
-                <Input.Search
-                  placeholder="搜索记忆内容"
-                  allowClear
-                  onSearch={handleSearch}
-                  style={{ width: 260 }}
-                  prefix={<SearchOutlined />}
-                />
-                <Select
-                  placeholder="角色筛选"
-                  allowClear
-                  style={{ width: 120 }}
-                  value={roleFilter}
-                  onChange={(value) => { setRoleFilter(value); setPage(1); }}
-                >
-                  <Select.Option value="user">用户</Select.Option>
-                  <Select.Option value="assistant">助手</Select.Option>
-                  <Select.Option value="summary">摘要</Select.Option>
-                </Select>
-                <Button icon={<ReloadOutlined />} onClick={() => fetchMemoryList()}>刷新</Button>
-              </Space>
-              <Pagination
-                current={page}
-                total={total}
-                pageSize={pageSize}
-                showSizeChanger={false}
-                showTotal={(total) => `共 ${total} 条`}
-                onChange={(p) => setPage(p)}
-                size="small"
-              />
-            </div>
+            <Tabs
+              className="memory-tabs"
+              items={[
+                { key: 'list',
+                  label: <span><SearchOutlined /> 列表视图</span>,
+                  children: (
+                    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
+                      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <Space wrap>
+                          <Input.Search
+                            placeholder="搜索记忆内容"
+                            allowClear
+                            onSearch={handleSearch}
+                            style={{ width: 260 }}
+                            prefix={<SearchOutlined />}
+                          />
+                          <Select
+                            placeholder="角色筛选"
+                            allowClear
+                            style={{ width: 120 }}
+                            value={roleFilter}
+                            onChange={(value) => { setRoleFilter(value); setPage(1); }}
+                          >
+                            <Select.Option value="user">用户</Select.Option>
+                            <Select.Option value="assistant">助手</Select.Option>
+                            <Select.Option value="summary">摘要</Select.Option>
+                          </Select>
+                          <Button icon={<ReloadOutlined />} onClick={() => fetchMemoryList()}>刷新</Button>
+                        </Space>
+                        <Pagination
+                          current={page}
+                          total={total}
+                          pageSize={pageSize}
+                          showSizeChanger={false}
+                          showTotal={(total) => `共 ${total} 条`}
+                          onChange={(p) => setPage(p)}
+                          size="small"
+                        />
+                      </div>
 
-            <div ref={tableWrapperRef} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-              <Table
-                className="memory-table"
-                loading={loading}
-                dataSource={data}
-                columns={columns}
-                rowKey="id"
-                scroll={{ y: scrollY }}
-                pagination={false}
-                expandable={{
-                  expandedRowRender,
-                  expandedRowKeys,
-                  onExpandedRowsChange: setExpandedRowKeys,
-                  rowExpandable: () => true,
-                }}
-                size="small"
-              />
-            </div>
+                      <div ref={tableWrapperRef} style={{ height: 'calc(100vh - 280px)', minHeight: 200, overflow: 'hidden' }}>
+                        <Table
+                          className="memory-table"
+                          loading={loading}
+                          dataSource={data}
+                          columns={columns}
+                          rowKey="id"
+                          scroll={{ y: scrollY }}
+                          pagination={false}
+                          expandable={{
+                            expandedRowRender,
+                            expandedRowKeys,
+                            onExpandedRowsChange: setExpandedRowKeys,
+                            rowExpandable: () => true,
+                          }}
+                          size="small"
+                        />
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  key: 'timeline',
+                  label: <span><HistoryOutlined /> 时间线视图</span>,
+                  children: <TimelineView conversationId={selectedConversation} />,
+                },
+              ]}
+              tabBarStyle={{ marginBottom: 12 }}
+            />
           </div>
         </Col>
       </Row>

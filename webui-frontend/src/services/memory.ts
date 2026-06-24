@@ -34,6 +34,28 @@ export const getMemoryList = (params: {
 }) => request.get<MemoryListResponse>('/memory/', { params });
 
 /**
+ * 获取记忆时间线（按时间降序排列，内容截断至100字符）。
+ * @param params - 查询参数
+ * @param params.conversation_id - 可选，限定会话
+ * @param params.limit - 返回条数（1-200，默认50）
+ * @returns 时间线条目列表及总数
+ */
+export const getMemoryTimeline = (params?: {
+  conversation_id?: string;
+  limit?: number;
+}) => request.get<{
+  items: {
+    id: string;
+    content: string;
+    role: string;
+    source_type: string;
+    timestamp: number;
+    date: string;
+  }[];
+  total: number;
+}>('/memory/timeline', { params });
+
+/**
  * 删除单条记忆条目。
  * @param memoryId - 记忆条目 ID
  * @returns 操作结果消息

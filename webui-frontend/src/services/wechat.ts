@@ -41,7 +41,7 @@ export interface WeChatStatus {
 
 /** 微信操作响应 */
 export interface WeChatActionResponse {
-  success: boolean;
+  success?: boolean;
   message: string;
   logged_in: boolean;
   qr_available?: boolean;

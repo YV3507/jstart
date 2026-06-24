@@ -89,3 +89,17 @@ body.resizing {
 .memory-table .ant-table-body {
   overflow-x: hidden !important;
 }
+
+/* 记忆管理 Tabs：让 tabpane 撑满高度 */
+.memory-tabs .ant-tabs-content-holder {
+  display: flex;
+  flex-direction: column;
+}
+.memory-tabs .ant-tabs-content-holder .ant-tabs-content {
+  flex: 1;
+  min-height: 0;
+}
+.memory-tabs .ant-tabs-content-holder .ant-tabs-content .ant-tabs-tabpane {
+  flex: 1;
+  min-height: 0;
+}

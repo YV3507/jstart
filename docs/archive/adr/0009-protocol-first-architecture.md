@@ -26,16 +26,25 @@ Jstart 最初绑定于 NoneBot 2 + OneBot V11 协议，所有消息处理流程�
 | `base/message.py` | `IncomingMessage`、`OutgoingMessage`（`text`、`image`、`at` 等段类型） |
 | `base/interfaces.py` | 核心业务服务接口（`LLMService`、`MemoryService`、`OCRService` 等） |
 
-### 双通路设计
+### 统一通路设计
 
 ```
-                     ┌─ 传统模式 ─────────────────┐
-   NoneBot 事件 ───→  event_bindings.py           │
-                     │  └→ MessageContext(event, bot)  │
-                     │     └→ 12 步管线（依赖 NoneBot） │
+                     ┌─ 协议前置入口 ──────────────┐
+   NoneBot 事件 ───→  handlers/message.py          │
+   (装饰器)          │  └→ message_event_from_onebot()  │
+                     │     └→ OneBotBotAdapter(bot)     │
+                     │        └→ MessageContext.from_base() │
+                     │           └→ 12 步管线（协议无关）    │
                      └────────────────────────────┘
 
-                     ┌─ 协议前置模式 ──────────────┐
+                     ┌─ 协议前置入口 ──────────────┐
+   命令/通知事件 ──→  core/event_bindings.py       │
+   (装饰器)          │  └→ message_event_from_onebot()  │
+                     │     └→ OneBotBotAdapter(bot)     │
+                     │        └→ handler(base_event, adapter, send_func, finish_func) │
+                     └────────────────────────────┘
+
+                     ┌─ 协议前置入口 ──────────────┐
    SDK 事件 ───────→  adapter/event.py             │
                      │  └→ base MessageEvent            │
                      │     └→ MessageContext.from_base() │
@@ -43,8 +52,8 @@ Jstart 最初绑定于 NoneBot 2 + OneBot V11 协议，所有消息处理流程�
                      └────────────────────────────┘
 ```
 
-- **传统模式**：`MessageContext(event, bot)`，直接使用 NoneBot `Bot` API
-- **协议前置模式**：`MessageContext.from_base(event, bot_adapter)`，使用 `BotProtocol` 接口
+**所有事件入口统一使用 `MessageContext.from_base(event, bot_adapter)` + `BotProtocol` 接口。**
+NoneBot 装饰器仅保留在入口层做事件接收，handler 内部立即桥接为协议前置模式。
 
 ### 适配器目录结构约定
 
@@ -59,23 +68,29 @@ adapters/{protocol}/
 
 ### 已落地情况
 
-- **微信适配器**（`adapters/wechat/`）：完整实现协议前置模式
-- **OneBot 适配器**（`adapters/onebot_v11/`）：`bot.py` 已实现 `BotProtocol` 接口（`send_message`、`send_forward`、`send_poke` 等），但消息入口仍通过传统 NoneBot 装饰器接收（`handlers/message.py`）。目前处于**双轨运行**状态——消息接收走传统模式，消息发送走 `BotProtocol`
+- **微信适配器**（`adapters/wechat/`）：完整实现协议前置模式，消息接收和发送均走 `BotProtocol`
+- **OneBot 适配器**（`adapters/onebot_v11/`）：完整实现协议前置模式
+  - 消息发送：统一使用 `_ProtocolSendStrategy`（`pipeline/message_sender.py`），`_LegacySendStrategy` 已移除
+  - 命令/通知处理器：通过 `core/event_bindings.py` 注册，handler 签名统一为 `(base_event, adapter, send_func, finish_func)`，业务逻辑不依赖 NoneBot
+  - 消息入口：`handlers/message.py` 使用 `on_message` 装饰器接收事件，但 handler 内**立即**将 NoneBot 事件转换为 `base.MessageEvent` + `BotProtocol`，核心管线完全协议无关
+  - 引用/转发消息解析：`pipeline/parser.py` 仍依赖 OneBot 特有 API（`bot.get_msg`/`get_forward_msg`）——这是平台能力差异的有意取舍
+
+> **OneBot 适配器的 NoneBot 耦合已压缩到最小**：① 入口层装饰器（不可避免） ② 引用/转发解析（平台特有 API）。核心管线（12 步）、消息发送、权限检查均已协议无关。
 
 ## Consequences
 
 ### 正向影响
 
 1. **核心管线协议无关**：`MessageContext` 及其 12 步处理管线对消息来源完全透明，新增协议适配器无需修改管线代码。
-2. **可测试性提升**：`commands/actions_base.py`、`pipeline/steps/*` 等业务模块为纯函数，可脱离 NoneBot 直接测试。
+2. **可测试性提升**：`commands/actions_base.py`、`pipeline/steps/*`、`handlers/poke.py`、`handlers/collector.py` 等业务模块为纯函数，可脱离 NoneBot 直接测试。
 3. **适配器职责清晰**：适配器只需做协议转换（SDK ↔ base 抽象），无业务逻辑。
-4. **渐进迁移**：传统模式和协议前置模式并存，OneBot 适配器可逐步迁移。
+4. **迁移完成**：传统模式通路已移除，`MessageContext` 仅保留 `from_base()` 工厂方法，`MessageSender` 统一使用 `_ProtocolSendStrategy`。
 
 ### 负向影响
 
-1. **过渡期复杂度**：`MessageContextData` 需同时承载两种模式的字段（`event`/`bot` 与 `base_event`/`bot_adapter`），部分条件分支判断通路来源。
+1. ~~过渡期复杂度~~ **已消除**：`MessageContextData` 不再承载双通路字段（`event`/`bot` 字段已移除），`original_event`/`original_bot` 仅用于引用/转发消息解析这一平台特有功能。
 2. **抽象开销**：`BotProtocol` 接口需覆盖所有协议的行为交集，微信（纯文本）和 OneBot（富文本）的能力差异通过返回 `False` 或空结果处理。
-3. **上下文丢失**：`BotProtocol` 仅定义消息发送接口，传统模式中通过 `bot.call_api` 实现的 OneBot 特有 API（如群管操作）在协议前置模式下不可用。
+3. **上下文丢失**：`BotProtocol` 仅定义消息发送和有限查询接口，OneBot 特有 API（如 `get_msg`/`get_forward_msg` 用于引用解析，平台特有群管操作）在协议前置模式下需通过 `original_bot` 回退或 `call_api` 泛化调用。
 
 ### 对于新增适配器的要求
 

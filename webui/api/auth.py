@@ -5,7 +5,6 @@ WebUI 认证 API — JWT 登录与会话管理。
 职责：
   提供管理员登录认证和令牌验证能力：
   - POST /login：使用 QQ 号（+ 可选密码）登录，返回 JWT
-  - GET /verify：验证当前令牌是否有效
   - verify_admin 依赖：供其他 API 路由复用
 
 安全设计：
