@@ -41,28 +41,34 @@
 | **ConfigView 中枢** | [`core/config_view.py`](../core/config_view.py) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **LLM 服务** | [`core/services/llm.py`](../core/services/llm.py) | [dev-guide.md#八外部服务集成](dev-guide.md#八外部服务集成) |
 | **Agent 服务** | [`core/services/agent.py`](../core/services/agent.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
-| **记忆服务** | [`core/services/memory.py`](../core/services/memory.py) | [architecture.md#43-长期记忆系统](architecture.md#43-长期记忆系统) |
+| **记忆服务** | [`core/services/memory.py`](../core/services/memory.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **内容审核服务** | [`core/services/audit.py`](../core/services/audit.py) | [architecture.md#25-安全体系](architecture.md#25-安全体系) |
 | **OCR 服务** | [`core/services/ocr.py`](../core/services/ocr.py) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |
-| **表情包服务** | [`core/services/meme.py`](../core/services/meme.py) | [architecture.md#41-表情包系统](architecture.md#41-表情包系统) |
+| **表情包服务** | [`core/services/meme.py`](../core/services/meme.py) | [architecture.md#42-表情包-sqlite](architecture.md#42-表情包-sqlite) |
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **消息管线编排** | [`pipeline/message_context.py`](../pipeline/message_context.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线数据容器** | [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线步骤** | [`pipeline/steps/`](../pipeline/steps/) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |
-| **消息发送器** | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | [architecture.md#231-pipeline-事务性回滚](architecture.md#231-pipeline-事务性回滚) |
+| **消息发送器** | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **消息解析器** | [`pipeline/parser.py`](../pipeline/parser.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **短期上下文管理** | [`pipeline/manager.py`](../pipeline/manager.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **上下文安全扫描** | [`pipeline/security.py`](../pipeline/security.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **命令模块** | [`commands/`](../commands/) | [commands.md](commands.md) |
-| **事件处理器** | [`handlers/`](../handlers/) | [dev-guide.md#91-事件处理器handlers](dev-guide.md#91-事件处理器handlers) |
-| **记忆后端** | [`memory/`](../memory/) | [testing.md#二测试覆盖范围](testing.md#二测试覆盖范围) |
+| **事件处理器** | [`handlers/`](../handlers/) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
+| **消息去重** | [`utils/state/message_dedup.py`](../utils/state/message_dedup.py) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
+| **记忆后端** | [`memory/`](../memory/) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **基础设施** | [`utils/infra/`](../utils/infra/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) / [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **状态管理** | [`utils/state/`](../utils/state/) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **网络工具** | [`utils/network/`](../utils/network/) | [dev-guide.md#八外部服务集成](dev-guide.md#八外部服务集成) |
 | **文本工具** | [`utils/text/`](../utils/text/) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **限流与重试** | [`utils/throttle/`](../utils/throttle/) | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **媒体工具** | [`utils/media/`](../utils/media/) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
+| **熔断器** | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | [architecture.md#210-熔断器](architecture.md#210-熔断器) |
+| **Prometheus 指标** | [`utils/infra/metrics.py`](../utils/infra/metrics.py) + [`webui/api/metrics.py`](../webui/api/metrics.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
+| **Agent 工具基类** | [`core/tools/base.py`](../core/tools/base.py) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
+| **微信消息降级** | [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py) | [quick-start.md#114-降级模式](quick-start.md#114-降级模式) |
+| **微信限流器** | [`adapters/wechat/rate_limiter.py`](../adapters/wechat/rate_limiter.py) | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **配置字段定义** | [`config/fields/`](../config/fields/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **配置预设** | [`config/presets/`](../config/presets/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **字段可见性** | [`config/constants.py`](../config/constants.py) | [architecture.md#28-字段可见性系统](architecture.md#28-字段可见性系统) |

@@ -2,13 +2,13 @@
 
 所有命令必须使用配置中定义的命令前缀（默认 `#`，例如 `#重载服务`）。命令前缀由 `config.command_start` 定义。
 
-所有命令的定义和注册详见 [`core/event_bindings.py`](file:///d:/jstart/core/event_bindings.py)（dispatcher 注册），权限工具定义见 [`utils/infra/decorators.py`](file:///d:/jstart/utils/infra/decorators.py)，帮助文本在 [`commands/__init__.py`](file:///d:/jstart/commands/__init__.py) 的 `COMMAND_HELP` 常量中。
+所有命令的定义和注册详见 [`core/event_bindings.py`](../core/event_bindings.py)（dispatcher 注册），权限工具定义见 [`utils/infra/decorators.py`](../utils/infra/decorators.py)，帮助文本在 [`commands/__init__.py`](../commands/__init__.py) 的 `COMMAND_HELP` 常量中。
 
 ---
 
 ## 一、管理员命令
 
-需要用户 ID 在 `ADMIN_IDS` 中。Handler 实现见 [`commands/meme_admin.py`](file:///d:/jstart/commands/meme_admin.py)（表情包管理）、[`commands/others_admin.py`](file:///d:/jstart/commands/others_admin.py)（系统管理）。
+需要用户 ID 在 `ADMIN_IDS` 中。Handler 实现见 [`commands/meme_admin.py`](../commands/meme_admin.py)（表情包管理）、[`commands/others_admin.py`](../commands/others_admin.py)（系统管理）。
 
 | 命令 | 说明 |
 |------|------|
@@ -32,7 +32,7 @@
 
 ## 二、普通用户命令
 
-需要在允许的群或私聊范围内。Handler 实现见 [`commands/meme_user.py`](file:///d:/jstart/commands/meme_user.py)。
+需要在允许的群或私聊范围内。Handler 实现见 [`commands/meme_user.py`](../commands/meme_user.py)。
 
 | 命令 | 说明 |
 |------|------|
@@ -61,7 +61,7 @@
 
 ## 四、内联表情语法
 
-`/发` 命令支持内联 `[表情:标签]` 语法实现文本-表情交替发送。标签解析使用五级回退链（详见[架构设计 - 表情包系统](architecture.md#41-表情包系统)）。
+`/发` 命令支持内联 `[表情:标签]` 语法实现文本-表情交替发送。标签解析使用五级回退链（详见[架构设计 - 表情包系统](architecture.md#42-表情包-sqlite)）。
 
 ---
 

@@ -31,7 +31,9 @@ npm run build  # 生产构建（输出到 dist/）
 
 设置页面的 Tab、Card、字段全由 `GET /api/config/` 的 `sections` 数组动态生成。后端新增配置项无需改前端代码。
 
-### visibility 四级可见性
+### visibility 四级可见性 + needs_restart 独立元数据
+
+每个配置项包含 `visibility` 和 `needs_restart` 两个独立的元数据字段：
 
 | visibility | 含义 | 前端行为 |
 |------------|------|----------|
@@ -39,6 +41,14 @@ npm run build  # 生产构建（输出到 dist/）
 | `write_only` | 仅写入（API Key） | 独立面板，密码框输入，保存到 `/api/config/apikeys` |
 | `read_only` | 只读（需重启） | 禁用输入框，橙色「需重启」标签 |
 | `hidden` | 不可见 | ConfigCard 和 ApiKeysPanel 均过滤 |
+
+`needs_restart` 字段独立于 `visibility`——一个 `read_write` 的字段也可能 `needs_restart=True`（如修改 `LLM_API_BASE` 后建议重启）。前端渲染逻辑：
+
+- `visibility='read_only'` → 禁用 + 橙色「需重启」标签
+- `needs_restart=True`（不论 visibility） → 橙色「需重启」标签
+- `visibility='read_write'` + `needs_restart=True` → 可编辑 + 橙色标签 + 提示"修改后需重启"
+
+详见 [`fieldRenderer.tsx`](../webui-frontend/src/pages/Settings/fieldRenderer.tsx) 的 `getLabel()` 实现。
 
 ### 认证体系
 
@@ -55,14 +65,14 @@ npm run build  # 生产构建（输出到 dist/）
 
 | 文件 | 路由 | 主要端点 |
 |------|------|---------|
-| [`webui/api/auth.py`](file:///d:/jstart/webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`verify_admin` 依赖 |
-| [`webui/api/config.py`](file:///d:/jstart/webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
-| [`webui/api/status.py`](file:///d:/jstart/webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志） |
-| [`webui/api/meme.py`](file:///d:/jstart/webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
-| [`webui/api/memory.py`](file:///d:/jstart/webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
-| [`webui/api/expression.py`](file:///d:/jstart/webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
-| [`webui/api/wechat.py`](file:///d:/jstart/webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
-| [`webui/api/test_endpoints.py`](file:///d:/jstart/webui/api/test_endpoints.py) | `/api/config/` | LLM / Embedding / Rerank / 代理 / 百度服务连通性测试 |
+| [`webui/api/auth.py`](../webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`verify_admin` 依赖 |
+| [`webui/api/config.py`](../webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
+| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志） |
+| [`webui/api/meme.py`](../webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
+| [`webui/api/memory.py`](../webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
+| [`webui/api/expression.py`](../webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
+| [`webui/api/wechat.py`](../webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
+| [`webui/api/test_endpoints.py`](../webui/api/test_endpoints.py) | `/api/config/` | LLM / Embedding / Rerank / 代理 / 百度服务连通性测试 |
 
 > 完整 OpenAPI 文档：启动 WebUI 后访问 `{WEBUI_MOUNT_PATH}/docs`（需 `WEBUI_ENABLE_DOCS=true`）。
 
@@ -77,4 +87,3 @@ webui-frontend/src/
 ├── services/             # API 服务层 (auth, config, meme, memory 等)
 ├── components/           # 通用组件 (AppLayout, ProtectedRoute 等)
 └── pages/                # 页面组件 (Login, Dashboard, MemeManage, Settings 等)
-```

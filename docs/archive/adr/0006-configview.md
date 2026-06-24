@@ -1,16 +1,17 @@
 # ADR-0006: ConfigView 模式
 
 - **Date**: 2025-01-15
+- **Last reviewed**: 2026-06-24
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
 ## Context
 
-120+ 配置项，需要热重载支持。
+120+ 配置项（截至 2026-06 已扩展至约 240+ 字段），需要热重载支持。
 
 ## Decision
 
-按业务域分组的多个 ConfigView（约 20+ 个，`_FIELD_NAMES` 风格） + 统一 `from_global()` 惰性读取。
+按业务域分组的多个 ConfigView（`_FIELD_NAMES` 风格） + 统一 `from_global()` 惰性读取。
 
 - **按域分组**：高内聚，每个业务模块只声明自己需要的字段
 - **惰性计算**：首次访问时从 Settings 单例读取

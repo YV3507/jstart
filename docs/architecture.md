@@ -100,7 +100,7 @@ graph LR
 
 所有核心服务（LLM、Memory、OCR、Audit、Meme、ImageCaption、Agent）均通过全局单例 `ServiceRegistry` 管理。
 
-类型化的访问器（`Services.llm()`、`Services.require_llm()` 等）和进阶 API（`typed_get`、`isolate` 上下文管理器）定义详见 [`base/service_registry.py`](file:///d:/jstart/base/service_registry.py)。
+类型化的访问器（`Services.llm()`、`Services.require_llm()` 等）和进阶 API（`typed_get`、`isolate` 上下文管理器）定义详见 [`base/service_registry.py`](../base/service_registry.py)。
 
 这种模式的优势：
 - 解耦服务消费者与具体实现，方便替换（如 Mock 服务）。
@@ -245,11 +245,11 @@ sequenceDiagram
 
 > **机器人昵称获取**：通过 `BotProtocol.get_self_info()` 获取。若获取失败（网络异常或 API 不支持），默认 fallback 为 `"Bot"`，合并转发消息时使用此名称作为发送者。
 
-> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) 源码注释中。
+> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码注释中。
 
 > **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
 
-> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](file:///d:/jstart/pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。唯一构造方式：`from_base()`（协议前置模式）。
+> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。唯一构造方式：`from_base()`（协议前置模式）。
 
 ### 2.3.1 Pipeline 事务性回滚
 
@@ -274,7 +274,7 @@ async def some_step(ctx: MessageContext):
 
 ### 2.4 配置管理与热重载
 
-配置加载优先级：`.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值。场景化配置预设存储在 `config/presets/` 目录下（5 个独立文件，详见源码注释）。
+配置加载优先级：`.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值。场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`、`performance`、`debug`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。详见源码。
 
 #### ConfigView 依赖注入（核心架构）
 
@@ -305,53 +305,15 @@ async def some_step(ctx: MessageContext):
 [运行时行为]
 ```
 
-**Settings 元类** (`config/config_loader.py`)：
-
-```python
-class _SettingsMeta(type(BaseSettings)):
-    """元类：自动从 config.py 发现 UPPER_CASE 常量并生成对应字段"""
-
-    def __new__(mcs, name, bases, namespace, **kwargs):
-        for const_name in dir(default_config):
-            if const_name.isupper() and const_name not in ('CONFIG_PRESETS',):
-                field_name = const_name.lower()
-                # 自动生成 Field(default_factory=lambda: getattr(mod, name))
-                # lambda 捕获模块引用而非值，确保热重载工作
-                namespace[field_name] = Field(
-                    default_factory=lambda name=const_name, mod=default_config:
-                        getattr(mod, name)
-                )
-```
+**Settings 元类** (`config/config_loader.py`)：自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用而非值，确保热重载后读取最新值。
 
 这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 240+ 个字段。
 
-**ConfigViewBase** (`base/config_view_base.py`)：
-```python
-class ConfigViewBase:
-    _FIELD_NAMES: ClassVar[Optional[List[str]]] = None
+详见三个关键基类的源码实现：
 
-    @classmethod
-    def from_global(cls: type[T]) -> T:
-        from config.config_loader import config as cfg
-        vals = {name: getattr(cfg, name) for name in cls._FIELD_NAMES}
-        obj = cls.__new__(cls)
-        object.__setattr__(obj, '_values', vals)
-        return obj
-```
-
-**Configurable 混入类** (`base/configurable.py`)：
-```python
-class Configurable:
-    _config_cls = None         # 子类声明对应的 ConfigView 类
-
-    def __init__(self, cfg=None):
-        self._cfg = cfg        # 支持注入（测试用）
-
-    def _get_cfg(self):
-        if self._cfg is not None:
-            return self._cfg
-        return self._config_cls.from_global()  # 生产环境自动读取全局配置
-```
+- **`_SettingsMeta` 元类** (`config/config_loader.py`): 自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用，运行时惰性读取当前值以支持热重载。
+- **`ConfigViewBase`** (`base/config_view_base.py`): 基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
+- **`Configurable` 混入类** (`base/configurable.py`): 提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
 ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
 
@@ -401,7 +363,7 @@ ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py`
     └─ config/__init__.py     (低优先级，默认值，单一真实来源)
 ```
 
-> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](file:///d:/jstart/config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](file:///d:/jstart/config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](file:///d:/jstart/config/fields/memory.py)（记忆/RAG）、[`config/fields/message.py`](file:///d:/jstart/config/fields/message.py)（消息/审核/限流）、[`config/fields/webui.py`](file:///d:/jstart/config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](file:///d:/jstart/config/constants.py)。
+> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](../config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](../config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](../config/fields/memory.py)（记忆/RAG）、[`config/fields/message.py`](../config/fields/message.py)（消息/审核/限流）、[`config/fields/webui.py`](../config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
 
 **热重载机制** (`/重载服务` 或 WebUI 保存)：
 1. 重新加载配置（`reload_settings()`），重新读取 `.env` + `settings.json`。
@@ -416,7 +378,9 @@ ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py`
 - **关闭容错**：旧服务关闭异常不会导致回滚或服务中断
 - **原子切换**：单次 dict 赋值，无中间状态
 
-**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](file:///d:/jstart/config/constants.py#L109) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
+> **启动 vs 热重载的 LLM 降级差异**：启动时（`Application.run()`）LLM 初始化失败会注册 `MockLLMService` 替身保证机器人可用（详见 ADR-0010）；热重载时则执行完整回滚保持旧服务不变。前者目标是"保活"，后者目标是"保稳"。
+
+**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](../config/constants.py#L109) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
 
 **缓存注册表** (`utils/infra/cache_registry.py`) 要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
 
@@ -438,27 +402,9 @@ state.stats()          # 返回各容器大小统计
 - **可观测**：`stats()` 方法返回所有容器当前大小。
 - **可重置**：`reset()` 方法用于测试清理和热重载。
 
----
-
-## 四、架构设计决策（ADR）
-
-核心设计决策通过 [ADR（Architecture Decision Record）](adr/) 记录，独立存放于 `docs/adr/` 目录。每条 ADR 包含背景、决策和后果，定期评审以确认仍符合当前需求。
-
-| 编号 | 决策 | 状态 |
-|------|------|------|
-| [ADR-0001](archive/adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
-| [ADR-0002](archive/adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
-| [ADR-0003](archive/adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
-| [ADR-0004](archive/adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
-| [ADR-0005](archive/adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
-| [ADR-0006](archive/adr/0006-configview.md) | ConfigView 模式 | Accepted |
-| [ADR-0007](archive/adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
-
-> **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
-
 ### 2.5 安全体系
 
-安全防护采用**六层过滤**：本地黑名单 → PII 检测 → 百度文本审核 → 注入检测 → 上下文安全扫描 → 自动黑名单（详见下方[安全体系](#42-安全体系)章节）。
+安全防护采用**六层过滤**：本地黑名单 → PII 检测 → 百度文本审核 → 注入检测 → 上下文安全扫描 → 自动黑名单。
 
 | 层级 | 组件 | 职责 |
 |------|------|------|
@@ -469,13 +415,11 @@ state.stats()          # 返回各容器大小统计
 | 上下文扫描 | `security.py` | 多轮渐进式攻击检测 |
 | 自动黑名单 | `auto_blacklist.py` | 累计触发阈值后自动拉黑并热重载 |
 
-> 详见下方[安全体系](#42-安全体系)章节。
-
 ### 2.6 Agent 工具调用
 
-Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](file:///d:/jstart/core/services/agent.py)。
+Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](../core/services/agent.py)。
 
-所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](file:///d:/jstart/core/tools/base.py)。`ToolRegistry` 统一管理注册与 OpenAI 格式转换，见 [`base/service_registry.py`](file:///d:/jstart/base/service_registry.py) 中的 `tool_registry`。
+所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](../core/tools/base.py)。`ToolRegistry` 统一管理注册与 OpenAI 格式转换，见 [`base/service_registry.py`](../base/service_registry.py) 中的 `tool_registry`。
 
 ### 2.7 限流与重试
 
@@ -483,13 +427,13 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 - **全局 API 限流**：控制所有 LLM API 请求的总频率。
 - **重试**：使用 `tenacity` 库，装饰器 `common_retry_with_5xx` 对可重试异常（网络超时、5xx 状态码）进行指数退避重试，不可重试错误（审核失败、权限错误）则直接抛出。
 
-#### 2.6.3 表情映射系统（Expression Mapping）
+#### 表情映射系统
 
-`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见下方[表情包系统](#41-表情包系统)章节。
+`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见[表情包系统](#42-表情包-sqlite)。
 
 ### 2.8 字段可见性系统
 
-配置字段的 WebUI 可见性由 [`config/constants.py`](file:///d:/jstart/config/constants.py) 中的 `FIELD_VISIBILITY` 字典统一管理。该字典是可见性的**唯一真实来源**，前端配置页面通过 `GET /api/config/` 返回的 `visibility` 字段动态决定 UI 行为：
+配置字段的 WebUI 可见性由 [`config/constants.py`](../config/constants.py) 中的 `FIELD_VISIBILITY` 字典统一管理。该字典是可见性的**唯一真实来源**，前端配置页面通过 `GET /api/config/` 返回的 `visibility` 字段动态决定 UI 行为：
 
 | visibility | 含义 | 前端行为 |
 |------------|------|----------|
@@ -498,7 +442,7 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 | `read_only` | 只读（需重启） | 禁用输入框，橙色「需重启」标签 |
 | `hidden` | 不可见 | 过滤不渲染 |
 
-新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合独立于可见性定义，详见 [`config/constants.py`](file:///d:/jstart/config/constants.py#L109)。
+新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合独立于可见性定义，详见 [`config/constants.py`](../config/constants.py#L109)。
 
 ### 2.9 日志架构
 
@@ -511,15 +455,15 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 
 **自定义 SUCCESS 级别**（level=25）：用于标记成功操作（消息发送成功、服务连接成功等），日志显示为绿色 `[SUCCESS]` 前缀。
 
-详见 [`utils/infra/logger.py`](file:///d:/jstart/utils/infra/logger.py)（`CustomLogger`、`MappingFormatter`）和 [`config/logging_config.py`](file:///d:/jstart/config/logging_config.py)（`setup_root_logger`）。
+详见 [`utils/infra/logger.py`](../utils/infra/logger.py)（`CustomLogger`、`MappingFormatter`）和 [`config/logging_config.py`](../config/logging_config.py)（`setup_root_logger`）。
 
 ### 2.10 熔断器
 
-轻量级熔断器（[`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py)）用于保护对外部服务的调用（ChromaDB、DashScope 等），避免请求堆积和级联故障。
+轻量级熔断器（[`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py)）用于保护对外部服务的调用（ChromaDB、DashScope 等），避免请求堆积和级联故障。
 
 **状态机**：`CLOSED`（正常工作）→ `OPEN`（熔断拒绝）→ `HALF_OPEN`（冷却期满，放行探测调用）。各服务的阈值/窗口/冷却期参数在调用处通过 `get_or_create_cb(name, threshold, window, cooldown)` 配置。
 
-熔断器状态可通过 WebUI 仪表盘查看（`GET /api/status/`，由 [`webui/api/status.py`](file:///d:/jstart/webui/api/status.py) 提供）。
+熔断器状态可通过 WebUI 仪表盘查看（`GET /api/status/`，由 [`webui/api/status.py`](../webui/api/status.py) 提供）。
 
 ---
 
@@ -631,7 +575,14 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、JSON 映射表情表、五级回退链发送。详见上方[表情包系统](#41-表情包系统)章节。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface），LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析，实现文本-表情交替发送。
+
+| 职责 | 源码入口 |
+|------|---------|
+| 表情包 CRUD 服务 | [`core/services/meme.py`](../core/services/meme.py) |
+| 标签解析与回退链 | [`utils/text/meme_utils.py`](../utils/text/meme_utils.py) |
+| 自动学习商城表情 | [`adapters/onebot_v11/message.py`](../adapters/onebot_v11/message.py) → `_try_learn_mface()` |
+| 文本-表情交替发送 | [`pipeline/message_sender.py`](../pipeline/message_sender.py) → `split_meme_segments()` + `resolve_meme_tag()` |
 
 ### 4.3 配置持久化 (JSON)
 
@@ -704,14 +655,14 @@ sequenceDiagram
 
 | 域 | 模块 | 保存内容 | 清理方式 |
 |----|------|---------|---------|
-| 会话短期上下文 | [`utils/state/conversation_store.py`](file:///d:/jstart/utils/state/conversation_store.py) | `{conv_id: {messages, last_time}}` 字典 + `asyncio.Lock` | `clear()` 清空字典 |
-| 缓存清理器注册表 | [`utils/state/cache_cleaners.py`](file:///d:/jstart/utils/state/cache_cleaners.py) | 清理回调列表 `List[Callable]` | `reset()` 清空列表 |
-| 消息去重 | [`utils/state/message_dedup.py`](file:///d:/jstart/utils/state/message_dedup.py) | TTLCache（已处理消息 ID）+ 活跃处理器计数 | `reset()` 清空缓存 |
-| LLM 缓存用量 | [`utils/state/cache_usage.py`](file:///d:/jstart/utils/state/cache_usage.py) | Token 计数 + 滑动窗口命中率（`_CacheUsageTracker` 模块级单例） | `reset()` 清零计数器 |
-| Agent 压缩历史 | [`utils/state/compaction.py`](file:///d:/jstart/utils/state/compaction.py) | `List[CompactionHistoryEntry]` + backoff 计数 + `asyncio.Lock` | `reset()` 清空列表 |
-| 限流 | [`utils/throttle/throttle.py`](file:///d:/jstart/utils/throttle/throttle.py) | 用户级 + 全局请求窗口（`deque` 列表） | 已注册 cache_cleaner，热重载自动清理 |
-| 熔断器 | [`utils/infra/circuit_breaker.py`](file:///d:/jstart/utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `clear_breakers()` 清空字典 |
-| 缓存注册表 API | [`utils/infra/cache_registry.py`](file:///d:/jstart/utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
+| 会话短期上下文 | [`utils/state/conversation_store.py`](../utils/state/conversation_store.py) | `{conv_id: {messages, last_time}}` 字典 + `asyncio.Lock` | `clear()` 清空字典 |
+| 缓存清理器注册表 | [`utils/state/cache_cleaners.py`](../utils/state/cache_cleaners.py) | 清理回调列表 `List[Callable]` | `reset()` 清空列表 |
+| 消息去重 | [`utils/state/message_dedup.py`](../utils/state/message_dedup.py) | TTLCache（已处理消息 ID）+ 活跃处理器计数 | `reset()` 清空缓存 |
+| LLM 缓存用量 | [`utils/state/cache_usage.py`](../utils/state/cache_usage.py) | Token 计数 + 滑动窗口命中率（`_CacheUsageTracker` 模块级单例） | `reset()` 清零计数器 |
+| Agent 压缩历史 | [`utils/state/compaction.py`](../utils/state/compaction.py) | `List[CompactionHistoryEntry]` + backoff 计数 + `asyncio.Lock` | `reset()` 清空列表 |
+| 限流 | [`utils/throttle/throttle.py`](../utils/throttle/throttle.py) | 用户级 + 全局请求窗口（`deque` 列表） | 已注册 cache_cleaner，热重载自动清理 |
+| 熔断器 | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `clear_breakers()` 清空字典 |
+| 缓存注册表 API | [`utils/infra/cache_registry.py`](../utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
 
 ### 使用建议
 
@@ -722,37 +673,62 @@ sequenceDiagram
 
 ---
 
+## 八、架构设计决策（ADR）
+
+核心设计决策通过 [ADR（Architecture Decision Record）](archive/adr/) 记录，独立存放于 `docs/archive/adr/` 目录。每条 ADR 包含背景、决策和后果，定期评审以确认仍符合当前需求。
+
+| 编号 | 决策 | 状态 |
+|------|------|------|
+| [ADR-0001](archive/adr/0001-fts5-over-elasticsearch.md) | FTS5 而非 Elasticsearch | Accepted |
+| [ADR-0002](archive/adr/0002-fake-qq-mapping.md) | 伪 QQ 映射（微信桥接） | Accepted |
+| [ADR-0003](archive/adr/0003-file-memory.md) | 文件记忆而非纯向量库 | Accepted |
+| [ADR-0004](archive/adr/0004-nonebot-single-file.md) | NoneBot 绑定限定于单文件 | Accepted |
+| [ADR-0005](archive/adr/0005-service-registry.md) | ServiceRegistry 服务定位器模式 | Accepted |
+| [ADR-0006](archive/adr/0006-configview.md) | ConfigView 模式 | Accepted |
+| [ADR-0007](archive/adr/0007-pipeline-steps.md) | 12 步消息管线 | Accepted |
+| [ADR-0008](archive/adr/0008-onebot-image-sending.md) | OneBot 图片发送方案 | Accepted |
+| [ADR-0009](archive/adr/0009-protocol-first-architecture.md) | 协议前置架构 | Accepted |
+| [ADR-0010](archive/adr/0010-application-lifecycle.md) | 应用生命周期管理 | Accepted |
+| [ADR-0011](archive/adr/0011-resilience-engineering.md) | 韧性工程与熔断 | Accepted |
+| [ADR-0012](archive/adr/0012-agent-concurrency-safety.md) | Agent 并发安全提交协议 | Accepted |
+| [ADR-0013](archive/adr/0013-config-preset-delta.md) | 配置预设差量合并 | Accepted |
+| [ADR-0014](archive/adr/0014-rtk-filter.md) | RTK 实时冗余裁剪 | Accepted |
+| [ADR-0015](archive/adr/0015-test-isolation-strategy.md) | 测试隔离策略 | Accepted |
+
+> **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
+
+---
+
 ## 附 A：启动生命周期与状态机
 
 描述 bot.py 启动到服务就绪的完整时序、MessageContext 状态机和 FileMemoryBackend 数据状态流。
 
 ### A.1 启动初始化时序
 
-启动流程由 [`core/application.py`](file:///d:/jstart/core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_nonebot → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
+启动流程由 [`core/application.py`](../core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_nonebot → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
 
 ### A.2 MessageContext 状态机
 
-完整 12 步管线状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) 源码中。
+`MessageContext` 定义 12 步管线，`is_context_safe()`（来自 [`pipeline/security.py`](../pipeline/security.py)）在第 8 步与 `route()` 并行执行，并非独立顺序步骤。完整状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码中。
 
 管线步骤职责速查：
 
 | # | 步骤函数 | 实现文件 | 职责 |
 |---|---------|---------|------|
-| 1 | `initialize()` | [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) | 机器人信息初始化，引用/转发解析后台任务启动 |
-| 2 | `check_permission()` | [`pipeline/steps/permission.py`](file:///d:/jstart/pipeline/steps/permission.py) | 黑名单、@提及、私聊名单模式检查 |
-| 3 | `check_rate_limit()` | [`pipeline/message_context.py`](file:///d:/jstart/pipeline/message_context.py) | 用户级别限流检查 |
-| 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 从事件提取并下载图片 |
-| 5 | `process_images()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 并发执行 OCR + 图像描述 |
-| 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](file:///d:/jstart/pipeline/steps/image_processing.py) | 组装最终发送给 LLM 的用户消息 |
-| 7 | `audit_input()` | [`pipeline/steps/audit.py`](file:///d:/jstart/pipeline/steps/audit.py) | 用户输入内容安全审核 |
-| 8 | `route()` | [`pipeline/steps/routing.py`](file:///d:/jstart/pipeline/steps/routing.py) | 自适应路由：复杂度评估 + 注入检测 |
-| 9 | `is_context_safe()` | [`pipeline/security.py`](file:///d:/jstart/pipeline/security.py) | 多轮对话上下文安全扫描 |
-| 10 | `generate_reply()` | [`pipeline/steps/reply_generation.py`](file:///d:/jstart/pipeline/steps/reply_generation.py) | LLM 回复生成（普通对话 / Agent 两种模式） |
-| 11 | `audit_output()` | [`pipeline/steps/audit.py`](file:///d:/jstart/pipeline/steps/audit.py) | LLM 输出内容安全审核 |
-| 12 | `send_reply()` | [`pipeline/message_sender.py`](file:///d:/jstart/pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
-| 13† | `store_memories()` | [`pipeline/steps/memory_steps.py`](file:///d:/jstart/pipeline/steps/memory_steps.py) | 后台异步：存储短期 + 长期记忆（不阻塞用户） |
+| 1 | `initialize()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 机器人信息初始化，引用/转发解析后台任务启动 |
+| 2 | `check_permission()` | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 黑名单、@提及、私聊名单模式检查 |
+| 3 | `check_rate_limit()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 用户级别限流检查 |
+| 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 从事件提取并下载图片 |
+| 5 | `process_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 并发执行 OCR + 图像描述 |
+| 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 组装最终发送给 LLM 的用户消息 |
+| 7 | `audit_input()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | 用户输入内容安全审核 |
+| 8 | `route()` ⚡ | [`pipeline/steps/routing.py`](../pipeline/steps/routing.py) | 自适应路由：复杂度评估 + 注入检测。**与 `is_context_safe()` 并行执行** |
+| 9 | `generate_reply()` | [`pipeline/steps/reply_generation.py`](../pipeline/steps/reply_generation.py) | LLM 回复生成（普通对话 / Agent 两种模式） |
+| 10 | `audit_output()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | LLM 输出内容安全审核 |
+| 11 | `send_reply()` | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
+| 12 | `store_memories()` | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后以 `asyncio.create_task` 异步执行，不阻塞用户 |
 
-> † 步骤 13 在 `send_reply` 后以 `asyncio.create_task` 异步执行。`retrieve_memories()` 由步骤 10 (`generate_reply`) 内部调用，不独立作为管线步骤。详见 [`pipeline/steps/memory_steps.py`](file:///d:/jstart/pipeline/steps/memory_steps.py)。
+> `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `handlers/message.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
 
 路由决策树：
 
@@ -841,44 +817,7 @@ Agent 模式并发安全设计要点：
 - 压缩历史记录：仅 Agent 单线程访问
 - 清理器列表：仅启动时注册
 
----
 
-## 四、核心模块源码入口
-
-### 4.1 表情包系统
-
-存储架构：SQLite（`data/memes/memes.db`）+ 三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析（本地图片 → 商城表情 → QQ 小黄豆 → Unicode emoji → 静默）。
-
-| 职责 | 源码入口 |
-|------|---------|
-| 表情包 CRUD 服务 | `core/services/meme.py` |
-| 标签解析回退链 | `utils/text/meme_utils.py` |
-| 自动学习商城表情 | `adapters/onebot_v11/message.py` → `_try_learn_mface()` |
-| 文本-表情交替发送 | `utils/text/meme_utils.py` → `split_meme_segments()` + `resolve_meme_tag()` |
-
-### 4.2 安全体系
-
-六层过滤管线（按顺序）：
-
-| 层级 | 模块 | 动作 |
-|------|------|------|
-| 1. 本地黑名单 | `core/services/audit.py` | 关键词匹配 |
-| 2. PII 检测 | `utils/text/pii_detector.py` | 正则脱敏/拦截 |
-| 3. 百度文本审核 | `core/services/audit.py` | 云端 API |
-| 4. 注入检测 | `pipeline/routing.py` | 轻量 LLM 判断 |
-| 5. 上下文安全扫描 | `pipeline/security.py` | 多轮分析 |
-| 6. 自动黑名单 | `utils/text/auto_blacklist.py` | 阈值累计拉黑 |
-
-### 4.3 长期记忆系统
-
-支持双后端：文件记忆（默认，SQLite FTS5，<10MB 常驻内存）和 ChromaDB 向量库。
-
-| 职责 | 源码入口 |
-|------|---------|
-| 记忆门面服务 | `core/services/memory.py` |
-| 文件记忆后端 | `memory/file_backend.py` |
-| ChromaDB 后端 | `memory/chroma_backend.py` |
-| 记忆检索管线 | `pipeline/memory.py` |
 
 
 

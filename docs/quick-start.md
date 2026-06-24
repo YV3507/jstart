@@ -243,7 +243,7 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 
 ### 8.4 数据目录结构
 
-使用默认文件记忆方案时，`data/` 目录的结构详见[架构设计 - 长期记忆系统](architecture.md#43-长期记忆系统)。使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
+使用默认文件记忆方案时，`data/` 目录的结构详见[架构设计 - 长期记忆系统](architecture.md#41-长期记忆门面模式-双后端)。使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
 
 ### 8.5 Nginx 反向代理（前端）
 
@@ -254,7 +254,7 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 | `/etc/nginx/sites-available/jstart-webui` | Nginx 站点配置（静态文件 + API 代理 + SPA fallback） |
 | `/etc/nginx/sites-enabled/jstart-webui` | 指向 `sites-available/jstart-webui` 的软链接 |
 
-配置模板详见 [`webui-frontend/`](file:///d:/jstart/webui-frontend/) 目录下的部署说明，或在 `docs/` 中搜索 Nginx 相关配置。
+> 配置模板详见 [`webui-frontend/`](../webui-frontend/) 目录下的部署说明，或在 `docs/` 中搜索 Nginx 相关配置。
 
 启用：
 
@@ -330,7 +330,7 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ### 11.3 完整配置项
 
-完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/message.py`](file:///d:/jstart/config/fields/message.py) 中的常量及其注释。
+完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/message.py`](../config/fields/message.py) 中的常量及其注释。
 
 ### 11.4 降级模式
 
