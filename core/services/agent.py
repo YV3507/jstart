@@ -44,6 +44,7 @@ from utils.infra.token_counter import estimate_messages_tokens
 from utils.state.cache_usage import tracker as _cache_tracker
 from utils.state import compaction as _compaction
 from .agent_compaction import AgentCompactionMixin
+from .agent_hook_mixin import AgentHookMixin
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
 # 内置 6 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
@@ -71,7 +72,7 @@ _tool_registry.register(FetchUrlTool())
 _tool_registry.register(SystemTimeTool())
 
 
-class AgentService(Configurable, AgentCompactionMixin):
+class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
     """Agent 服务，提供工具调用循环"""
     _config_cls = AgentServiceConfig
 
@@ -170,9 +171,17 @@ class AgentService(Configurable, AgentCompactionMixin):
         final_answer = None
         cfg = self._get_cfg()
         warm_chars_threshold = cfg.warm_cache_chars_threshold
+        plugin_data = {}  # 插件共享状态（跨迭代持久化）
 
         while iteration < max_iterations:
             iteration += 1
+
+            # 构建插件上下文（plugin_data 跨迭代共享同一字典）
+            plugin_ctx = self._build_plugin_ctx(
+                conversation_id=conversation_id,
+                iteration=iteration,
+                plugin_data=plugin_data,
+            )
 
             # P0: 水位检测 + 自动压缩
             level, score = self._calc_water_level(cfg)
@@ -196,12 +205,18 @@ class AgentService(Configurable, AgentCompactionMixin):
             # 防御性清理：确保消息序列中没有孤立的 tool 消息
             messages = self._sanitize_messages(messages)
 
+            # 插件钩子：压缩完成后 — 可修正消息结构或重新注入上下文
+            await self._trigger_after_compaction(messages, plugin_ctx)
+
             # P0: 本地 token 估算 — 在调用 LLM 之前估算当前消息序列的 token 数，
             # 用于水位检测的精确计算。避免依赖 API 返回的延迟数据（含缓存命中部分，
             # 且不同模型分词器不同）。
             local_estimation = estimate_messages_tokens(messages, cfg.llm_model)
             if local_estimation > 0:
                 self.last_prompt_tokens = local_estimation
+
+            # 插件钩子：LLM 调用前 — 可插入/修改系统提示词、注入记忆等
+            await self._trigger_before_llm(messages, plugin_ctx)
 
             try:
                 # 调用 LLM 并允许工具调用
@@ -233,7 +248,14 @@ class AgentService(Configurable, AgentCompactionMixin):
                     tool_name = tool_call.function.name
                     arguments = json.loads(tool_call.function.arguments)
                     logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
+
+                    # 插件钩子：工具执行前 — 可修改参数或记录日志
+                    await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
+
                     raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+
+                    # 插件钩子：工具执行后 — 可脱敏/润色工具结果
+                    raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
 
                     # P1: 工具结果卸载
                     processed_result = await self._tool_result_for_llm(
@@ -261,6 +283,11 @@ class AgentService(Configurable, AgentCompactionMixin):
 
             else:
                 final_answer = message.content
+
+                # 插件钩子：最终输出前 — 可检查/整改最终回复
+                plugin_ctx["final_answer"] = final_answer
+                await self._trigger_before_output(messages, plugin_ctx)
+
                 break
 
         if final_answer is None:

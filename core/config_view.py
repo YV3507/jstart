@@ -24,6 +24,7 @@ from base.config_views.system_configs import (
     NetworkConfig,
     WeChatConfig,
     ToolConfig,
+    PluginConfig,
     WebUIConfig,
 )
 
@@ -42,6 +43,7 @@ __all__ = [
     "MessageContextConfig",
     "NetworkConfig",
     "OCRServiceConfig",
+    "PluginConfig",
     "SecurityScanConfig",
     "ToolConfig",
     "WebUIConfig",

@@ -253,15 +253,25 @@ class WeChatBotAdapter:
         text = degrade_reply(text)
         text = text[:2048]
 
-        try:
-            await self._bot.send(wx_user_id, text)  # type: ignore[union-attr]
-            return hash(text) & 0x7FFFFFFF
-        except Exception:
+        # 重试发送：最多 3 次，指数退避
+        last_exception = None
+        for attempt in range(3):
             try:
-                await self._bot.send_typing(wx_user_id)  # type: ignore[union-attr]
-            except Exception:
-                pass
-            return None
+                await self._bot.send(wx_user_id, text)  # type: ignore[union-attr]
+                return hash(text) & 0x7FFFFFFF
+            except Exception as e:
+                last_exception = e
+                if attempt < 2:
+                    wait = 1.0 * (2 ** attempt)
+                    logger.warning(f"微信消息发送失败 (第{attempt + 1}次)，{wait:.0f}秒后重试: {e}")
+                    await asyncio.sleep(wait)
+
+        logger.error(f"微信消息发送失败（已重试3次）: {last_exception}")
+        try:
+            await self._bot.send_typing(wx_user_id)  # type: ignore[union-attr]
+        except Exception:
+            pass
+        return None
 
     async def send_forward(
         self,
@@ -352,10 +362,8 @@ class WeChatBotAdapter:
             self._whitelist_blocked += 1
             return
 
-        # ── 限流检查 ──────────────────────────────────────────────
-        if not await self._check_rate_limit():
-            self._ratelimit_blocked += 1
-            return
+        # ── 限流等待（不吞消息，阻塞直到有配额） ──────────────────
+        await self._wait_rate_limit()
 
         # ── 更新活跃时间 ──────────────────────────────────────────
         await update_last_active(wx_user_id)
@@ -397,6 +405,10 @@ class WeChatBotAdapter:
     async def _check_rate_limit(self) -> bool:
         """微信消息频率限制（委托给 SlidingWindowRateLimiter）。"""
         return await self._rate_limiter.acquire()
+
+    async def _wait_rate_limit(self) -> None:
+        """微信消息频率限制等待（阻塞直到有配额，不吞消息）。"""
+        await self._rate_limiter.wait_acquire()
 
     # ────────────────────────── 心跳保活 ──────────────────────────
 

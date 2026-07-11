@@ -15,6 +15,7 @@
 | [architecture.md](architecture.md) | 整体架构、启动生命周期、并发模型、模块速览 |
 | [dev-guide.md](dev-guide.md) | 二次开发指南（代码位置速查） |
 | [testing.md](testing.md) | 测试运行方式、覆盖范围、编写约定 |
+| [plugin-development.md](plugin-development.md) | 插件系统架构、钩子参考、创建与部署 |
 
 ## 参考手册
 
@@ -41,6 +42,8 @@
 | **ConfigView 中枢** | [`core/config_view.py`](../core/config_view.py) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **LLM 服务** | [`core/services/llm.py`](../core/services/llm.py) | [dev-guide.md#八外部服务集成](dev-guide.md#八外部服务集成) |
 | **Agent 服务** | [`core/services/agent.py`](../core/services/agent.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
+| **Agent 插件框架** | [`core/plugins/`](../core/plugins/) | [plugin-development.md](plugin-development.md) |
+| **Agent 钩子混入** | [`core/services/agent_hook_mixin.py`](../core/services/agent_hook_mixin.py) | [plugin-development.md#八架构说明](plugin-development.md#八架构说明) |
 | **记忆服务** | [`core/services/memory.py`](../core/services/memory.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **内容审核服务** | [`core/services/audit.py`](../core/services/audit.py) | [architecture.md#25-安全体系](architecture.md#25-安全体系) |
 | **OCR 服务** | [`core/services/ocr.py`](../core/services/ocr.py) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |

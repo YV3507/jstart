@@ -189,6 +189,21 @@ class ToolConfig(ConfigViewBase):
     ]
 
 
+class PluginConfig(ConfigViewBase):
+    """Agent 插件系统配置视图。
+
+    用于 core/services/agent_hook_mixin.py，
+    控制插件系统的总开关、外部插件目录和插件启用/禁用列表。
+    """
+    _FIELD_NAMES = [
+        "enable_plugin_system",
+        "plugin_external_dir",
+        "plugin_enable_list",
+        "plugin_disable_list",
+        "plugin_hook_timeout",
+    ]
+
+
 class WebUIConfig(ConfigViewBase):
     """WebUI 管理界面配置视图。
 

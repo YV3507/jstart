@@ -37,8 +37,8 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
         await ctx.initialize()
         if not await ctx.check_permission():
             return
-        if not await ctx.check_rate_limit():
-            return
+        # 等待限流配额（阻塞直到窗口内有可用配额，不吞消息）
+        await ctx.wait_rate_limit()
         await ctx.extract_images()
         await ctx.process_images()
         await ctx.build_final_text()

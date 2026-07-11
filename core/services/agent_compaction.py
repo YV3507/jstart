@@ -161,7 +161,7 @@ class AgentCompactionMixin:
             )
             return messages
         existing_summary = self._get_compressed_session(conversation_id)
-        non_system_msgs = [m for m in messages if m.get("role") != "system"]
+        non_system_msgs = [m for m in messages if m.get("role") != "system" and not m.get("_plugin_meta")]
         if not non_system_msgs:
             return messages
         tokens_before = self.last_prompt_tokens or len(str(messages))
@@ -186,12 +186,16 @@ class AgentCompactionMixin:
             summary_text = f"{existing_content}\n\n[新摘要]\n{summary_text}"
         compressed_msg = {"role": "assistant", "name": "compressed_summary", "content": summary_text}
         self._save_compressed_session(conversation_id, compressed_msg)
-        keep_count = cfg.compaction_keep_msgs
+
+        # 提取插件保护消息（带 _plugin_meta 标记），确保它们不被压缩移除
         system_msgs = [m for m in messages if m.get("role") == "system"]
-        workspace = [m for m in messages if m.get("role") != "system"]
+        plugin_msgs = [m for m in messages if m.get("_plugin_meta")]
+        workspace = [m for m in messages if m.get("role") != "system" and not m.get("_plugin_meta")]
+
+        keep_count = cfg.compaction_keep_msgs
         truncated_workspace = workspace[-keep_count:] if len(workspace) > keep_count else workspace
         compressed = [compressed_msg]
-        result = list(system_msgs) + compressed + truncated_workspace
+        result = list(system_msgs) + plugin_msgs + compressed + truncated_workspace
         result = self._sanitize_messages(result)
         tokens_after = len(str(result))
         token_saved = max(0, tokens_before - tokens_after)
@@ -324,6 +328,11 @@ class AgentCompactionMixin:
         sanitized: List[Dict[str, Any]] = []
         active_tool_call_ids: set = set()
         for msg in messages:
+            # 插件标记消息直接保留，不参与任何清理逻辑
+            if msg.get("_plugin_meta"):
+                sanitized.append(msg)
+                continue
+
             role = msg.get("role")
             if role == "assistant" and msg.get("tool_calls"):
                 sanitized.append(msg)

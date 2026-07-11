@@ -287,7 +287,7 @@ class TestSendSegments(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_send_with_rate_limit_retry(self, mock_log, mock_cfg):
-        """协议模式：发送失败时异常被捕获，不会向外传播。"""
+        """协议模式：发送失败时自动重试 3 次，异常不向外传播。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
@@ -295,9 +295,9 @@ class TestSendSegments(unittest.IsolatedAsyncioTestCase):
 
         await sender.send_reply("测试重试", send_func)
 
-        # 协议模式 _do_send_segment 捕获异常并记录日志，不重试
-        # 验证异常没有向外传播即可
-        bot_adapter.send_message.assert_called_once()
+        # 新行为：_send_with_retry 重试 3 次后放弃，异常不向外传播
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "发送失败应重试 3 次")
 
 
 class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
@@ -336,11 +336,14 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_does_not_block_subsequent_segments(self, mock_log, mock_cfg):
-        """mface 段发送异常 → 跳过该段，后续 text 段正常发送。"""
+        """mface 段发送异常 → 重试后跳过该段，后续 text 段正常发送。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        bot_adapter.send_message.side_effect = [Exception("mface 参数无效"), None]
+        # mface: 第1次失败, 第2次成功; text: 第1次成功
+        bot_adapter.send_message.side_effect = [
+            Exception("mface 参数无效"), None, None,
+        ]
 
         # 两个段：[mface], [text]
         resolved = [
@@ -351,14 +354,14 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
 
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        # mface 失败会 catch 异常, 后续 text 段应正常发送
-        self.assertEqual(bot_adapter.send_message.call_count, 2,
-                         "mface 段失败后 text 段仍应被发送")
+        # mface 重试1次后成功(2次), text 成功(1次) → 共3次
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "mface 段重试1次后成功，text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_rate_limit_still_retries(self, mock_log, mock_cfg):
-        """mface 段发送异常被捕获，不会向外传播。"""
+        """mface 段发送失败：_send_with_retry 重试 3 次后放弃，异常不向外传播。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
@@ -371,17 +374,21 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         # 不应抛出异常
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        # 协议模式 _do_send_segment 捕获异常，不重试
-        bot_adapter.send_message.assert_called_once()
+        # 新行为：_send_with_retry 重试 3 次后放弃，异常不向外传播
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "发送失败应重试 3 次")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_face_failure_skips_segment(self, mock_log, mock_cfg):
-        """face 段失败也应当跳过，不影响后续段。"""
+        """face 段失败重试后跳过，不影响后续段。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        bot_adapter.send_message.side_effect = [Exception("face id 无效"), None]
+        # face: 第1次失败, 第2次成功; text: 第1次成功
+        bot_adapter.send_message.side_effect = [
+            Exception("face id 无效"), None, None,
+        ]
 
         resolved = [
             {"type": "face", "id": "99999"},
@@ -390,17 +397,20 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
 
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        self.assertEqual(bot_adapter.send_message.call_count, 2,
-                         "face 段失败后 text 段仍应被发送")
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "face 段重试1次后成功，text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_image_failure_skips_segment(self, mock_log, mock_cfg):
-        """image 段失败也应当跳过，不影响后续段。"""
+        """image 段失败重试后跳过，不影响后续段。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        bot_adapter.send_message.side_effect = [Exception("图片上传失败"), None]
+        # image: 第1次失败, 第2次成功; text: 第1次成功
+        bot_adapter.send_message.side_effect = [
+            Exception("图片上传失败"), None, None,
+        ]
 
         resolved = [
             {"type": "image", "content": "/fake/path.png", "host_path": "/fake/path.png"},
@@ -409,8 +419,8 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
 
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        self.assertEqual(bot_adapter.send_message.call_count, 2,
-                         "image 段失败后 text 段仍应被发送")
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "image 段重试1次后成功，text 段仍应被发送")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")

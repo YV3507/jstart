@@ -52,7 +52,7 @@ from core.config_view import MessageContextConfig
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 from utils.infra.metrics import jstart_pipeline_duration_seconds
-from utils.throttle import is_rate_limited
+from utils.throttle import is_rate_limited, wait_for_capacity
 from pipeline.parser import get_enhanced_user_message
 from pipeline.message_context_data import MessageContextData
 from pipeline.message_sender import MessageSender
@@ -392,6 +392,22 @@ class MessageContext:
         finally:
             elapsed = _time.monotonic() - start
             jstart_pipeline_duration_seconds.labels(step="check_rate_limit").observe(elapsed)
+
+    async def wait_rate_limit(self) -> None:
+        """
+        等待用户级限流配额（阻塞式等待，不拒绝消息）。
+
+        与 check_rate_limit() 不同，此方法在配额不足时不会返回 False，
+        而是 async sleep 等待直到窗口内有可用配额。
+        用于替代"超出限额直接丢弃"的硬拒绝行为。
+        """
+        start = _time.monotonic()
+        try:
+            await wait_for_capacity(self.user_id)
+            logger.debug(f"限流等待通过 user={mask_qq(self.user_id)}")
+        finally:
+            elapsed = _time.monotonic() - start
+            jstart_pipeline_duration_seconds.labels(step="wait_rate_limit").observe(elapsed)
 
     # ── 步骤 4：下载图片 ──────────────────────────────────────────
     async def extract_images(self) -> None:

@@ -82,6 +82,7 @@ def _make_mock_context():
     ctx.initialize = AsyncMock()
     ctx.check_permission = AsyncMock(return_value=True)
     ctx.check_rate_limit = AsyncMock(return_value=True)
+    ctx.wait_rate_limit = AsyncMock()
     ctx.extract_images = AsyncMock()
     ctx.process_images = AsyncMock()
     ctx.build_final_text = AsyncMock()
@@ -248,17 +249,17 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         # 后续步骤不应执行
         ctx.extract_images.assert_not_called()
 
-    # ── 路径 4: 用户级限流触发 ──
+    # ── 路径 4: 用户级限流等待 ──
 
-    async def test_rate_limit_triggered(self):
-        """限流触发时应不抛异常（handler 内部处理）。"""
+    async def test_rate_limit_wait_called(self):
+        """限流等待应被调用，不抛异常。"""
         ctx = _make_mock_context()
-        ctx.check_rate_limit = AsyncMock(return_value=False)
 
         event = _make_mock_event()
         bot = _make_mock_bot()
         exc, _ = await self._run(event, bot, ctx)
         self.assertIsNone(exc)
+        ctx.wait_rate_limit.assert_awaited_once()
 
     # ── 路径 5: 输入审核拒绝 ──
 

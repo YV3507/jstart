@@ -212,47 +212,69 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
     def _target(self) -> str:
         return str(self._group_id) if self._is_group else str(self._user_id)
 
+    async def _send_with_retry(
+        self, msg: "OutgoingMessage", seg_desc: str, is_first: bool,
+    ) -> None:
+        """发送消息段，失败时最多重试 2 次（指数退避）。"""
+        last_exception = None
+        for attempt in range(3):
+            try:
+                result = await self._bot_adapter.send_message(
+                    self._target, msg,
+                    is_group=self._is_group,
+                    reply_to=self._message_id if is_first else None,
+                )
+                if result is not None:
+                    return
+                # result 为 None: 适配器层吞了异常但未发出，按失败处理以触发重试
+                raise RuntimeError(f"send_message returned None (type={seg_desc})")
+            except Exception as e:
+                last_exception = e
+                if attempt < 2:
+                    wait = min(2.0 * (2 ** attempt), 15.0)
+                    logger.warning(
+                        f"发送段失败 (type={seg_desc}, 第{attempt + 1}次)，"
+                        f"{wait:.0f}秒后重试: {e}"
+                    )
+                    await asyncio.sleep(wait)
+        logger.error(f"发送段失败（已重试3次）(type={seg_desc}): {last_exception}")
+
     async def _do_send_segment(self, seg: dict, is_first: bool, send_func: Optional[SendFunc] = None) -> None:
         from base.message import OutgoingMessage, OutgoingSegment
 
         seg_type = seg["type"]
-        try:
-            if seg_type == "text":
-                segments = []
-                if is_first:
-                    segments.append(OutgoingSegment.at(str(self._user_id)))
-                    segments.append(OutgoingSegment.text(" "))
-                segments.append(OutgoingSegment.text(seg["content"]))
-                await self._bot_adapter.send_message(
-                    self._target, OutgoingMessage(segments=segments),
-                    is_group=self._is_group,
-                    reply_to=self._message_id if is_first else None,
-                )
-            elif seg_type == "image":
-                await self._bot_adapter.send_message(
-                    self._target, OutgoingMessage.image(seg["content"]),
-                    is_group=self._is_group,
-                    reply_to=self._message_id if is_first else None,
-                )
-            elif seg_type == "mface":
-                await self._bot_adapter.send_message(
-                    self._target, OutgoingMessage(segments=[OutgoingSegment.mface(
-                        emoji_package_id=seg.get("emoji_package_id", ""),
-                        emoji_id=seg.get("emoji_id", ""),
-                        key=seg.get("key", ""),
-                        summary=seg.get("summary", ""),
-                    )]),
-                    is_group=self._is_group,
-                    reply_to=self._message_id if is_first else None,
-                )
-            elif seg_type == "face":
-                await self._bot_adapter.send_message(
-                    self._target, OutgoingMessage(segments=[OutgoingSegment.face(seg["id"])]),
-                    is_group=self._is_group,
-                    reply_to=self._message_id if is_first else None,
-                )
-        except Exception:
-            logger.exception("协议模式分段发送失败")
+        seg_desc = seg_type
+        if seg_type == "text":
+            segments = []
+            if is_first:
+                segments.append(OutgoingSegment.at(str(self._user_id)))
+                segments.append(OutgoingSegment.text(" "))
+            segments.append(OutgoingSegment.text(seg["content"]))
+            await self._send_with_retry(
+                OutgoingMessage(segments=segments), seg_desc, is_first,
+            )
+        elif seg_type == "image":
+            seg_desc = f"image:{seg.get('content', '')[:30]}"
+            await self._send_with_retry(
+                OutgoingMessage.image(seg["content"]), seg_desc, is_first,
+            )
+        elif seg_type == "mface":
+            seg_desc = f"mface:{seg.get('summary', '')}"
+            await self._send_with_retry(
+                OutgoingMessage(segments=[OutgoingSegment.mface(
+                    emoji_package_id=seg.get("emoji_package_id", ""),
+                    emoji_id=seg.get("emoji_id", ""),
+                    key=seg.get("key", ""),
+                    summary=seg.get("summary", ""),
+                )]),
+                seg_desc, is_first,
+            )
+        elif seg_type == "face":
+            seg_desc = f"face:{seg.get('id', '')}"
+            await self._send_with_retry(
+                OutgoingMessage(segments=[OutgoingSegment.face(seg["id"])]),
+                seg_desc, is_first,
+            )
 
     async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
         from base.bot_protocol import ForwardNode

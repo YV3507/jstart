@@ -22,6 +22,8 @@
     └── utils/media/image_caption/mock.py   ← MockImageCaptionService（测试用）
 """
 
+import base64
+
 import httpx
 
 from base.interfaces import ImageCaptionService
@@ -59,9 +61,10 @@ class BaiduImageCaptionService(ImageCaptionService):
 
             async def _do_caption():
                 request_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                img_base64 = base64.b64encode(image_data).decode("utf-8")
                 request_data = {
                     "access_token": access_token,
-                    "image": image_data,
+                    "image": img_base64,
                     "question": question,
                 }
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -82,7 +85,7 @@ class BaiduImageCaptionService(ImageCaptionService):
                         if error_code in (4, 17, 18, 19):
                             logger.warning(f"百度图像描述配额/限流 ({error_code}): {error_msg}")
                             return None
-                        if error_code == 222300:
+                        if error_code in (222300, 216201):
                             return f"[ERROR:invalid_image] 图片格式/大小不合法: {error_msg}"
                         if error_code == 222301:
                             return f"[ERROR:permission] 接口权限不足: {error_msg}"

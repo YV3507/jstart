@@ -94,6 +94,41 @@ async def is_rate_limited(user_id: int) -> bool:
         return False
 
 
+async def wait_for_capacity(user_id: int) -> None:
+    """
+    等待直到用户有可用配额（阻塞式，不拒绝消息）。
+
+    与 is_rate_limited() 不同，此函数在配额不足时会 async sleep 等待，
+    直到滑动窗口内释放出配额，然后记录时间戳并返回。
+    实现"延迟发送"而非"吞消息"。
+
+    Args:
+        user_id: 用户 ID
+    """
+    cfg = _get_cfg()
+    if not cfg.enable_ratelimit:
+        return
+    if cfg.admin_ratelimit_exemption and user_id in cfg.admin_ids:
+        return
+
+    while True:
+        async with _user_locks[user_id]:
+            now = time.time()
+            window = cfg.ratelimit_window
+            max_req = cfg.ratelimit_max_requests
+            q = _user_limits[user_id]
+            while q and q[0] < now - window:
+                q.popleft()
+            if len(q) < max_req:
+                q.append(now)
+                return
+            # 计算最旧的记录还需多久过期
+            wait = q[0] + window - now
+
+        # 在锁外 sleep，不阻塞其他协程处理该用户的配额检查
+        await asyncio.sleep(max(wait, 0.1))
+
+
 def _clear_user_limits():
     """清理用户级限流计数器"""
     old_users = len(_user_limits)

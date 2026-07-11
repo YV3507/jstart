@@ -129,11 +129,8 @@ async def handle_message(event: MessageEvent, bot: Bot):
 
         logger.debug(f"权限检查通过 user={mask_qq(ctx.user_id)} is_group={ctx.is_group}")
 
-        if not await ctx.check_rate_limit():
-            logger.info(f"用户级限流触发 user={mask_qq(ctx.user_id)}")
-            ctx._cancel_enhance_task()
-            await message_handler.finish(HandlerConfig.from_global().ratelimit_message)
-            return
+        # 等待限流配额（阻塞直到窗口内有可用配额，不吞消息）
+        await ctx.wait_rate_limit()
 
         await ctx.extract_images()
         await ctx.process_images()

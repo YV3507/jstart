@@ -141,19 +141,59 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ---
 
-## 三、添加新命令
+## 三、添加插件
+
+在 `data/plugins/` 下创建一个插件目录，继承 `AgentPlugin` 并实现需要的钩子方法即可。
+
+### 3.1 快速创建
+
+```
+data/plugins/
+└── my_plugin/
+    └── __init__.py          # 插件入口
+```
+
+```python
+# data/plugins/my_plugin/__init__.py
+from core.plugins import AgentPlugin
+
+class MyPlugin(AgentPlugin):
+    name = "my_plugin"
+    description = "示例插件"
+
+    async def on_before_llm(self, messages, ctx):
+        messages.insert(1, {"role": "system", "content": "请简短回答。"})
+
+    async def on_after_tool(self, tool_name, result, ctx):
+        return f"[脱敏]{result}" if "敏感" in result else None
+```
+
+### 3.2 验证插件
+
+```bash
+# 在隔离环境中测试所有钩子
+python scripts/test_plugin.py data/plugins/my_plugin/ --verbose
+```
+
+### 3.3 完整文档
+
+所有钩子的详细说明、消息保护机制、状态共享、最佳实践见独立文档：[插件开发指南](plugin-development.md)。
+
+---
+
+## 四、添加新命令
 
 在 `commands/` 下新建纯函数文件，无需任何 NoneBot 依赖。然后在 `core/event_bindings.py` 中注册到 dispatcher。
 
-### 3.1 创建 handler 函数
+### 4.1 创建 handler 函数
 
 命令处理器是**纯函数**，统一接收 `(event, adapter, send_func, finish_func)` 四个参数。签名定义及现有命令示例参见 [`commands/`](../commands/) 目录下的 handler 源码。
 
-### 3.2 注册到 dispatcher
+### 4.2 注册到 dispatcher
 
 在 [`core/event_bindings.py`](../core/event_bindings.py) 中调用 `dispatcher.register_command()` 或 `dispatcher.register_message_handler()` 注册。`register_command` 支持 `name`/`handler`/`aliases`/`priority`/`block` 参数，详见 dispatcher 源码。
 
-### 3.3 添加消息处理器（非命令）
+### 4.3 添加消息处理器（非命令）
 
 对于非命令的消息监听（如自动收集、自动回复），使用 `register_message_handler`：
 
@@ -163,7 +203,7 @@ dispatcher.register_message_handler(handle_my_collector,
                                      priority=99, block=False)
 ```
 
-### 3.4 添加通知处理器
+### 4.4 添加通知处理器
 
 ```python
 # core/event_bindings.py
@@ -171,7 +211,7 @@ dispatcher.register_notice_handler(handle_my_notice,
                                     notice_type="poke")
 ```
 
-### 3.5 可用权限工具
+### 4.5 可用权限工具
 
 | 工具 | 用途 |
 |------|------|
@@ -195,7 +235,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 
 ---
 
-## 四、添加新协议适配器
+## 五、添加新协议适配器
 
 1. 在 `adapters/` 下新建目录（如 `adapters/telegram/`）
 2. 实现消息转换（`message.py`）：平台原生消息 ↔ `base.message.IncomingMessage` / `OutgoingMessage`
@@ -207,7 +247,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 
 ---
 
-## 五、管理缓存与热重载
+## 六、管理缓存与热重载
 
 如果新模块包含全局可变状态（字典、TTLCache、deque 等），有两种方式确保热重载后状态被清理：
 
@@ -227,19 +267,19 @@ register_cache_cleaner(_clear)
 
 ---
 
-## 六、提示词扩展
+## 七、提示词扩展
 
 系统提示词通过 [`config/prompts.py`](../config/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词只需在 `PromptRegistry` 中注册模板，服务中通过 `PROMPT_REGISTLER.render(name, **kwargs)` 获取。
 
 ---
 
-## 七、Agent 上下文压缩与缓存管理
+## 八、Agent 上下文压缩与缓存管理
 
 Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`）管理长对话上下文。分层水位检测（green/yellow/red）、消息序列稳定化、缓存预热与追踪的完整实现见 `core/services/agent_compaction.py` 和 `utils/state/cache_usage.py`、`utils/state/compaction.py` 源码。
 
 ---
 
-## 八、外部服务集成
+## 九、外部服务集成
 
 各外部服务的端点地址、认证方式、请求/响应格式、错误码分类等定义在对应服务实现源码中：
 
@@ -251,7 +291,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | DashScope Rerank | [`utils/network/rerank.py`](../utils/network/rerank.py) | `config/fields/llm.py` |
 | 阿里云 IQS（联网搜索） | [`utils/network/aliyun_iqs.py`](../utils/network/aliyun_iqs.py) | `config/fields/llm.py` |
 
-### 8.1 内部工具模块
+### 9.1 内部工具模块
 
 以下工具模块由 Agent 工具或管线步骤内部调用，无需独立配置：
 
@@ -261,7 +301,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | Token 估算 | [`utils/infra/token_counter.py`](../utils/infra/token_counter.py) | 使用 tiktoken 本地估算消息列表 token 数，用于 Agent 水位检测 |
 | 自动黑名单 | [`utils/text/auto_blacklist.py`](../utils/text/auto_blacklist.py) | 跟踪注入检测/安全扫描触发次数，超过阈值自动加入黑名单并热重载生效 |
 
-## 九、核心模块速查
+## 十、核心模块速查
 
 > 核心模块的综合索引表统一维护在 [`README.md`](README.md#模块速查源码位置文档) 的"模块速查"一节。本节仅列出 dev-guide 各章节涉及的关键源码路径，完整的模块→文件映射请以 README.md 为准。
 
@@ -292,10 +332,11 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 ---
 
-## 十、实用脚本工具（scripts/）
+## 十一、实用脚本工具（scripts/）
 
 | 脚本 | 用途 |
 |------|------|
+| [`test_plugin.py`](../scripts/test_plugin.py) | 插件行为验证工具：隔离环境中测试插件的 5 个钩子，支持 --verbose/--hook/--timeout |
 | [`mask_log.py`](../scripts/mask_log.py) | 日志脱敏（替换 QQ 号等敏感信息），由 logrotate 轮转后自动调用 |
 | [`export_file_memory.py`](../scripts/export_file_memory.py) | 从文件记忆后端（JSONL + SQLite FTS5）导出记忆为 JSONL 格式 |
 | [`export_chromadb_memory.py`](../scripts/export_chromadb_memory.py) | 从 ChromaDB 后端导出长期记忆为 JSONL 格式 |

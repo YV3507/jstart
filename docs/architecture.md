@@ -421,6 +421,22 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 
 所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](../core/tools/base.py)。`ToolRegistry` 统一管理注册与 OpenAI 格式转换，见 [`base/service_registry.py`](../base/service_registry.py) 中的 `tool_registry`。
 
+### 2.6.1 插件系统（运行时钩子）
+
+Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的情况下，在 `_run_loop` 的 5 个阶段注入自定义逻辑：
+
+| 钩子点 | 触发时机 | 典型用途 |
+|--------|----------|----------|
+| `on_after_compaction` | 上下文压缩完成后 | 修正消息结构、重新注入上下文 |
+| `on_before_llm` | LLM 调用前 | 插入系统提示、注入记忆、过滤内容 |
+| `on_before_tool` | 工具执行前 | 修改工具参数、记录日志 |
+| `on_after_tool` | 工具执行后 | 脱敏/润色工具结果 |
+| `on_before_output` | 最终回复输出前 | 追加来源引用、格式调整 |
+
+插件通过目录发现自动注册（`data/plugins/`，每个插件一个目录），继承 `AgentPlugin` ABC 即可。插件框架位于 [`core/plugins/`](../core/plugins/)（零依赖核心），桥接层为 [`core/services/agent_hook_mixin.py`](../core/services/agent_hook_mixin.py)（安全隔离插件异常/超时）。
+
+详细说明见独立文档：[插件开发指南](plugin-development.md)。
+
 ### 2.7 限流与重试
 
 - **用户级限流**：基于用户 ID 的滑动窗口，内存计数（已注册缓存清理器）。
