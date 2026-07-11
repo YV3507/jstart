@@ -20,9 +20,11 @@ from abc import ABC, abstractmethod
 
 from core.config_view import ContextConfig
 from utils.infra.logger import logger
+from utils.infra.errors import RateLimitExceeded
 from utils.text.text_utils import log_sent_message
 from utils.text.meme_utils import split_meme_segments, resolve_meme_tag, get_container_path
 from utils.text.mermaid_renderer import get_mermaid_image_path, _MERMAID_TAG_RE
+from utils.throttle.throttle import wait_for_send_capacity
 
 if TYPE_CHECKING:
     from base.bot_protocol import BotProtocol
@@ -215,10 +217,23 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
     async def _send_with_retry(
         self, msg: "OutgoingMessage", seg_desc: str, is_first: bool,
     ) -> None:
-        """发送消息段，失败时最多重试 2 次（指数退避）。"""
+        """发送消息段，失败时最多重试 2 次（指数退避）。
+
+        两层保护：
+        1. 发送前等待全局限流配额（预防）— 确保总速率不超 QQ 限制
+        2. 失败后自适应退避（兜底）— 万一被限流，长退避等窗口恢复
+
+        退避策略根据失败原因自适应：
+        - send_message 返回 None（适配器吞异常 = 大概率 QQ 限流 retcode=1200）：
+          长退避 15s → 30s，等 QQ 限流窗口恢复
+        - 网络级异常（超时/断连等）：
+          短退避 2s → 4s，瞬态错误恢复快
+        """
         last_exception = None
         for attempt in range(3):
             try:
+                # 发送前等全局限流配额，防止触发 QQ 服务端频率限制
+                await wait_for_send_capacity()
                 result = await self._bot_adapter.send_message(
                     self._target, msg,
                     is_group=self._is_group,
@@ -226,12 +241,26 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                 )
                 if result is not None:
                     return
-                # result 为 None: 适配器层吞了异常但未发出，按失败处理以触发重试
-                raise RuntimeError(f"send_message returned None (type={seg_desc})")
+                # result 为 None: 适配器层吞了异常但未发出
+                # 已知 OneBot 适配器日志显示为 retcode=1200（QQ 频率限制）
+                raise RateLimitExceeded(
+                    f"send_message returned None (type={seg_desc})"
+                )
+            except RateLimitExceeded as e:
+                last_exception = e
+                if attempt < 2:
+                    # 长退避：适配器层出错，大概率 retcode=1200 限流
+                    wait = min(15.0 * (2 ** attempt), 60.0)  # 15s, 30s
+                    logger.warning(
+                        f"发送段失败 (type={seg_desc}, 第{attempt + 1}次)，"
+                        f"疑似限流，{wait:.0f}秒后重试: {e}"
+                    )
+                    await asyncio.sleep(wait)
             except Exception as e:
                 last_exception = e
                 if attempt < 2:
-                    wait = min(2.0 * (2 ** attempt), 15.0)
+                    # 短退避：网络瞬态错误（超时/断连等），恢复快
+                    wait = min(2.0 * (2 ** attempt), 15.0)  # 2s, 4s
                     logger.warning(
                         f"发送段失败 (type={seg_desc}, 第{attempt + 1}次)，"
                         f"{wait:.0f}秒后重试: {e}"

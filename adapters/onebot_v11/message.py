@@ -121,11 +121,11 @@ def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
     elif seg.type == "image":
         return OneBotMessageSegment.image(seg.data.get("file", ""))
     elif seg.type == "at":
-        return OneBotMessageSegment.at(seg.data.get("qq", "0"))
+        return OneBotMessageSegment.at(int(seg.data.get("qq", "0")))
     elif seg.type == "reply":
-        return OneBotMessageSegment.reply(seg.data.get("id", "0"))
+        return OneBotMessageSegment.reply(int(seg.data.get("id", "0")))
     elif seg.type == "face":
-        return OneBotMessageSegment.face(seg.data.get("id", "0"))
+        return OneBotMessageSegment.face(int(seg.data.get("id", "0")))
     elif seg.type == "music":
         return OneBotMessageSegment.music(
             seg.data.get("type", ""),
@@ -144,10 +144,10 @@ def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
             "emoji_id": seg.data.get("emoji_id", ""),
             "key": seg.data.get("key", ""),
             "summary": seg.data.get("summary", ""),
-        })
+        })  # type: ignore[call-arg]
     else:
         # 兜底 fallthrough：不支持的段类型直接透传，保留原始数据
-        return OneBotMessageSegment(seg.type, seg.data)
+        return OneBotMessageSegment(seg.type, seg.data)  # type: ignore[call-arg]
 
 
 def outgoing_to_onebot(message: OutgoingMessage) -> OneBotMessage:
@@ -182,7 +182,7 @@ def forward_nodes_to_onebot(nodes: List[ForwardNode]) -> List[dict]:
             "type": "node",
             "data": {
                 "name": node.name,
-                "uin": node.uin,
+                "uin": int(node.uin) if node.uin else 0,
                 "content": content,
             },
         })

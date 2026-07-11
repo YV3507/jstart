@@ -32,6 +32,7 @@ from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 
 from base.bot_protocol import BotProtocol, BotSelf, ForwardNode
 from base.message import OutgoingMessage, OutgoingSegment, IncomingMessage, MessageId
+from utils.infra.logger import logger
 from .message import outgoing_to_onebot, incoming_from_onebot, forward_nodes_to_onebot
 
 
@@ -123,7 +124,8 @@ class OneBotBotAdapter:
                     message=onebot_msg,
                 )
             return result.get("message_id", 0)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"OneBot 消息发送失败 (target={target}, is_group={is_group}): {e}")
             return None
 
     async def send_forward(
@@ -207,7 +209,7 @@ class OneBotBotAdapter:
 
                 nodes.append(ForwardNode(
                     name=msg.get("sender_name", ""),
-                    uin=str(msg.get("sender_id", "")),
+                    uin=str(msg.get("sender_id", "0")),
                     content=outgoing,
                 ))
             return nodes

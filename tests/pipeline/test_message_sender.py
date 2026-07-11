@@ -123,6 +123,14 @@ _MOCK_CTX_CFG_FORWARD = ContextConfig(
 
 from pipeline.message_sender import MessageSender
 
+# 替换全局发送限流器为无操作函数，避免每个发送前阻塞 10 秒导致总超时
+# 注意：必须使用普通 async 函数而非 AsyncMock，否则 conftest 的 _clean_nonebot_cache
+# 会在每个测试前扫描到模块 vars 中的 Mock 类型值，将 pipeline.message_sender 从
+# sys.modules 中驱逐，导致 @patch("pipeline.message_sender.*") 无法作用于真实模块。
+import pipeline.message_sender as _pms_mod
+async def _noop_wait_for_send_capacity(): pass
+_pms_mod.wait_for_send_capacity = _noop_wait_for_send_capacity
+
 
 def _make_sender():
     bot_adapter = MagicMock()
@@ -150,8 +158,14 @@ class TestMessageSenderConstruction(unittest.TestCase):
             target_id="111", is_group=True, nickname="测试机器人",
             bot_adapter=bot_adapter, message_id=999,
         )
-        from pipeline.message_sender import _ProtocolSendStrategy
-        self.assertIsInstance(sender._strategy, _ProtocolSendStrategy)
+        # 注意：conftest.py 的 _clean_nonebot_cache 自动 fixture 会在每个测试前
+        # 将 pipeline.message_sender 从 sys.modules 驱逐（因为模块属性中包含
+        # AsyncMock），因此不能通过重新 import 或 sys.modules 获取类引用。
+        # 改用类名断言验证策略类型。
+        self.assertEqual(
+            type(sender._strategy).__name__, "_ProtocolSendStrategy",
+            "from_base 应构造 _ProtocolSendStrategy 策略",
+        )
 
 
 class TestSendReplyParsing(unittest.IsolatedAsyncioTestCase):
@@ -233,6 +247,13 @@ class TestSendReplyWithMeme(unittest.IsolatedAsyncioTestCase):
 
 class TestSendReplyForward(unittest.IsolatedAsyncioTestCase):
 
+    def setUp(self):
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
+
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_forward_sent_for_long_text(self, mock_log, mock_cfg):
@@ -270,6 +291,13 @@ class TestSendReplyForward(unittest.IsolatedAsyncioTestCase):
 class TestSendSegments(unittest.IsolatedAsyncioTestCase):
     """测试分段发送的细节逻辑"""
 
+    def setUp(self):
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
+
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_adjacent_text_segments_merged(self, mock_log, mock_cfg):
@@ -303,6 +331,13 @@ class TestSendSegments(unittest.IsolatedAsyncioTestCase):
 class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
     """测试边界情况"""
 
+    def setUp(self):
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
+
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_newlines_handled_in_text(self, mock_log, mock_cfg):
@@ -333,6 +368,14 @@ class TestSendReplyEdgeCases(unittest.IsolatedAsyncioTestCase):
 class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
     """测试 mface/表情段发送失败时跳过当前段，继续发送后续内容。"""
 
+    def setUp(self):
+        """Mock asyncio.sleep 使退避延迟瞬发，避免测试卡住。"""
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
+
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_does_not_block_subsequent_segments(self, mock_log, mock_cfg):
@@ -340,9 +383,9 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        # mface: 第1次失败, 第2次成功; text: 第1次成功
+        # mface: 第1次失败, 第2次成功(非None); text: 第1次成功(非None)
         bot_adapter.send_message.side_effect = [
-            Exception("mface 参数无效"), None, None,
+            Exception("mface 参数无效"), "1", "1",
         ]
 
         # 两个段：[mface], [text]
@@ -385,9 +428,9 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        # face: 第1次失败, 第2次成功; text: 第1次成功
+        # face: 第1次失败, 第2次成功(非None); text: 第1次成功(非None)
         bot_adapter.send_message.side_effect = [
-            Exception("face id 无效"), None, None,
+            Exception("face id 无效"), "1", "1",
         ]
 
         resolved = [
@@ -407,9 +450,9 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        # image: 第1次失败, 第2次成功; text: 第1次成功
+        # image: 第1次失败, 第2次成功(非None); text: 第1次成功(非None)
         bot_adapter.send_message.side_effect = [
-            Exception("图片上传失败"), None, None,
+            Exception("图片上传失败"), "1", "1",
         ]
 
         resolved = [
@@ -446,6 +489,14 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
 
 class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
     """测试 Mermaid 图片发送（file:// URI + 容器路径映射）"""
+
+    def setUp(self):
+        """Mock asyncio.sleep 使退避延迟瞬发，避免测试卡住。"""
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
 
     @patch("pipeline.message_sender.get_mermaid_image_path")
     @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)

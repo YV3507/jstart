@@ -140,6 +140,51 @@ def _clear_user_limits():
 register_cache_cleaner(_clear_user_limits)
 
 
+# ==================== 全局消息发送限流 ====================
+
+_send_requests: deque = deque()
+_send_lock: asyncio.Lock = asyncio.Lock()
+
+# 默认限流：每 10 秒最多 1 条（6 条/分钟）
+# 防止触发 QQ 服务端频率限制 (retcode=1200, result=-13100)
+# QQ NT 架构的限流通常在 5~10 条/分钟，取 6 条/分钟为保守值
+SEND_RATE_WINDOW = 10.0
+SEND_RATE_MAX = 1
+
+
+async def wait_for_send_capacity() -> None:
+    """
+    等待直到有消息发送配额可用（阻塞式）。
+
+    全局发送限流，确保向 QQ/OneBot 服务端的发送速率不超过其频率限制。
+    在每次 bot_adapter.send_message() 前调用，防止 retcode=1200。
+
+    使用滑动窗口算法：
+    - 窗口内已有 SEND_RATE_MAX 条记录 → 等待最旧记录过期
+    - 窗口内不足 SEND_RATE_MAX 条 → 立即返回
+    """
+    while True:
+        async with _send_lock:
+            now = time.time()
+            while _send_requests and _send_requests[0] < now - SEND_RATE_WINDOW:
+                _send_requests.popleft()
+            if len(_send_requests) < SEND_RATE_MAX:
+                _send_requests.append(now)
+                return
+            wait = _send_requests[0] + SEND_RATE_WINDOW - now
+        await asyncio.sleep(max(wait, 0.1))
+
+
+def _clear_send_requests():
+    """清理全局发送限流计数器"""
+    old_count = len(_send_requests)
+    _send_requests.clear()
+    logger.debug(f"已清理全局发送限流计数器，清除了 {old_count} 条记录")
+
+
+register_cache_cleaner(_clear_send_requests)
+
+
 # ==================== 限流状态访问函数（供测试/外部使用） ====================
 
 
