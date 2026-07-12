@@ -231,6 +231,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
             except json.JSONDecodeError:
                 pass
             logger.warning("PII_CUSTOM_PATTERNS 环境变量格式错误，应为 JSON 数组")
+            return []
 
     @field_validator('private_chat_list_mode', mode='before')
     @classmethod

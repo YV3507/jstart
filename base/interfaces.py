@@ -309,6 +309,17 @@ class MemeService(Protocol):
         """
         ...
 
+    async def get_meme_id_by_path(self, file_path: str) -> Optional[int]:
+        """根据文件路径获取表情包 ID。
+
+        Args:
+            file_path: 表情包文件路径
+
+        Returns:
+            表情包 ID，未找到时返回 None
+        """
+        ...
+
     async def get_meme_info(self, meme_id: int) -> Optional[dict]:
         """获取表情包详情。
 

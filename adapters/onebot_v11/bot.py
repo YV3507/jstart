@@ -193,10 +193,31 @@ class OneBotBotAdapter:
             转发节点列表，每个节点包含发送者昵称、QQ 号和消息内容。失败时返回 None。
         """
         try:
-            data = await self._bot.get_forward_msg(message_id=int(message_id))  # type: ignore[call-arg]
-            messages = data.get("messages", [])
+            # OneBot v11 标准参数名为 id(str)，类型桩声明 id: str
+            data = await self._bot.get_forward_msg(id=str(message_id))
+            # NapCat 兼容：字段名差异（标准 "message" vs NapCat "messages"/"content"）
+            raw_list = (
+                data.get("message")
+                or data.get("messages")
+                or data.get("content")
+                or []
+            )
             nodes = []
-            for msg in messages:
+            for msg in raw_list:
+                # NapCat 兼容：发送者字段差异
+                # 标准 OneBot v11：sender.nickname / sender.user_id
+                # NapCat 扩展格式：sender_name / sender_id（扁平字段）
+                sender = msg.get("sender") or {}
+                name = (
+                    msg.get("sender_name")
+                    or sender.get("nickname")
+                    or ""
+                )
+                uin = str(
+                    msg.get("sender_id")
+                    or sender.get("user_id")
+                    or "0"
+                )
                 content = msg.get("content")
                 if isinstance(content, OneBotMessage):
                     outgoing = OutgoingMessage(
@@ -208,8 +229,8 @@ class OneBotBotAdapter:
                     outgoing = OutgoingMessage.text(str(content) if content else "")
 
                 nodes.append(ForwardNode(
-                    name=msg.get("sender_name", ""),
-                    uin=str(msg.get("sender_id", "0")),
+                    name=name,
+                    uin=uin,
                     content=outgoing,
                 ))
             return nodes

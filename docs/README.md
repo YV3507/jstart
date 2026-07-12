@@ -34,6 +34,7 @@
 |------|----------|------|
 | **协议抽象层** | [`base/`](../base/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) |
 | **OneBot V11 适配器** | [`adapters/onebot_v11/`](../adapters/onebot_v11/) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
+| **NapCat 兼容层** | [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **微信适配器** | [`adapters/wechat/`](../adapters/wechat/) | [quick-start.md#11-微信适配器配置](quick-start.md#11-微信适配器配置) |
 | **应用生命周期** | [`core/application.py`](../core/application.py) | [architecture.md#二后端架构](architecture.md#二后端架构) |
 | **NoneBot 绑定薄层** | [`core/event_bindings.py`](../core/event_bindings.py) | [dev-guide.md#三添加新命令](dev-guide.md#三添加新命令) |
@@ -49,6 +50,7 @@
 | **OCR 服务** | [`core/services/ocr.py`](../core/services/ocr.py) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |
 | **表情包服务** | [`core/services/meme.py`](../core/services/meme.py) | [architecture.md#42-表情包-sqlite](architecture.md#42-表情包-sqlite) |
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
+| **自定义图像描述** | [`utils/media/image_caption/custom.py`](../utils/media/image_caption/custom.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **消息管线编排** | [`pipeline/message_context.py`](../pipeline/message_context.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线数据容器** | [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
@@ -58,9 +60,11 @@
 | **短期上下文管理** | [`pipeline/manager.py`](../pipeline/manager.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **上下文安全扫描** | [`pipeline/security.py`](../pipeline/security.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **命令模块** | [`commands/`](../commands/) | [commands.md](commands.md) |
+| **命令纯函数核心** | [`commands/actions_base.py`](../commands/actions_base.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
 | **事件处理器** | [`handlers/`](../handlers/) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **消息去重** | [`utils/state/message_dedup.py`](../utils/state/message_dedup.py) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **记忆后端** | [`memory/`](../memory/) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
+| **记忆摘要工具** | [`memory/summary_utils.py`](../memory/summary_utils.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **基础设施** | [`utils/infra/`](../utils/infra/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) / [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **状态管理** | [`utils/state/`](../utils/state/) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **网络工具** | [`utils/network/`](../utils/network/) | [dev-guide.md#八外部服务集成](dev-guide.md#八外部服务集成) |

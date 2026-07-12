@@ -43,15 +43,20 @@ class ForwardNode:
     """合并转发消息节点。
 
     表示合并转发消息中的一条子消息。
+    支持两种模式：
+      1. 自定义节点：设置 name + uin + content
+      2. 引用节点：仅设置 ref_id（引用已有消息）
 
     Attributes:
-        name: 发送者显示名称
-        uin: 发送者 ID
-        content: 消息内容
+        name: 发送者显示名称（自定义节点）
+        uin: 发送者 ID（自定义节点）
+        content: 消息内容（自定义节点）
+        ref_id: 引用的已有消息 ID（引用节点，与前三者互斥）
     """
-    name: str
-    uin: str
-    content: OutgoingMessage
+    name: str = ""
+    uin: str = ""
+    content: OutgoingMessage = field(default_factory=lambda: OutgoingMessage(segments=[]))
+    ref_id: Optional[str] = None
 
 
 @runtime_checkable

@@ -1,0 +1,65 @@
+# config/fields/wechat.py
+# =============================================================================
+# 微信桥接（WeChat Bridge）
+#
+# 注意：微信桥接配置仅在 wechat_enable=true 时生效。
+# 修改 wechat_enable 需要重启进程才能生效。
+# wechat_fake_qq_base 建议使用 800000000 开始号段，避免与真实 QQ 号冲突。
+# 映射后的伪 QQ 号需加入 ALLOWED_FRIEND_IDS 中才能被机器人响应。
+# =============================================================================
+
+WECHAT_ENABLE = False
+"""是否启用微信桥接服务。修改此值需要重启进程。"""
+
+WECHAT_ALLOW_USERS = ""
+"""
+微信用户白名单（逗号分隔的用户 ID 字符串）。
+示例: "user_abc123,user_def456"
+为空则允许所有微信用户使用机器人。
+"""
+
+WECHAT_RATE_LIMIT = 10
+"""微信消息发送频率限制（每分钟最多 N 条）。设为 0 或负数则不限速。"""
+
+WECHAT_FAKE_QQ_BASE = 800000000
+"""
+伪 QQ 号段基址。
+
+每个微信用户的 user_id 会被映射为 {wechat_fake_qq_base} + hash_offset(0~99999)。
+映射后的伪 QQ 号需加入项目配置 ALLOWED_FRIEND_IDS 中才能被机器人响应。
+建议使用 800000000 开始的号段，避免与真实 QQ 号冲突。
+"""
+
+WECHAT_DEGRADE_MODE = "normal"
+"""
+降级模式，控制回复内容的丰富程度：
+  "normal"    : 完整功能（文本 + 表情包文本标签）
+  "text_only" : 强制纯文本（CQ 码全部替换为文字描述）
+"""
+
+WECHAT_MEME_DB_PATH = ""
+"""
+主项目表情包数据库路径（可选）。
+
+默认使用主项目 data/memes/memes.db，通常无需修改。
+设置后用于将微信图片哈希映射为标签。
+"""
+
+WECHAT_HEARTBEAT_INTERVAL = 79200
+"""
+心跳间隔（秒），默认 79200（22 小时）。
+
+微信 iLink 连接若 24 小时无活动会自动断开，因此需在此前主动发送保活消息。
+设为 0 则禁用心跳保活机制。
+"""
+
+WECHAT_HEARTBEAT_MESSAGE = ".keepalive"
+"""心跳保活消息内容。使用极短、不打扰用户的文本。"""
+
+WECHAT_MAX_NO_REPLY_HEARTBEATS = 3
+"""
+连续无回复最大心跳次数。
+
+连续保活 N 次无回复后，标记用户为"被动模式"，不再主动发送。
+避免机器人对已删除/不活跃的微信用户持续发送消息。
+"""

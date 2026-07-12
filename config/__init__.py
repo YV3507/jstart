@@ -1,33 +1,84 @@
-# config/__init__.py
 """
 Jstart 全局默认配置文件
 所有运行参数均在此定义，可通过同级 `.env` 文件或 WebUI 进行覆盖。
 
-配置分组一览：
- 1. 服务基础配置           — config/fields/core.py
- 2. 容器路径映射           — config/fields/core.py
- 3. 管理员与白名单         — config/fields/core.py
- 4. 关键词触发             — config/fields/core.py
- 5. OneBot 适配器          — config/fields/core.py
- 6. LLM 连接与模型         — config/fields/llm.py
- 7. 消息处理               — config/fields/message.py
- 8. 短期上下文             — config/fields/message.py
- 9. OCR 配置               — config/fields/llm.py
-10. 内容审核与 PII         — config/fields/message.py
-11. 智能路由与注入检测     — config/fields/llm.py
-12. 长期记忆与 RAG         — config/fields/memory.py
-13. 上下文安全扫描         — config/fields/message.py
-14. 互动与表情             — config/fields/message.py
-15. 限流策略               — config/fields/message.py
-16. Agent 与工具           — config/fields/llm.py
-17. 图像描述与并发         — config/fields/llm.py
-18. 其他                   — config/fields/core.py
-19. WebUI 配置             — config/fields/webui.py
-20. 微信桥接               — config/fields/core.py
+配置分组一览（按业务域组织，与 WebUI CONFIG_SECTIONS 对齐）：
+
+config/fields/core.py
+  服务基础配置         — host, port, log_level, log_format, command_start
+  容器路径映射         — container_host_home_map
+  OneBot 适配器        — one_bot_api_base, onebot_access_token, onebot_secret, one_bot_adapter_mode
+  其他                 — max_message_length
+
+config/fields/access.py
+  管理员与白名单       — admin_ids, admin_ratelimit_exemption, allowed_group_ids,
+                         allowed_friend_ids, private_chat_list_mode, blacklist_user_ids
+  关键词触发           — keyword_list, keyword_match_mode, keyword_at_priority
+
+config/fields/llm.py
+  LLM 连接与模型       — llm_api_key, llm_api_base, llm_model, llm_timeout, ...
+  Mermaid 图表渲染     — enable_mermaid_render, mermaid_render_service, ...
+  系统提示词           — system_prompt, deepseek_reasoner_model
+  缓存监控             — cache_hit_rate_threshold, cache_hit_streak_limit, ...
+
+config/fields/message.py
+  消息处理             — forward_threshold, message_dedup_ttl, parse_cache_ttl, ...
+  短期上下文           — context_max_turns, context_expire_time, ...
+  短期摘要             — short_term_memory_summary_threshold, ...
+  热迁移评分           — hot_migration_personal_kw, ...
+
+config/fields/vision.py
+  OCR 配置             — baidu_ocr_api_key, baidu_ocr_secret_key, ...
+  图像描述与并发       — image_caption_provider, aliyun_image_caption_*, ...
+
+config/fields/security.py
+  内容审核             — baidu_audit_api_key, content_blacklist, ...
+  智能路由与注入检测   — enable_adaptive_routing, routing_*, ...
+  上下文安全扫描       — enable_context_security_scan, ...
+  自动黑名单           — enable_auto_blacklist, ...
+
+config/fields/memory.py
+  长期记忆与 RAG       — enable_long_term_memory, memory_backend, ...
+  嵌入模型             — dashscope_embedding_model, ...
+  ChromaDB 配置        — chromadb_host, chromadb_port, ...
+  文件记忆存储         — file_memory_log_dir, file_memory_db_path, ...
+  检索与重排序         — rag_simple_top_k, rerank_api_key, ...
+
+config/fields/interaction.py
+  互动（戳一戳）       — poke_response_enable, poke_response_mode, ...
+  表情包               — enable_auto_collect_meme, meme_storage_path, ...
+
+config/fields/ratelimit.py
+  用户级限流           — enable_ratelimit, ratelimit_window, ...
+  全局限流             — global_ratelimit_enable, global_ratelimit_window, ...
+
+config/fields/agent.py
+  Agent 配置           — enable_agent, agent_max_iterations, ...
+  上下文水位管理       — water_level_green_ratio, context_window_size, ...
+  自动压缩             — auto_compact_pct, compaction_*, ...
+  工具结果卸载         — default_max_result_chars, ...
+  插件系统             — enable_plugin_system, plugin_external_dir, ...
+  联网搜索             — web_search_api_type, brave_search_api_key, ...
+  工具独立开关         — enable_search_memory, enable_fetch_url, ...
+
+config/fields/webui.py
+  WebUI 管理           — webui_enabled, webui_mount_path, webui_secret_key, ...
+
+config/fields/wechat.py
+  微信桥接             — wechat_enable, wechat_fake_qq_base, ...
+  心跳保活             — wechat_heartbeat_interval, ...
+  表情包映射           — wechat_meme_db_path
 """
 
 from config.fields.core import *
+from config.fields.access import *
 from config.fields.llm import *
-from config.fields.memory import *
 from config.fields.message import *
+from config.fields.vision import *
+from config.fields.security import *
+from config.fields.memory import *
+from config.fields.interaction import *
+from config.fields.ratelimit import *
+from config.fields.agent import *
 from config.fields.webui import *
+from config.fields.wechat import *

@@ -315,7 +315,7 @@ async def some_step(ctx: MessageContext):
 - **`ConfigViewBase`** (`base/config_view_base.py`): 基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
 - **`Configurable` 混入类** (`base/configurable.py`): 提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
-ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
+ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
 
 | 类名 | 使用层 |
 |------|--------|
@@ -337,6 +337,8 @@ ConfigView 类清单（19 个，定义在 `base/config_views/service_configs.py`
 | `WebUIConfig` | `webui/` |
 | `NetworkConfig` | `utils/throttle/`, `utils/network/`, `utils/media/` |
 | `WeChatConfig` | `handlers/wechat_bridge.py` |
+| `OneBotConfig` | `adapters/onebot_v11/`（OneBot V11 适配器专属配置） |
+| `PluginConfig` | `core/plugins/`（插件系统配置） |
 | `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_memory.py` | `log_level`, `log_format`（支持 `text` / `json`）
 
 关键设计原则：
@@ -510,6 +512,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `file_personality.py` | 人格文件生成 + 实体关系图谱提取 mixin |
 | `file_maintenance.py` | 摘要循环 / 备份 / SQLite 维护 mixin |
 | `file_admin.py` | 管理接口 mixin（WebUI CRUD + 导出） |
+| `summary_utils.py` | 摘要生成与查询改写纯工具函数（与基类分离，依赖 LLM 服务） |
 
 记忆系统的三大核心流程——对话时写入、检索读取、后台维护——由不同的模块协作完成：
 

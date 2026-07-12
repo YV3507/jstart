@@ -216,7 +216,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 | 工具 | 用途 |
 |------|------|
 | `check_admin(user_id, send_func=None) → bool` | 检查是否为管理员 |
-| `check_whitelist(user_id, group_id, is_group, send_func=None) → bool` | 检查白名单/黑名单（支持 `require_group`、`require_friend` 细粒度控制）|
+| `check_whitelist(user_id, group_id, is_group, send_func=None) → bool` | 检查白名单/黑名单：群聊检查 `allowed_group_ids`，私聊由 `private_chat_list_mode` 决定（`whitelist`/`blacklist`）|
 
 **私聊名单模式**（`private_chat_list_mode`）的行为详见[命令参考 - 权限机制](commands.md#三权限机制)。
 

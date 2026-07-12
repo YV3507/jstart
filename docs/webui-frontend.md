@@ -82,8 +82,25 @@ npm run build  # 生产构建（输出到 dist/）
 webui-frontend/src/
 ├── App.tsx               # 路由 + Ant Design 主题
 ├── types/index.ts        # TypeScript 类型定义
-├── utils/                # request.ts, format.ts, logParser.ts
+├── utils/                # request.ts, format.ts, logParser.ts, stringify.ts
 ├── hooks/                # useStatus (轮询), useTableHeight (自适应)
-├── services/             # API 服务层 (auth, config, meme, memory 等)
-├── components/           # 通用组件 (AppLayout, ProtectedRoute 等)
+├── services/             # API 服务层 (auth, config, meme, memory, status, wechat, connectionTest 等)
+├── components/           # 通用组件
+│   ├── AppLayout.tsx     # 应用布局
+│   ├── ProtectedRoute.tsx# JWT 路由守卫
+│   ├── Hitokoto.tsx      # 仪表盘一言展示
+│   ├── TestPanelLayout.tsx # 连接测试面板布局
+│   └── common/           # 通用业务组件
+│       ├── GenericResultCard.tsx  # 测试结果通用卡片
+│       ├── MemoryRankWeights.tsx  # 记忆评分权重滑块
+│       └── RoleBonusSlider.tsx    # 角色加成滑块
 └── pages/                # 页面组件 (Login, Dashboard, MemeManage, Settings 等)
+    ├── ConnectionTest/   # 连接测试页（含 LLM/Embedding/Rerank/IQS/代理/百度子面板）
+    ├── Dashboard/        # 仪表盘
+    ├── ExpressionManage/ # 表情映射管理
+    ├── Login/            # 登录
+    ├── Logs/             # 实时日志
+    ├── MemeManage/       # 表情包管理
+    ├── MemoryManage/     # 记忆管理
+    ├── Settings/         # 系统配置（后端驱动渲染）
+    └── WeChatManage/     # 微信管理

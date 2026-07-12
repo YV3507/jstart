@@ -28,6 +28,7 @@
 
 from pathlib import Path
 from typing import Dict, Any, List, Tuple, Callable
+import asyncio
 
 from core.config_view import (
     OCRServiceConfig,
@@ -279,7 +280,7 @@ async def reload_services_transactional() -> Dict[str, Any]:
         if close_method is None:
             continue
         try:
-            if callable(getattr(close_method, '__await__', None)):
+            if asyncio.iscoroutinefunction(close_method):
                 await close_method()
             else:
                 close_method()

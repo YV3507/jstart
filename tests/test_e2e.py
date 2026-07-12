@@ -167,7 +167,8 @@ class TestAdapterMessageRoundtrip(unittest.TestCase):
         result = forward_nodes_to_onebot(nodes)
         self.assertEqual(len(result), 2)
         self.assertEqual(result[0]["type"], "node")
-        self.assertEqual(result[0]["data"]["name"], "User1")
+        self.assertEqual(result[0]["data"]["nickname"], "User1")
+        self.assertEqual(result[0]["data"]["user_id"], "111")
         self.assertEqual(len(result[0]["data"]["content"]), 1)
 
 

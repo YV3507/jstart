@@ -46,7 +46,7 @@ def get_cpu_info():
                     if "model name" in line:
                         model = line.split(":")[1].strip()
                         break
-        except:
+        except Exception:
             pass
         if model == "Unknown":
             model = platform.processor() or "Unknown"
@@ -64,7 +64,7 @@ def get_cpu_info():
             "max_freq_mhz": max_freq,
             "current_freq_mhz": current_freq,
         }
-    except:
+    except Exception:
         return {"model": "Unknown", "cores": 0, "physical_cores": 0, "max_freq_mhz": None, "current_freq_mhz": None}
 
 
@@ -136,7 +136,7 @@ async def get_status(
     if memory_service:
         try:
             mem_stats = await memory_service.get_stats()
-        except:
+        except Exception:
             pass
 
     # 系统资源

@@ -18,6 +18,17 @@
 from base.config_view_base import ConfigViewBase
 
 
+class OneBotConfig(ConfigViewBase):
+    """OneBot 适配器配置视图。
+
+    用于 adapters/onebot_v11/ 下的消息模型转换和 Bot 适配，
+    控制适配器运行模式（standard / napcat）及其行为差异。
+    """
+    _FIELD_NAMES = [
+        "one_bot_adapter_mode",
+    ]
+
+
 class EntryConfig(ConfigViewBase):
     """入口配置视图。
 
@@ -100,6 +111,12 @@ class ContextManagerConfig(ConfigViewBase):
         "short_term_memory_summary_temperature",
         "short_term_memory_summary_prompt",
         "agent_history_max_msgs",
+        # 热迁移评分
+        "hot_migration_personal_kw",
+        "hot_migration_opinion_kw",
+        "hot_migration_fact_kw",
+        "hot_migration_greeting_signals",
+        "hot_migration_score_threshold",
     ]
 
 

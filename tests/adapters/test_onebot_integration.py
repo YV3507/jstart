@@ -242,6 +242,254 @@ class TestOneBotMessageConversion(unittest.TestCase):
         result = outgoing_to_onebot(msg)
         self.assertIsNotNone(result)
 
+    def test_outgoing_to_onebot_music_custom_with_content(self):
+        """自定义音乐 with content（标准 OneBot v11 字段名）"""
+        from base.message import OutgoingMessage, OutgoingSegment
+        from adapters.onebot_v11.message import outgoing_to_onebot
+
+        msg = OutgoingMessage(segments=[OutgoingSegment(
+            type="music",
+            data={"type": "custom", "url": "https://example.com", "audio": "https://example.com/audio.mp3",
+                  "title": "Test Song", "content": "Test Artist"},
+        )])
+        result = outgoing_to_onebot(msg)
+        seg = result[0]
+        self.assertEqual(seg.type, "music")
+        self.assertEqual(seg.data["type"], "custom")
+        self.assertEqual(seg.data.get("content"), "Test Artist")
+
+    def test_outgoing_to_onebot_music_custom_with_singer(self):
+        """自定义音乐 with singer（NapCat 规范字段名）"""
+        from base.message import OutgoingMessage, OutgoingSegment
+        from adapters.onebot_v11.message import outgoing_to_onebot
+
+        msg = OutgoingMessage(segments=[OutgoingSegment(
+            type="music",
+            data={"type": "custom", "url": "https://example.com", "audio": "https://example.com/audio.mp3",
+                  "title": "Test Song", "singer": "NapCat Artist"},
+        )])
+        result = outgoing_to_onebot(msg)
+        seg = result[0]
+        self.assertEqual(seg.type, "music")
+        self.assertEqual(seg.data["type"], "custom")
+        # singer 应映射到 content 字段
+        self.assertEqual(seg.data.get("content"), "NapCat Artist")
+
+    def test_outgoing_to_onebot_music_custom_content_preferred_over_singer(self):
+        """content 优先于 singer"""
+        from base.message import OutgoingMessage, OutgoingSegment
+        from adapters.onebot_v11.message import outgoing_to_onebot
+
+        msg = OutgoingMessage(segments=[OutgoingSegment(
+            type="music",
+            data={"type": "custom", "url": "https://example.com", "audio": "https://example.com/audio.mp3",
+                  "title": "Test Song", "content": "Standard Artist", "singer": "NapCat Artist"},
+        )])
+        result = outgoing_to_onebot(msg)
+        seg = result[0]
+        self.assertEqual(seg.data.get("content"), "Standard Artist")
+
+
+# ════════════════════════════════════════════════════════════
+# NapCat 差异隔离层测试
+# ════════════════════════════════════════════════════════════
+
+class TestNapCatCompat(unittest.TestCase):
+    """测试 NapCat 模式下的消息段兼容处理
+
+    覆盖 napcat_compat.apply_napcat_segment_fallback 的行为：
+      - share/location → 被替换为文本描述
+      - markdown → 仅记录警告
+      - 不受影响的段 → 不做替换
+    """
+
+    def setUp(self):
+        try:
+            from nonebot.adapters.onebot.v11 import MessageSegment, Message
+        except ImportError:
+            raise unittest.SkipTest("需要 nonebot-adapters-onebot 包")
+        self.MSG_SEG = MessageSegment
+        self.MSG = Message
+
+    def _mock_napcat_mode(self, enabled: bool):
+        """辅助方法：mock _is_napcat_mode 的返回值"""
+        patcher = patch(
+            "adapters.onebot_v11.napcat_compat._is_napcat_mode",
+            return_value=enabled,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # ── NapCat 模式下的行为 ──
+
+    def test_share_replaced_in_napcat_mode(self):
+        """NapCat 模式下 share 段被替换为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertIn("测试", result.data.get("text", ""))
+        self.assertIn("https://example.com", result.data.get("text", ""))
+
+    def test_location_replaced_in_napcat_mode(self):
+        """NapCat 模式下 location 段被替换为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="location", data={"lat": "39.9", "lon": "116.4", "title": "北京"})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertIn("北京", result.data.get("text", ""))
+        self.assertIn("39.9", result.data.get("text", ""))
+
+    def test_markdown_replaced_in_napcat_mode(self):
+        """NapCat 模式下 markdown 段被替换为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="markdown", data={"data": "# Hello"})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertIn("Markdown", result.data.get("text", ""))
+        self.assertIn("# Hello", result.data.get("text", ""))
+
+    def test_text_unaffected_in_napcat_mode(self):
+        """NapCat 模式下 text 段不受影响"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="text", data={"text": "Hello"})
+        result = apply_napcat_segment_fallback(seg)
+
+        self.assertIsNone(result, "text 段不应受影响")
+
+    def test_image_unaffected_in_napcat_mode(self):
+        """NapCat 模式下 image 段不受影响"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="image", data={"file": "test.jpg"})
+        result = apply_napcat_segment_fallback(seg)
+
+        self.assertIsNone(result, "image 段不应受影响")
+
+    # ── 标准模式下的行为 ──
+
+    def test_share_not_replaced_in_standard_mode(self):
+        """标准模式下 share 段不被替换"""
+        self._mock_napcat_mode(False)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"})
+        result = apply_napcat_segment_fallback(seg)
+
+        self.assertIsNone(result, "标准模式下任何段都不应被替换")
+
+    def test_location_not_replaced_in_standard_mode(self):
+        """标准模式下 location 段不被替换"""
+        self._mock_napcat_mode(False)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="location", data={"lat": "39.9", "lon": "116.4"})
+        result = apply_napcat_segment_fallback(seg)
+
+        self.assertIsNone(result, "标准模式下任何段都不应被替换")
+
+    # ── shake 段 ──
+
+    def test_shake_replaced_in_napcat_mode(self):
+        """NapCat 模式下 shake 段被替换为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="shake", data={})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertIn("窗口抖动", result.data.get("text", ""))
+
+    # ── lightapp 段 ──
+
+    def test_lightapp_replaced_in_napcat_mode(self):
+        """NapCat 模式下 lightapp 段被替换为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="lightapp", data={"title": "每日新闻"})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertIn("小程序卡片", result.data.get("text", ""))
+        self.assertIn("每日新闻", result.data.get("text", ""))
+
+    def test_lightapp_without_title_in_napcat_mode(self):
+        """NapCat 模式下 lightapp 段（无标题）被替换为通用文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingSegment
+        from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+
+        seg = OutgoingSegment(type="lightapp", data={})
+        result = apply_napcat_segment_fallback(seg)
+
+        assert result is not None
+        self.assertEqual(result.type, "text")
+        self.assertEqual(result.data.get("text", ""), "[小程序卡片]")
+
+    # ── 集成测试：segment_to_onebot ──
+
+    def test_integration_share_replaced_via_segment_to_onebot(self):
+        """集成测试：NapCat 模式下 outgoing_to_onebot 将 share 转为文本"""
+        self._mock_napcat_mode(True)
+        from base.message import OutgoingMessage, OutgoingSegment
+        from adapters.onebot_v11.message import outgoing_to_onebot
+
+        msg = OutgoingMessage(segments=[
+            OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"}),
+        ])
+        result = outgoing_to_onebot(msg)
+
+        self.assertIsInstance(result, self.MSG)
+        self.assertEqual(len(result), 1)
+        seg = result[0]
+        self.assertEqual(seg.type, "text")
+        self.assertIn("测试", seg.data.get("text", ""))
+
+    def test_integration_share_kept_in_standard_mode(self):
+        """集成测试：标准模式下 outgoing_to_onebot 保持 share 原样"""
+        self._mock_napcat_mode(False)
+        from base.message import OutgoingMessage, OutgoingSegment
+        from adapters.onebot_v11.message import outgoing_to_onebot
+
+        msg = OutgoingMessage(segments=[
+            OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"}),
+        ])
+        result = outgoing_to_onebot(msg)
+
+        self.assertIsInstance(result, self.MSG)
+        self.assertEqual(len(result), 1)
+        seg = result[0]
+        self.assertEqual(seg.type, "share")
+        self.assertEqual(seg.data.get("url"), "https://example.com")
+
 
 # ════════════════════════════════════════════════════════════
 # 协议版本兼容性测试

@@ -13,7 +13,9 @@ OneBot V11 消息模型双向转换 — 协议无关 ↔ OneBot 原生格式。
 
 支持的段类型：
   入站：text, image, at, reply, forward, face, mface, ...（全量支持）
-  出站：text, image, at, reply, face, music, share, mface（+ 兜底 fallthrough）
+  出站：text, image, at, reply, face, music, share, mface,
+        record, video, json, xml, contact, file, rps, dice,
+        location, forward, poke（+ 兜底 fallthrough）
 
 设计原则：
   - 无损转换：不支持的段类型使用 segment_to_onebot 泛化 fallthrough，保留原始数据
@@ -38,6 +40,7 @@ from base.message import (
     OutgoingSegment,
 )
 from base.bot_protocol import ForwardNode
+from . import napcat_compat
 
 
 def segment_from_onebot(seg: OneBotMessageSegment) -> IncomingSegment:
@@ -84,12 +87,21 @@ def _try_learn_mface(segments: list) -> None:
         return
 
     for seg in segments:
+        data = seg.data
+
+        # NapCat 特殊处理：商城表情以 image(file=marketface) 段上报
+        if seg.type == "image" and data.get("file") == "marketface":
+            # NapCat image 型 mface 缺少 emoji_package_id/key，只有 file_id
+            # 无法构建完整映射，静默跳过（非 mface 段不参与学习）
+            continue
+
         if seg.type != "mface":
             continue
-        data = seg.data
+
         key = (data.get("key") or "").strip()
         if not key:
             continue
+
         from utils.text.meme_utils import get_mface_map, set_mface_mapping
         if key in get_mface_map():
             continue
@@ -107,8 +119,13 @@ def _try_learn_mface(segments: list) -> None:
 def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
     """将协议无关的 OutgoingSegment 转换为 OneBotMessageSegment。
 
-    支持的段类型：text, image, at, reply, face, music, share, mface。
+    支持的段类型：text, image, at, reply, face, music, share, mface,
+    record, video, json, xml, contact, file, rps, dice, location, forward, poke,
+    markdown, online_file, flash_transfer。
     不支持的段类型通过泛化 fallthrough 保留原始数据。
+
+    注：NapCat 模式下不可发送的段类型（share/location）由
+    napcat_compat.apply_napcat_segment_fallback 自动转为文本描述。
 
     Args:
         seg: 协议无关的出站消息段
@@ -116,21 +133,47 @@ def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
     Returns:
         OneBot V11 消息段实例
     """
+    # NapCat 模式 fallback：将不支持的段类型转为文本
+    napcat_fallback = napcat_compat.apply_napcat_segment_fallback(seg)
+    if isinstance(napcat_fallback, OutgoingSegment):
+        return OneBotMessageSegment(napcat_fallback.type, napcat_fallback.data)  # type: ignore[call-arg]
     if seg.type == "text":
         return OneBotMessageSegment.text(seg.data.get("text", ""))
     elif seg.type == "image":
-        return OneBotMessageSegment.image(seg.data.get("file", ""))
+        # OneBot v11 标准 + NapCat 扩展字段
+        # 标准：file(必填), type(flash=闪照), cache, proxy, timeout
+        # NapCat 扩展：name, summary, sub_type
+        img_data: dict = {"file": seg.data.get("file", "")}
+        for key in ("type", "name", "summary", "sub_type", "cache", "proxy", "timeout"):
+            val = seg.data.get(key)
+            if val is not None:
+                img_data[key] = val
+        return OneBotMessageSegment("image", img_data)  # type: ignore[call-arg]
     elif seg.type == "at":
-        return OneBotMessageSegment.at(int(seg.data.get("qq", "0")))
+        qq = seg.data.get("qq", "0")
+        # OneBot v11 标准：qq="all" 表示 @全体成员，不能走 int() 转换
+        if qq == "all":
+            return OneBotMessageSegment("at", {"qq": "all"})  # type: ignore[call-arg]
+        return OneBotMessageSegment.at(int(qq))
     elif seg.type == "reply":
         return OneBotMessageSegment.reply(int(seg.data.get("id", "0")))
     elif seg.type == "face":
         return OneBotMessageSegment.face(int(seg.data.get("id", "0")))
     elif seg.type == "music":
-        return OneBotMessageSegment.music(
-            seg.data.get("type", ""),
-            seg.data.get("id", ""),
-        )
+        music_type = seg.data.get("type", "")
+        if music_type == "custom":
+            # OneBot v11 标准：type=custom 为自定义音源
+            # NapCat V4 规范使用 "singer" 字段名（对应 OneBot v11 标准的 "content"）
+            # 优先读 content，回退到 singer，兼顾标准与 NapCat 命名差异
+            content = seg.data.get("content") or seg.data.get("singer")
+            return OneBotMessageSegment.music_custom(  # type: ignore[call-arg]
+                url=seg.data.get("url", ""),
+                audio=seg.data.get("audio", ""),
+                title=seg.data.get("title", ""),
+                content=content,
+                img_url=seg.data.get("image"),
+            )
+        return OneBotMessageSegment.music(music_type, int(seg.data.get("id", "0")))
     elif seg.type == "share":
         return OneBotMessageSegment.share(
             seg.data.get("url", ""),
@@ -145,6 +188,76 @@ def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
             "key": seg.data.get("key", ""),
             "summary": seg.data.get("summary", ""),
         })  # type: ignore[call-arg]
+    elif seg.type == "record":
+        # 语音消息 — NapCat 扩展：支持 name 可选参数
+        rec_data: dict = {"file": seg.data.get("file", "")}
+        for key in ("magic", "name", "cache", "proxy", "timeout"):
+            val = seg.data.get(key)
+            if val is not None:
+                rec_data[key] = val
+        return OneBotMessageSegment("record", rec_data)  # type: ignore[call-arg]
+    elif seg.type == "video":
+        # 短视频消息 — NapCat 扩展：支持 name、thumb 可选参数
+        vid_data: dict = {"file": seg.data.get("file", "")}
+        for key in ("name", "thumb", "cache", "proxy", "timeout"):
+            val = seg.data.get(key)
+            if val is not None:
+                vid_data[key] = val
+        return OneBotMessageSegment("video", vid_data)  # type: ignore[call-arg]
+    elif seg.type == "json":
+        # JSON 卡片消息
+        return OneBotMessageSegment.json(seg.data.get("data", ""))
+    elif seg.type == "xml":
+        # XML 消息
+        return OneBotMessageSegment.xml(seg.data.get("data", ""))
+    elif seg.type == "contact":
+        # 推荐好友/群
+        return OneBotMessageSegment.contact(
+            seg.data.get("type", "qq"),
+            int(seg.data.get("id", "0")),
+        )
+    elif seg.type == "file":
+        # 文件消息
+        return OneBotMessageSegment("file", {
+            "file": seg.data.get("file", ""),
+            "name": seg.data.get("name", ""),
+        })  # type: ignore[call-arg]
+    elif seg.type == "rps":
+        return OneBotMessageSegment.rps()
+    elif seg.type == "dice":
+        return OneBotMessageSegment.dice()
+    elif seg.type == "location":
+        return OneBotMessageSegment.location(
+            latitude=float(seg.data.get("lat", "0")),
+            longitude=float(seg.data.get("lon", "0")),
+            title=seg.data.get("title"),
+            content=seg.data.get("content"),
+        )
+    elif seg.type == "forward":
+        # 合并转发段（引用已有转发消息）
+        return OneBotMessageSegment.forward(seg.data.get("id", ""))
+    elif seg.type == "poke":
+        # 戳一戳消息段（NapCat 推荐通过 group_poke/friend_poke API 发送，
+        # 而非消息段方式。此段保留作为标准 OneBot v11 兼容。）
+        return OneBotMessageSegment.poke(
+            seg.data.get("type", ""),
+            seg.data.get("id", ""),
+        )
+    elif seg.type == "markdown":
+        return OneBotMessageSegment("markdown", {
+            "data": seg.data.get("data", ""),
+        })  # type: ignore[call-arg]
+    elif seg.type == "online_file":
+        # NapCat 扩展：在线文件消息段
+        return OneBotMessageSegment("online_file", {
+            "file_id": seg.data.get("file_id", ""),
+        })  # type: ignore[call-arg]
+    elif seg.type == "flash_transfer":
+        # NapCat 扩展：QQ 闪传消息段
+        return OneBotMessageSegment("flash_transfer", dict(seg.data))  # type: ignore[call-arg]
+    elif seg.type == "lightapp":
+        # 小程序卡片消息段
+        return OneBotMessageSegment("lightapp", dict(seg.data))  # type: ignore[call-arg]
     else:
         # 兜底 fallthrough：不支持的段类型直接透传，保留原始数据
         return OneBotMessageSegment(seg.type, seg.data)  # type: ignore[call-arg]
@@ -166,24 +279,37 @@ def outgoing_to_onebot(message: OutgoingMessage) -> OneBotMessage:
 def forward_nodes_to_onebot(nodes: List[ForwardNode]) -> List[dict]:
     """将 ForwardNode 列表转换为 OneBot 合并转发消息的节点格式。
 
-    每个节点包含 name（发送者昵称）、uin（发送者QQ号）、content（消息内容）。
+    支持两种节点模式：
+      1. 自定义节点：使用 name/uin/content 构造伪造消息
+      2. 引用节点：使用 ref_id 引用已有消息
 
     Args:
         nodes: 协议无关的转发节点列表
 
     Returns:
         OneBot 合并转发节点字典列表，格式：
-        [{"type": "node", "data": {"name": str, "uin": str, "content": OneBotMessage}}, ...]
+        - 自定义节点：[{"type": "node", "data": {"nickname": str, "user_id": str, "content": OneBotMessage}}, ...]
+        - 引用节点：[{"type": "node", "data": {"id": str}}, ...]
     """
     result = []
     for node in nodes:
-        content = outgoing_to_onebot(node.content)
-        result.append({
-            "type": "node",
-            "data": {
-                "name": node.name,
-                "uin": int(node.uin) if node.uin else 0,
-                "content": content,
-            },
-        })
+        if node.ref_id:
+            # 引用节点：引用已有消息
+            result.append({
+                "type": "node",
+                "data": {
+                    "id": node.ref_id,
+                },
+            })
+        else:
+            # 自定义节点
+            content = outgoing_to_onebot(node.content)
+            result.append({
+                "type": "node",
+                "data": {
+                    "nickname": node.name,
+                    "user_id": node.uin or "0",
+                    "content": content,
+                },
+            })
     return result

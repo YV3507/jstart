@@ -222,7 +222,7 @@ async def update_context(
                     )
 
 
-def _is_hot_migratable(msg: dict) -> bool:
+def _is_hot_migratable(msg: dict, cfg: Optional[ContextManagerConfig] = None) -> bool:
     """判断消息是否值得热迁移到长期记忆。
 
     评分制筛选策略，综合多维度评估消息的信息密度：
@@ -231,9 +231,15 @@ def _is_hot_migratable(msg: dict) -> bool:
     - 根据内容长度、个人信息、偏好表达、事实陈述等维度加权计分
     - 最终分数 >= 阈值（2.0）时判定为可迁移
 
+    Args:
+        msg: 消息字典
+        cfg: 配置视图，不传则使用全局配置
+
     Returns:
         True 表示值得写入长期记忆
     """
+    if cfg is None:
+        cfg = ContextManagerConfig.from_global()
     if msg.get("is_summarized", False):
         return False
     content = msg.get("content", "")
@@ -253,29 +259,15 @@ def _is_hot_migratable(msg: dict) -> bool:
         score += 0.5
 
     # ── 个人信息（高价值）：身份、联系方式、位置等 ──
-    personal_kw = [
-        "我叫", "我是", "我的名字", "我今年", "我来自", "我住在",
-        "我是", "我是一位", "我从事", "我在", "我有",
-    ]
-    if any(kw in content for kw in personal_kw):
+    if any(kw in content for kw in cfg.hot_migration_personal_kw):
         score += 2.0
 
     # ── 偏好与观点（中高价值）：喜欢/不喜欢/看法 ──
-    opinion_kw = [
-        "我喜欢", "我不喜欢", "我更喜欢", "我最喜欢", "我讨厌",
-        "我推荐", "我觉得", "我认为", "我的看法", "我的观点",
-        "我建议", "我同意", "我反对",
-    ]
-    if any(kw in content for kw in opinion_kw):
+    if any(kw in content for kw in cfg.hot_migration_opinion_kw):
         score += 1.5
 
     # ── 事实与经历（中价值）：做过什么、去过哪里 ──
-    fact_kw = [
-        "我做了", "我去过", "我吃过", "我看过", "我读过", "我学过",
-        "我正在", "我打算", "我要去", "我想去", "我记得", "我发现",
-        "我已经", "我还没",
-    ]
-    if any(kw in content for kw in fact_kw):
+    if any(kw in content for kw in cfg.hot_migration_fact_kw):
         score += 1.5
 
     # ── 知识性内容（低加分）：包含具体数字、专有名词等的长消息 ──
@@ -284,12 +276,11 @@ def _is_hot_migratable(msg: dict) -> bool:
 
     # ── 助手的实质性回复（非纯寒暄的长回复） ──
     if msg.get("role") == "assistant" and len(content) > 200:
-        greeting_signals = ["你好", "你好呀", "嗨", "hi", "hello"]
-        has_greeting = any(s in content[:20].lower() for s in greeting_signals)
+        has_greeting = any(s in content[:20].lower() for s in cfg.hot_migration_greeting_signals)
         if not has_greeting or len(content) > 300:
             score += 1.0
 
-    return score >= 2.0
+    return score >= cfg.hot_migration_score_threshold
 
 
 async def _migrate_to_long_term(conversation_id: str, messages: list):
@@ -304,7 +295,7 @@ async def _migrate_to_long_term(conversation_id: str, messages: list):
             )
         logger.debug(f"热迁移: {len(messages)} 条短期记忆已写入长期记忆")
     except Exception as e:
-        logger.debug(f"热迁移失败: {e}")
+        logger.warning(f"热迁移失败: {e}，会话 {conversation_id} 的 {len(messages)} 条消息将丢失")
 
 
 async def clear_conversation_context(conversation_id: str) -> bool:
@@ -497,7 +488,7 @@ def _get_context_lock(conversation_id: str) -> asyncio.Lock:
     return lock
 
 
-async def commit_agent_history(conversation_id: str, pending_messages: List[Dict[str, Any]]) -> None:
+async def commit_agent_history(conversation_id: str, pending_messages: List[Dict[str, Any]]) -> bool:
     """
     延迟提交 Agent 本轮对话历史。
 
@@ -524,21 +515,29 @@ async def commit_agent_history(conversation_id: str, pending_messages: List[Dict
         pending_messages: 本轮待提交的消息列表，格式为
                          [{"role": "user", "content": ..., "name": ...},
                           {"role": "assistant", "content": ...}]
+
+    Returns:
+        True 表示提交成功，False 表示会话上下文已不存在
     """
     if not pending_messages:
-        return
+        return True
 
     max_msgs = _get_agent_history_max_msgs()
     async with _get_history_lock(conversation_id):
         # 使用 .get() 而非下标：clear_conversation_context 可能在 in 检查后删除 entry
         ctx = conversation_context.get(conversation_id)
         if ctx is None:
-            return
+            logger.warning(
+                f"提交 Agent 历史失败：会话 {conversation_id} 上下文不存在，"
+                f"{len(pending_messages)} 条消息已丢弃"
+            )
+            return False
         current = ctx.get("agent_history", [])
         updated = current + list(pending_messages)
         if len(updated) > max_msgs:
             updated = updated[-max_msgs:]
         ctx["agent_history"] = updated
+        return True
 
 
 __all__ = [

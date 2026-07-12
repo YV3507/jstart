@@ -444,6 +444,22 @@ class MemeService:
             """, (file_path,))
             await conn.commit()  # 可选，因为自动提交模式下也会提交
 
+    async def get_meme_id_by_path(self, file_path: str) -> Optional[int]:
+        """根据文件路径获取表情包 ID。
+
+        Args:
+            file_path: 表情包文件路径
+
+        Returns:
+            表情包 ID，未找到时返回 None
+        """
+        async with aiosqlite.connect(self.db_path) as conn:
+            cursor = await conn.execute(
+                "SELECT id FROM memes WHERE file_path = ?", (file_path,)
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
     async def random_meme(self) -> Optional[str]:
         """随机返回一个表情包的文件路径。
 

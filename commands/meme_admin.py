@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Awaitable
+from typing import TYPE_CHECKING, Callable, Awaitable, Optional
 
 from utils.infra.logger import logger
 from utils.text.meme_utils import get_container_path
@@ -22,6 +22,7 @@ from base.message import OutgoingMessage
 if TYPE_CHECKING:
     from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.interfaces import MemeService
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 # ══════════════════════════════════════════════════════════════════
 
 
-def _get_meme_service():
+def _get_meme_service() -> Optional["MemeService"]:
     """惰性获取 meme 服务。"""
     from base.service_registry import Services
     return Services.meme()
@@ -80,23 +81,18 @@ async def handle_view_tags(
         if not meme_path:
             await finish_func("表情包库为空")
             return
-        async with meme_service._get_conn() as conn:
-            cursor = await conn.execute(
-                "SELECT id FROM memes WHERE file_path = ?", (meme_path,)
+        meme_id = await meme_service.get_meme_id_by_path(meme_path)
+        if meme_id is not None:
+            info = await meme_service.get_meme_info(meme_id)
+            tags = info["tags"] if info else []
+            abs_path = Path(meme_path).absolute()
+            container_path = get_container_path(abs_path)
+            await send_func(OutgoingMessage.image(str(container_path)))
+            await finish_func(
+                f"ID: {meme_id}\n标签: {', '.join(tags) if tags else '无标签'}"
             )
-            row = await cursor.fetchone()
-            if row:
-                meme_id = row[0]
-                info = await meme_service.get_meme_info(meme_id)
-                tags = info["tags"] if info else []
-                abs_path = Path(meme_path).absolute()
-                container_path = get_container_path(abs_path)
-                await send_func(OutgoingMessage.image(str(container_path)))
-                await finish_func(
-                    f"ID: {meme_id}\n标签: {', '.join(tags) if tags else '无标签'}"
-                )
-            else:
-                await finish_func("获取随机表情包失败")
+        else:
+            await finish_func("获取随机表情包失败")
 
 
 # ══════════════════════════════════════════════════════════════════

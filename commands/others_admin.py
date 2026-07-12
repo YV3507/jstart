@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-import os
+import sys
 import asyncio
 from typing import TYPE_CHECKING, Callable, Awaitable
 
@@ -59,7 +59,7 @@ async def handle_hot_reload(
     async def _exit():
         await asyncio.sleep(1)
         logger.info("重启命令触发，机器人主动退出")
-        os._exit(0)
+        sys.exit(0)
 
     asyncio.create_task(_exit())
 

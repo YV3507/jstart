@@ -77,8 +77,7 @@ class Application:
         if not cfg.content_blacklist:
             logger.warning("内容黑名单为空，本地敏感词过滤功能已禁用")
 
-        # 字段可见性校验
-        sync_webui_editable_fields()
+        # 字段可见性校验（sync_webui_editable_fields 已在开头调用）
         results = validate_field_visibility()
         for level, msg in results:
             if level == "success":
