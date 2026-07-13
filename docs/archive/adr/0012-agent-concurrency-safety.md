@@ -1,6 +1,7 @@
 # ADR-0012: Agent 并发安全提交协议
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -84,3 +85,9 @@ if await ctx.send_reply(reply, send_func):
 - `pipeline/steps/reply_generation.py` — Agent 模式的回复生成
 - `handlers/message.py` — 调用方 handler 中 `commit_agent_history` 的实际调用点
 - `handlers/wechat_bridge.py` — 微信桥接 handler 中 `commit_agent_history` 的实际调用点
+
+## Updates
+
+| Date | Change |
+|------|--------|
+| 2026-06-22 | 初始采纳 |

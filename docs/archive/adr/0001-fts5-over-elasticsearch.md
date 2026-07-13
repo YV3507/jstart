@@ -1,6 +1,7 @@
 # ADR-0001: FTS5 而非 Elasticsearch
 
 - **Date**: 2024-09-01
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 

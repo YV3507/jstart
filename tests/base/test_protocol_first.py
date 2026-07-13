@@ -651,17 +651,15 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         text_seg.data = {"text": "你好"}
         mock_onebot_event.message = [reply_seg, text_seg]
 
-        # 给 bot 提供有效的 AsyncMock 让 parser 能实际执行
-        mock_onebot_bot = AsyncMock()
-        mock_onebot_bot.self_id = "123456"
-        mock_onebot_bot.get_msg = AsyncMock(return_value={
+        # 在 protocol bot 上设置 call_api mock，让 parser 能通过 call_api 调用 get_msg
+        self.mock_protocol_bot.call_api = AsyncMock(return_value={
             "message": [],
             "raw_message": "今天天气真好",
         })
 
         ctx = MessageContext.from_base(
             self.base_event, self.mock_protocol_bot, cfg=self.cfg,
-            original_event=mock_onebot_event, original_bot=mock_onebot_bot,
+            original_event=mock_onebot_event, original_bot=MagicMock(),
         )
 
         raw_text_before = ctx.raw_text
@@ -734,10 +732,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         from pipeline.message_context import MessageContext
         from unittest.mock import PropertyMock
 
-        # Bot 的 get_msg 抛出异常
-        error_bot = MagicMock()
-        error_bot.self_id = "123456"
-        error_bot.get_msg = AsyncMock(side_effect=Exception("API不可用"))
+        # protocol bot 的 call_api 抛出异常
+        self.mock_protocol_bot.call_api = AsyncMock(side_effect=Exception("API不可用"))
 
         mock_onebot_event = MagicMock()
         mock_onebot_event.user_id = 555555
@@ -756,7 +752,7 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
         ctx = MessageContext.from_base(
             self.base_event, self.mock_protocol_bot, cfg=self.cfg,
-            original_event=mock_onebot_event, original_bot=error_bot,
+            original_event=mock_onebot_event, original_bot=MagicMock(),
         )
 
         # 不应抛出异常，initialize 应始终返回 True
@@ -799,10 +795,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         text_seg.data = {"text": "看这个"}
         mock_onebot_event.message = [forward_seg, text_seg]
 
-        # 给 bot 提供有效的 AsyncMock 让 parser 能实际执行
-        mock_onebot_bot = AsyncMock()
-        mock_onebot_bot.self_id = "123456"
-        mock_onebot_bot.get_forward_msg = AsyncMock(return_value={
+        # 在 protocol bot 上设置 call_api mock，让 parser 能通过 call_api 调用 get_forward_msg
+        self.mock_protocol_bot.call_api = AsyncMock(return_value={
             "messages": [
                 # content 使用 dict 格式以避免依赖 nonebot Message 类型
                 {"content": {"text": "这是转发的消息内容"}},
@@ -811,7 +805,7 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
         ctx = MessageContext.from_base(
             self.base_event, self.mock_protocol_bot, cfg=cfg_forward,
-            original_event=mock_onebot_event, original_bot=mock_onebot_bot,
+            original_event=mock_onebot_event, original_bot=MagicMock(),
         )
 
         raw_text_before = ctx.raw_text

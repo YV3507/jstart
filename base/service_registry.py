@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         LLMService, MemoryService, OCRService,
         AuditService, MemeService, ImageCaptionService,
     )
+    from base.bot_protocol import BotProtocol
 
 T = TypeVar('T')
 
@@ -113,6 +114,7 @@ class Services:
     IMAGE_CAPTION = "image_caption_service"
     AGENT = "agent_service"
     WECHAT = "wechat_bot"
+    BOT = "bot_adapter"
 
     # ── 类型化访问器 ────────────────────────────────────────────
 
@@ -165,3 +167,17 @@ class Services:
     def wechat(cls) -> Optional[Any]:
         """获取微信桥接服务（可选）。"""
         return registry.typed_get_or_none(cls.WECHAT, Any)  # type: ignore[return-value]
+
+    @classmethod
+    def bot(cls) -> Optional["BotProtocol"]:
+        """获取 Bot 适配器（可选）。
+
+        由 handler 层在每次消息进入时注册（handlers/message.py），
+        tools 通过此访问器调用 call_api()。仅存在于请求处理生命周期内。
+        """
+        return registry.typed_get_or_none(cls.BOT, "BotProtocol")  # type: ignore[return-value]
+
+    @classmethod
+    def require_bot(cls) -> "BotProtocol":
+        """获取 Bot 适配器（必需），不存在时抛异常。"""
+        return registry.typed_get(cls.BOT, "BotProtocol")  # type: ignore[return-value]

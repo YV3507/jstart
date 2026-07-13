@@ -1,6 +1,7 @@
-# ADR-0008: OneBot 图片发送的 file:// URI 方案与协议适配
+# ADR-0008: OneBot 图片发送路径传递方案与协议适配
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -15,15 +16,16 @@ Jstart 需要将 LLM 回复中的 Mermaid 图表渲染为 PNG 图片后发送到
 
 ## Decision
 
-### 方案选择：`file://` URI（替代 `base64://`）
+### 方案选择：直接传递路径（替代 `base64://`）
 
-放弃 `base64://` 内嵌方案，改用 `file://` URI 协议发送本地图片文件。
+放弃 `base64://` 内嵌方案，改为将文件**绝对路径**作为 `file` 参数直接传递给 OneBot 的 `MessageSegment.image()`。底层的 OneBot 实现（NapCat、go-cqhttp、Lagrange 等）自行负责路径到 `file://` URI 或文件读取的转换。
 
-**改动范围**（`pipeline/message_sender.py`）：
+**改动范围**（`pipeline/message_sender.py`、`adapters/onebot_v11/message.py`）：
 
-- 分段发送 `_do_send_segment()`：移除 `img_path.read_bytes()` + `base64.b64encode()`，改用 `Path(seg["content"]).as_uri()`
-- 合并转发 `_do_send_forward()`：同上，移除 base64 编码，改用 `file://` URI
+- `_do_send_segment()`：不构造 base64 编码，直接使用 `seg["content"]` 路径传递给 `OutgoingMessage.image()`
+- `_do_send_forward()`：同上，直接传递路径
 - 段解析 `_resolve_and_filter_segments()`：Mermaid 图片段和表情包图片段都通过 `get_container_path()` 进行容器路径映射，`content` 存放容器可读路径，`host_path` 存放宿主机绝对路径用于存在性校验
+- 适配器层 `segment_to_onebot()`：将 `OutgoingSegment.data["file"]` 原样填入 OneBot `MessageSegment.image(file=...)`
 
 ### 容器路径映射策略
 
@@ -32,15 +34,15 @@ Jstart 需要将 LLM 回复中的 Mermaid 图表渲染为 PNG 图片后发送到
                            ↓
                 get_container_path()
                            ↓
-容器内路径 (content)  ─── file:// URI ──→  OneBot 实现
+   容器内路径 (content)  ─── OneBot 实现内部转换为 file:// URI 或直接读取
 ```
 
-- 当 Jstart 和 OneBot 在同一宿主机运行时：`get_container_path()` 返回原路径，`file://` 直接可用
+- 当 Jstart 和 OneBot 在同一宿主机运行时：`get_container_path()` 返回原路径，OneBot 实现直接读取
 - 当 OneBot 在 Docker 容器中运行时：通过 `container_host_home_map` 配置宿主机 home → 容器 home 的映射，`get_container_path()` 自动转换路径
 
 ### `_should_use_forward()` 决策规则不变
 
-消息文本长度超过 `forward_threshold`（默认 150 字符）时使用合并转发，不因包含图片而禁用。因为改造为 `file://` URI 后，合并转发节点中的图片也能正常渲染。
+消息文本长度超过 `forward_threshold`（默认 150 字符）时使用合并转发，不因包含图片而禁用。因为改为路径传递后，合并转发节点中的图片也能正常渲染。
 
 ### 降级链
 
@@ -64,21 +66,21 @@ send_reply()
 
 ### 协议前置模式的处理
 
-`_ProtocolSendStrategy`（用于非 OneBot 协议适配器）直接传递 `seg["content"]`（即映射后的路径），由底层 `BotProtocol.send_message()` 自行处理路径到消息格式的转换。该模式不涉及 `file://` URI 的构造。
+`_ProtocolSendStrategy`（用于非 OneBot 协议适配器）直接传递 `seg["content"]`（即映射后的路径），由底层 `BotProtocol.send_message()` 自行处理路径到消息格式的转换。该模式不涉及 OneBot 特有参数。
 
 ## Consequences
 
 ### 正向影响
 
-1. **合并转发图片正常渲染**：NapCat、go-cqhttp、Lagrange 等 OneBot 实现在合并转发节点中均支持 `file://` URI，解决了 `base64://` 的兼容性问题。
-2. **大幅减小消息体**：`file://` 路径仅几十字节，而 base64 编码的 PNG 图片可达数 MB。减小了 NoneBot → OneBot 的 HTTP 请求体大小，降低网络延迟。
+1. **合并转发图片正常渲染**：NapCat、go-cqhttp、Lagrange 等 OneBot 实现均支持从路径读取图片文件，解决了 `base64://` 的兼容性问题。
+2. **大幅减小消息体**：路径字符串仅几十字节，而 base64 编码的 PNG 图片可达数 MB。减小了 NoneBot → OneBot 的 HTTP 请求体大小，降低网络延迟。
 3. **路径映射统一**：Mermaid 图片和表情包图片使用同一套 `get_container_path()` 容器路径映射逻辑，减少维护成本。
 
 ### 负向影响
 
-1. **文件系统依赖**：OneBot 实现必须能够读取 `file://` URI 指向的文件。Docker 部署时需要正确挂载缓存目录，否则图片无法渲染。
+1. **文件系统依赖**：OneBot 实现必须能够读取路径指向的文件。Docker 部署时需要正确挂载缓存目录，否则图片无法渲染。
 2. **无文件存在性校验**：合并转发不再先读取文件内容，因此无法在构造节点时校验文件是否存在（但仍可通过检查 `img_path.exists()` 做外部的路径有效性验证，不存在时 return False 触发降级）。
-3. **图片体积限制**：部分 OneBot 实现可能对 `file://` 读取的图片有单文件大小限制，超大图片（如 20MB+）可能失败。当前 Mermaid 图表通常 < 100KB，暂不影响。
+3. **路径格式差异**：不同 OneBot 实现（NapCat vs go-cqhttp）可能对路径分隔符或格式有隐式假设，需要实际测试。当前基于 NapCat 测试正常。
 
 ### 对于新增协议适配器的要求
 
@@ -88,9 +90,21 @@ send_reply()
 - 适配器应自行决定如何将路径转换为目标平台所接受的图片格式（`file://` URI、base64、URL 上传等）
 - 适配器不应假设路径一定可读，应做好异常处理
 
+## 实现要点
+
+- 路径传递在 `adapters/onebot_v11/message.py` 的 `segment_to_onebot()` 中完成：直接使用 `seg.data.get("file", "")` 作为 OneBot `MessageSegment.image(file=...)` 的 `file` 参数
+- Mermaid 图片路径在 `_resolve_and_filter_segments()` 中通过 `get_container_path()` 完成容器路径映射
+- 宿主机路径用于 `img_path.exists()` 校验，容器路径用于实际发送
+
+## 与其他 ADR 的关系
+
+- **ADR-0009（协议前置架构）**：`_ProtocolSendStrategy` 的行为由该 ADR 约束，所有协议共用 `OutgoingMessage` 抽象
+- **ADR-0011（弹性工程）**：发送失败时的重试和降级策略
+
 ## Related
 
-- PR: Mermaid 图表渲染的图片未能发送至 QQ（`file://` URI 改造）
+- PR: Mermaid 图表渲染的图片未能发送至 QQ（路径传递改造）
 - [二次开发指南 → Mermaid 图表渲染扩展](../dev-guide.md#11-mermaid-图表渲染扩展)
 - `pipeline/message_sender.py` — `_OneBotSendStrategy`、`_ProtocolSendStrategy`、`MessageSender`
 - `utils/text/meme_utils.py` — `get_container_path()`
+- `adapters/onebot_v11/message.py` — `segment_to_onebot()`

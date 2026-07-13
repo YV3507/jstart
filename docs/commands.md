@@ -8,7 +8,9 @@
 
 ## 一、管理员命令
 
-需要用户 ID 在 `ADMIN_IDS` 中。Handler 实现见 [`commands/meme_admin.py`](../commands/meme_admin.py)（表情包管理）、[`commands/others_admin.py`](../commands/others_admin.py)（系统管理）。
+需要用户 ID 在 `ADMIN_IDS` 中。Handler 实现见 [`commands/meme_admin.py`](../commands/meme_admin.py)（表情包管理）、[`commands/others_admin.py`](../commands/others_admin.py)（系统管理）、[`commands/napcat_admin.py`](../commands/napcat_admin.py)（NapCat 私有 API 命令）。
+
+> **NapCat 命令的协议特殊性**：`/贴表情`、`/签到`、`/在线状态` 依赖 NapCat 私有 API（非标准 OneBot V11 协议）。在标准 OneBot 实现或微信桥接下会返回友好提示而非静默失败。详见 [`commands/napcat_admin.py`](../commands/napcat_admin.py) 源码中的 `is_api_error()` 降级逻辑。
 
 | 命令 | 说明 |
 |------|------|
@@ -21,6 +23,9 @@
 | `/重启` | 完全退出进程（需守护进程拉起） |
 | `/测试` | 返回"测试成功"，验证机器人响应 |
 | `/发 [内容]` | 管理员发送任意文本或表情包 |
+| `/贴表情 [消息ID] [表情ID]` | 对指定消息发表情回应（NapCat 私有 API） |
+| `/签到 [群号]` | 模拟群签到（NapCat 私有 API） |
+| `/在线状态 [状态值]` | 设置机器人在线状态（NapCat 私有 API） |
 
 ### 热重载说明
 

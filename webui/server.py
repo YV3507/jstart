@@ -27,10 +27,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from nonebot import get_driver
 
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
+from . import get_asgi_app
 
 
 def _get_cfg() -> WebUIConfig:
@@ -185,14 +185,13 @@ def create_webui_app() -> FastAPI:
 
 
 def mount_webui():
-    """将 WebUI 挂载到 NoneBot2 的 ASGI 应用中"""
+    """将 WebUI 挂载到 ASGI 应用中"""
     cfg = _get_cfg()
     if not cfg.webui_enabled:
         logger.info("WebUI 未启用，跳过挂载")
         return
 
-    driver = get_driver()
-    asgi_app = driver.asgi  # type: ignore[union-attr]
+    asgi_app = get_asgi_app()
     webui_app = create_webui_app()
     mount_path = cfg.webui_mount_path.rstrip("/")
     asgi_app.mount(mount_path, webui_app)

@@ -1,6 +1,7 @@
 # ADR-0005: ServiceRegistry 服务定位器模式
 
 - **Date**: 2024-10-01
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 

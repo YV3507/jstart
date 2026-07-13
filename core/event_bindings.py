@@ -35,6 +35,13 @@ from commands.others_admin import (
 )
 from commands.actions import handle_poke
 
+# commands — NapCat 管理员
+from commands.napcat_admin import (
+    handle_emoji_like,
+    handle_group_sign,
+    handle_set_online_status,
+)
+
 # handlers
 from handlers.collector import handle_collect_meme
 from handlers.poke import handle_poke_notice
@@ -69,6 +76,14 @@ dispatcher.register_command("重启", handle_hot_reload,
                             aliases={"重启机器人"}, priority=5, block=True)
 dispatcher.register_command("重载服务", handle_reload_config,
                             aliases={"热重载"}, priority=5, block=True)
+
+# ── 管理员 NapCat 命令 ──
+dispatcher.register_command("贴表情", handle_emoji_like,
+                            aliases={"表情回应", "表情回复"}, priority=10, block=True)
+dispatcher.register_command("签到", handle_group_sign,
+                            aliases={"群签到"}, priority=10, block=True)
+dispatcher.register_command("在线状态", handle_set_online_status,
+                            aliases={"状态设置", "在线"}, priority=10, block=True)
 
 # ── 消息处理器 ──
 dispatcher.register_message_handler(handle_collect_meme, priority=99, block=False)

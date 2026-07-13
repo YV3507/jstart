@@ -19,13 +19,24 @@ from utils.infra.logger import logger
 # ── 尝试导入 curl_cffi（TLS 指纹模拟） ─────────────────────
 if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession as CurlSession
+    from curl_cffi import CurlHttpVersion
+    import cloudscraper
 
 try:
     from curl_cffi.requests import AsyncSession as CurlSession
+    from curl_cffi import CurlHttpVersion
     HAS_CURL_CFFI = True
 except ImportError:
     HAS_CURL_CFFI = False
     logger.info("[FetchUrlTool] curl_cffi 未安装，将使用 httpx 降级模式")
+
+# ── 尝试导入 cloudscraper（JS 挑战绕过） ──────────────────
+try:
+    import cloudscraper
+    HAS_CLOUDSCRAPER = True
+except ImportError:
+    HAS_CLOUDSCRAPER = False
+    logger.info("[FetchUrlTool] cloudscraper 未安装，将跳过 cloudscraper 降级")
 
 # ── 浏览器级请求头 ────────────────────────────────────────
 _BROWSER_HEADERS = {
@@ -282,8 +293,72 @@ class FetchUrlTool(BaseTool):
                     f"请求异常: {e}"
                 )
 
-        # 所有指纹失败，返回 None 触发 httpx 降级
+        # ── HTTP/1.1 兜底（绕过 HTTP/2 指纹检测） ────────────
+        try:
+            if proxy:
+                s = CurlSession(
+                    impersonate=_CURL_IMPERSONATE_FALLBACKS[0],  # type: ignore[arg-type]
+                    proxy=proxy,
+                )
+            else:
+                s = CurlSession(
+                    impersonate=_CURL_IMPERSONATE_FALLBACKS[0],  # type: ignore[arg-type]
+                )
+            async with s:
+                resp = await s.get(
+                    url, headers=curl_headers,
+                    timeout=self._DEFAULT_TIMEOUT,
+                    http_version=CurlHttpVersion.V1_1,
+                )
+                if resp.ok:
+                    logger.info(
+                        f"[FetchUrlTool] curl_cffi HTTP/1.1 成功 "
+                        f"（impersonate={_CURL_IMPERSONATE_FALLBACKS[0]}）: {url}"
+                    )
+                    return resp.content
+                logger.warning(
+                    f"[FetchUrlTool] curl_cffi HTTP/1.1 "
+                    f"返回 {resp.status_code}: {url}"
+                )
+        except Exception as e:
+            logger.warning(
+                f"[FetchUrlTool] curl_cffi HTTP/1.1 请求异常: {e}"
+            )
+
+        # 所有路径失败，返回 None 触发降级
         return None
+
+    # ── cloudscraper 实现（JS 挑战绕过，次降级路径） ──────────
+
+    async def _fetch_via_cloudscraper(self, url: str) -> Optional[bytes]:
+        """使用 cloudscraper 获取页面原始字节（绕过 Cloudflare JS 挑战）"""
+        if not HAS_CLOUDSCRAPER:
+            return None
+
+        try:
+            scraper = cloudscraper.create_scraper()
+            loop = asyncio.get_running_loop()
+            resp = await loop.run_in_executor(
+                None,
+                lambda: scraper.get(
+                    url,
+                    timeout=self._DEFAULT_TIMEOUT,
+                    headers={
+                        "User-Agent": _BROWSER_HEADERS["User-Agent"],
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    },
+                ),
+            )
+            if resp.status_code == 200:
+                logger.info(f"[FetchUrlTool] cloudscraper 成功: {url}")
+                return resp.content
+            logger.warning(
+                f"[FetchUrlTool] cloudscraper 返回 {resp.status_code}: {url}"
+            )
+            return None
+        except Exception as e:
+            logger.warning(f"[FetchUrlTool] cloudscraper 请求异常: {e}")
+            return None
 
     # ── httpx 实现（降级路径） ────────────────────────────────
 
@@ -336,7 +411,8 @@ class FetchUrlTool(BaseTool):
         """
         获取 URL 内容并提取结构化可读文本。
 
-        流程：curl_cffi 主路径 → httpx 降级 → 编码检测 → HTML 文本提取 → 截断。
+        流程：curl_cffi（TLS 指纹 + HTTP/1.1）→ cloudscraper（JS 挑战绕过）
+              → httpx 降级 → 编码检测 → HTML 文本提取 → 截断。
 
         Args:
             url: 要获取的完整 URL
@@ -360,7 +436,7 @@ class FetchUrlTool(BaseTool):
         raw_bytes: Optional[bytes] = None
         method = "curl_cffi"
 
-        # 主路径：curl_cffi（TLS 指纹模拟）
+        # 主路径：curl_cffi（TLS 指纹模拟 + HTTP/1.1 兜底）
         if not HAS_CURL_CFFI:
             logger.info("[FetchUrlTool] curl_cffi 未安装，跳过 TLS 指纹模拟，直接使用 httpx 降级")
         else:
@@ -371,10 +447,21 @@ class FetchUrlTool(BaseTool):
             if raw_bytes is None:
                 logger.warning(
                     f"[FetchUrlTool] curl_cffi 未返回结果，"
+                    f"降级至 cloudscraper 重试: {url}"
+                )
+
+        # 次降级路径：cloudscraper（JS 挑战绕过）
+        if raw_bytes is None:
+            raw_bytes = await self._fetch_via_cloudscraper(url)
+            if raw_bytes:
+                method = "cloudscraper"
+            else:
+                logger.warning(
+                    f"[FetchUrlTool] cloudscraper 未返回结果，"
                     f"降级至 httpx 重试: {url}"
                 )
 
-        # 降级路径：httpx
+        # 最终降级路径：httpx
         if raw_bytes is None:
             method = "httpx"
             try:

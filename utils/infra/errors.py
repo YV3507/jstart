@@ -1,4 +1,6 @@
 # utils/infra/errors.py
+from typing import Any
+
 """
 统一错误层次结构
 
@@ -88,3 +90,21 @@ class BaiduParamError(NonRetryableError):
 class ConfigError(JstartError):
     """配置相关错误"""
     pass
+
+
+def is_api_error(result: Any) -> bool:
+    """跨协议统一的 API 响应错误检测。
+
+    覆盖以下协议的错误形态：
+    - 微信桥接：返回 dict 含 "error" 字段
+    - OneBot：retcode != 0 或 status == "failed"
+    - 其他无关类型/正常响应：返回 False
+    """
+    if isinstance(result, dict):
+        if "error" in result:
+            return True
+        if result.get("retcode") not in (None, 0):
+            return True
+        if result.get("status") == "failed":
+            return True
+    return False

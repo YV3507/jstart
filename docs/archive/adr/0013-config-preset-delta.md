@@ -1,6 +1,7 @@
 # ADR-0013: 配置预设 Delta 架构
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -70,3 +71,9 @@ PRESET = {
 - `config/presets/__init__.py` — Delta 合并实现
 - `config/presets/minimal.py` — 唯一完整基底
 - `config/presets/balanced.py`、`full.py`、`performance.py`、`debug.py` — 差异预设
+
+## Updates
+
+| Date | Change |
+|------|--------|
+| 2026-06-22 | 初始采纳 |

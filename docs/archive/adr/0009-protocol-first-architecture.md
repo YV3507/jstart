@@ -1,6 +1,7 @@
 # ADR-0009: 协议前置模式（Protocol-First Architecture）
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -77,6 +78,15 @@ adapters/{protocol}/
 
 > **OneBot 适配器的 NoneBot 耦合已压缩到最小**：① 入口层装饰器（不可避免） ② 引用/转发解析（平台特有 API）。核心管线（12 步）、消息发送、权限检查均已协议无关。
 
+### 已知的协议特化命令例外
+
+`commands/napcat_admin.py` 提供了三个依赖 NapCat 私有 API 的管理命令（`/贴表情`、`/签到`、`/在线状态`），使用 `is_api_error()` 在标准 OneBot / 微信桥接下降级为友好提示。
+
+这打破了"commands/ 下所有命令都完全协议无关"的理想化假设。当前处理方式（通过 `is_api_error()` 降级 + 清晰的文件级 docstring 声明）被视作可接受的架构折中——平台特有能力暴露为命令时，允许有限的特化代码，但需满足：
+1. handler 签名仍为 `(base_event, adapter, send_func, finish_func)` 标准格式
+2. 使用 `is_api_error()` 检测并在不支持时给出友好提示而非静默失败
+3. 在文件 docstring 中明确声明协议特殊性
+
 ## Consequences
 
 ### 正向影响
@@ -88,9 +98,8 @@ adapters/{protocol}/
 
 ### 负向影响
 
-1. ~~过渡期复杂度~~ **已消除**：`MessageContextData` 不再承载双通路字段（`event`/`bot` 字段已移除），`original_event`/`original_bot` 仅用于引用/转发消息解析这一平台特有功能。
-2. **抽象开销**：`BotProtocol` 接口需覆盖所有协议的行为交集，微信（纯文本）和 OneBot（富文本）的能力差异通过返回 `False` 或空结果处理。
-3. **上下文丢失**：`BotProtocol` 仅定义消息发送和有限查询接口，OneBot 特有 API（如 `get_msg`/`get_forward_msg` 用于引用解析，平台特有群管操作）在协议前置模式下需通过 `original_bot` 回退或 `call_api` 泛化调用。
+1. **抽象开销**：`BotProtocol` 接口需覆盖所有协议的行为交集，微信（纯文本）和 OneBot（富文本）的能力差异通过返回 `False` 或空结果处理。
+2. **上下文丢失**：`BotProtocol` 仅定义消息发送和有限查询接口，OneBot 特有 API（如 `get_msg`/`get_forward_msg` 用于引用解析，平台特有群管操作）在协议前置模式下需通过 `original_bot` 回退或 `call_api` 泛化调用。
 
 ### 对于新增适配器的要求
 
@@ -108,3 +117,10 @@ adapters/{protocol}/
 - `base/message.py` — 消息抽象层
 - `adapters/wechat/` — 协议前置模式参考实现
 - `pipeline/message_context.py` — `from_base()` 工厂方法
+
+## Updates
+
+| Date | Change |
+|------|--------|
+| 2026-06-22 | 初始采纳 |
+| 2026-07-14 | 精简负向影响：过渡期复杂度条目已消除，移除该条目 |

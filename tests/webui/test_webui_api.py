@@ -734,11 +734,11 @@ class TestMountWebuiDocsLog(_WebUIMockMixin, unittest.TestCase):
             from webui.server import mount_webui
             with (
                 patch("webui.server.create_webui_app") as mock_create,
-                patch("webui.server.get_driver") as mock_get_driver,
+                patch("webui.server.get_asgi_app") as mock_get_asgi_app,
                 patch("webui.server.logger") as mock_log,
             ):
                 mock_create.return_value = MagicMock()
-                mock_get_driver.return_value = MagicMock()
+                mock_get_asgi_app.return_value = MagicMock()
                 mount_webui()
                 # 应有一条日志提示文档页已关闭
                 found = any(
@@ -757,11 +757,11 @@ class TestMountWebuiDocsLog(_WebUIMockMixin, unittest.TestCase):
             from webui.server import mount_webui
             with (
                 patch("webui.server.create_webui_app") as mock_create,
-                patch("webui.server.get_driver") as mock_get_driver,
+                patch("webui.server.get_asgi_app") as mock_get_asgi_app,
                 patch("webui.server.logger") as mock_log,
             ):
                 mock_create.return_value = MagicMock()
-                mock_get_driver.return_value = MagicMock()
+                mock_get_asgi_app.return_value = MagicMock()
                 mount_webui()
                 found = any(
                     "公开访问" in call.args[0]

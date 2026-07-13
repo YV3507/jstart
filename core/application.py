@@ -7,13 +7,13 @@
 
 启动阶段：
   0. bootstrap()       — 前置初始化：配置同步、日志、入口配置校验
-  1. init_nonebot()    — NoneBot 初始化 + 适配器注册
+  1. init_framework()  — 框架初始化（通过 NoneBotRuntime 封装）
   2. init_services()   — 服务初始化（init_modules.init_all）
   3. validate_config() — 运行时配置校验
   4. bind_handlers()   — 事件处理器绑定
   5. mount_webui()     — WebUI 管理界面挂载（可选）
   6. mount_wechat()    — 微信桥接启动（可选）
-  7. run()             — 进入 NoneBot 事件循环（阻塞）
+  7. run()             — 进入事件循环（阻塞）
 
 使用方式（bot.py）：
     from core.application import Application
@@ -24,15 +24,11 @@
 import asyncio
 import os
 import time
-from pathlib import Path
-
-import nonebot
-from nonebot.adapters.onebot.v11 import Adapter as ONEBOT_V11_ADAPTER, Bot as OneBotBot
-from loguru import logger as loguru_logger
 
 from core.config_view import EntryConfig
 from core.init_modules import init_all
-from config.logging_config import setup_root_logger, setup_nonebot_log_level
+from core.runtime import NoneBotRuntime
+from config.logging_config import setup_root_logger
 from config.config_loader import validate_current_config
 from config.config_loader import config as _raw_config
 from config.constants import sync_webui_editable_fields, validate_field_visibility
@@ -45,14 +41,14 @@ class Application:
     应用生命周期管理器。
 
     封装 Jstart 的完整启动流程，提供：
-    - 显式的阶段划分（bootstrap / init_nonebot / init_services / ...）
+    - 显式的阶段划分（bootstrap / init_framework / init_services / ...）
     - 按需执行（如不挂载 WebUI）
     - 一致的异常处理模式
     - 可测试性（各阶段可单独调用）
     """
 
     def __init__(self):
-        self.driver = None
+        self.runtime = NoneBotRuntime()
         self._bot_connect_last_time: dict = {}
 
     # ════════════════════════════════════════════════════════════
@@ -90,44 +86,29 @@ class Application:
         return cfg
 
     # ════════════════════════════════════════════════════════════
-    # 阶段 1: NoneBot 初始化 + 适配器注册
+    # 阶段 1: 框架初始化 + 适配器注册
     # ════════════════════════════════════════════════════════════
 
-    def init_nonebot(self, cfg: EntryConfig) -> None:
-        """初始化 NoneBot 并注册 OneBot V11 适配器。"""
-        nonebot.init(
-            host=cfg.host,
-            port=cfg.port,
-            log_level=cfg.log_level,
-            command_start=cfg.command_start,
-        )
+    def init_framework(self, cfg: EntryConfig) -> None:
+        """初始化框架并注册适配器（委托给 NoneBotRuntime）。"""
+        self.runtime.init(cfg)
 
-        driver = nonebot.get_driver()
-        driver.register_adapter(ONEBOT_V11_ADAPTER)
+        # 注册当前协议适配器（供 handlers/message.py 等使用）
+        from adapters import set_adapter
+        from adapters.onebot_v11 import OneBotProtocolAdapter
 
-        setup_nonebot_log_level()
+        set_adapter(OneBotProtocolAdapter())
 
-        # 连接事件回调
-        @driver.on_bot_connect
-        async def _on_bot_connect(bot: OneBotBot):
-            now = time.time()
-            last = self._bot_connect_last_time.get(bot.self_id, 0)
-            if now - last > 5:  # 5秒内去重
-                self._bot_connect_last_time[bot.self_id] = now
-                logger.success(f"机器人 {mask_qq(bot.self_id)} 已连接")
+        # Bot 连接事件回调（应用层逻辑：去重 + 日志）
+        self.runtime.on_bot_connect(self._on_bot_connect)
 
-        # loguru 文件输出
-        log_file = Path(__file__).resolve().parent.parent / "logs" / "console.log"
-        log_file.parent.mkdir(parents=True, exist_ok=True)
-        loguru_logger.add(
-            str(log_file),
-            rotation="10 MB",
-            retention=5,
-            level=cfg.log_level,
-            format="{time:MM-DD HH:mm:ss} [{level}] {name} | {message}",
-        )
-
-        self.driver = driver
+    async def _on_bot_connect(self, bot) -> None:
+        """Bot 连接回调：去重日志记录。"""
+        now = time.time()
+        last = self._bot_connect_last_time.get(bot.self_id, 0)
+        if now - last > 5:  # 5秒内去重
+            self._bot_connect_last_time[bot.self_id] = now
+            logger.success(f"机器人 {mask_qq(bot.self_id)} 已连接")
 
     # ════════════════════════════════════════════════════════════
     # 阶段 2: 服务初始化
@@ -153,7 +134,7 @@ class Application:
     # ════════════════════════════════════════════════════════════
 
     def bind_handlers(self) -> None:
-        """导入事件处理器并绑定到 NoneBot。"""
+        """导入事件处理器并绑定到框架。"""
         # 主消息处理器（handlers.message 使用 NoneBot 装饰器）
         import handlers.message  # noqa: F401
 
@@ -167,11 +148,19 @@ class Application:
     # ════════════════════════════════════════════════════════════
 
     def mount_webui(self) -> None:
-        """挂载 WebUI 管理界面到 NoneBot ASGI 应用（可选）。"""
+        """挂载 WebUI 管理界面到 ASGI 应用（可选）。"""
         if not _raw_config.webui_enabled:
             logger.info("WebUI 未启用，跳过挂载")
             return
         try:
+            # 注入运行时上下文到 WebUI
+            from webui import set_asgi_app, set_bot_provider, set_start_time
+
+            set_asgi_app(self.runtime.asgi_app)
+            set_bot_provider(self.runtime.get_bot)
+            # runtime.run() 尚未执行，start_time 还是 0.0，直接用当前时间
+            set_start_time(time.time())
+
             from webui.server import mount_webui
 
             mount_webui()
@@ -190,7 +179,10 @@ class Application:
         try:
             from handlers.wechat_bridge import setup_wechat_bridge
 
-            setup_wechat_bridge(self.driver)
+            # setup_wechat_bridge 返回启动协程列表，注册到 runtime
+            startup_coros = setup_wechat_bridge()
+            for coro in startup_coros:
+                self.runtime.on_startup(coro)
         except Exception as e:
             logger.error(f"微信桥接启动配置失败: {e}")
 
@@ -199,9 +191,9 @@ class Application:
     # ════════════════════════════════════════════════════════════
 
     def run(self) -> None:
-        """执行完整启动流程，阻塞至 NoneBot 停止。"""
+        """执行完整启动流程，阻塞至框架停止。"""
         cfg = self.bootstrap()
-        self.init_nonebot(cfg)
+        self.init_framework(cfg)
         self.init_services()
         self.validate_config()
         self.bind_handlers()
@@ -220,10 +212,5 @@ class Application:
 
         loop.set_exception_handler(_handle_global_exception)
 
-        # 启动 NoneBot
-        try:
-            logger.info("开始启动 NoneBot2 服务...")
-            setattr(self.driver, "_start_time", time.time())
-            nonebot.run()
-        except Exception as e:
-            logger.error(f"启动失败: {e}", exc_info=True)
+        # 启动事件循环
+        self.runtime.run()

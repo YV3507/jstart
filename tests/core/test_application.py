@@ -30,7 +30,7 @@ class TestApplicationBootstrap(unittest.TestCase):
 
         methods = [
             "bootstrap",
-            "init_nonebot",
+            "init_framework",
             "init_services",
             "validate_config",
             "bind_handlers",
@@ -50,15 +50,13 @@ class TestApplicationBootstrap(unittest.TestCase):
 class TestApplicationPhaseOrder(unittest.TestCase):
     """验证 Application.run() 按正确顺序调用各阶段。"""
 
-    @patch("core.application.nonebot")
     @patch("core.application.sync_webui_editable_fields")
     @patch("core.application.setup_root_logger")
     @patch("core.application.EntryConfig")
     @patch("core.application.validate_field_visibility", return_value=[])
-    @patch("core.application.setup_nonebot_log_level")
-    def test_run_calls_phases_in_order(self, mock_setup_log, mock_validate,
-                                       mock_entry, mock_logger, mock_sync, mock_nonebot):
-        """验证 run() 按 bootstrap → init_nonebot → init_services → ... 顺序调用。"""
+    def test_run_calls_phases_in_order(self, mock_validate,
+                                       mock_entry, mock_logger, mock_sync):
+        """验证 run() 按 bootstrap → init_framework → init_services → ... 顺序调用。"""
         from core.application import Application
 
         mock_cfg = MagicMock()
@@ -81,7 +79,7 @@ class TestApplicationPhaseOrder(unittest.TestCase):
             return wrapper
 
         app.bootstrap = track_phase("bootstrap")  # type: ignore[assignment]
-        app.init_nonebot = track_phase("init_nonebot")  # type: ignore[assignment]
+        app.init_framework = track_phase("init_framework")  # type: ignore[assignment]
         app.init_services = track_phase("init_services")  # type: ignore[assignment]
         app.validate_config = track_phase("validate_config")  # type: ignore[assignment]
         app.bind_handlers = track_phase("bind_handlers")  # type: ignore[assignment]
@@ -92,7 +90,7 @@ class TestApplicationPhaseOrder(unittest.TestCase):
         with patch.object(app, "run", wraps=app.run) as wrapped_run:
             # 手动模拟 run 的核心逻辑
             app.bootstrap()
-            app.init_nonebot(None)  # type: ignore[arg-type]
+            app.init_framework(None)  # type: ignore[arg-type]
             app.init_services()
             app.validate_config()
             app.bind_handlers()
@@ -101,7 +99,7 @@ class TestApplicationPhaseOrder(unittest.TestCase):
 
         expected_order = [
             "bootstrap",
-            "init_nonebot",
+            "init_framework",
             "init_services",
             "validate_config",
             "bind_handlers",

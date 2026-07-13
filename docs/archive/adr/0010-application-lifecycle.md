@@ -1,6 +1,7 @@
 # ADR-0010: 应用生命周期管理
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -14,7 +15,7 @@
 
 ## Decision
 
-### 一、七阶段显式启动生命周期
+### 一、八阶段显式启动生命周期
 
 `Application` 类管理完整的启动流程：
 
@@ -45,7 +46,7 @@
  阶段 6: mount_wechat()    微信桥接（可选）
          └─ WeChatBot SDK 启动 + 心跳
 
- 阶段 7: run()             进入 NoneBot 事件循环（阻塞）
+ 阶段 7: run()             注册全局异常处理器，进入 NoneBot 事件循环（阻塞）
 ```
 
 **设计原则**：
@@ -117,3 +118,9 @@ clear_all_caches()  # 遍历所有注册的 cleaner 并执行
 - `core/init_modules.py` — 服务初始化与降级逻辑
 - `utils/infra/cache_registry.py` — 缓存注册表
 - `utils/state/cache_cleaners.py` — 清理器集合
+
+## Updates
+
+| Date | Change |
+|------|--------|
+| 2026-06-22 | 初始采纳 |

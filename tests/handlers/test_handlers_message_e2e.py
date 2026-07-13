@@ -145,6 +145,12 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         from handlers.message import _get_processed_message_ids
         _get_processed_message_ids().clear()
 
+        # 注册测试用协议适配器
+        from adapters import set_adapter
+        from adapters.onebot_v11 import OneBotProtocolAdapter
+
+        set_adapter(OneBotProtocolAdapter())
+
     def _make_cfg(self, overrides: dict | None = None):
         cfg = MagicMock()
         cfg.command_start = ["/", "！"]

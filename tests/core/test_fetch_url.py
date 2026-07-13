@@ -98,6 +98,7 @@ class TestFetchUrlToolCurl(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Test", result)
         self.assertIn("方式: curl_cffi", result)
 
+    @patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
     @patch("core.tools.fetch_url.CurlSession")
     @patch("core.tools.fetch_url.FetchUrlTool._fetch_via_httpx")
     async def test_curl_fails_falls_to_httpx(self, mock_httpx, MockSession):
@@ -116,6 +117,7 @@ class TestFetchUrlToolCurl(unittest.IsolatedAsyncioTestCase):
         self.assertIn("httpx fallback", result)
         mock_httpx.assert_awaited_once()
 
+    @patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
     @patch("core.tools.fetch_url.CurlSession")
     @patch("core.tools.fetch_url.FetchUrlTool._fetch_via_httpx")
     async def test_curl_exception_falls_to_httpx(self, mock_httpx, MockSession):
@@ -139,6 +141,7 @@ class TestFetchUrlToolCurl(unittest.IsolatedAsyncioTestCase):
 # ═══════════════════════════════════════════════════════════
 
 @patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
+@patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
 class TestFetchUrlToolHttpx(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tool = FetchUrlTool()

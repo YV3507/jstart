@@ -22,12 +22,12 @@ import psutil
 import platform
 from pathlib import Path
 from fastapi import APIRouter, Depends, Query
-from nonebot import get_bot, get_driver
 from core.config_view import WebUIConfig
 from base.service_registry import Services
 from utils.text.text_utils import mask_qq
 from utils.infra.circuit_breaker import get_all_cb_stats
 from .auth import verify_admin
+from .. import get_bot, get_start_time
 
 
 def _get_cfg() -> WebUIConfig:
@@ -124,11 +124,8 @@ async def get_status(
         self_id = None
 
     # 获取启动时间
-    driver = get_driver()
-    start_time = getattr(driver, '_start_time', None)
-    if start_time is None and bot_online and bot is not None:
-        start_time = getattr(bot, 'start_time', None)
-    uptime = time.time() - start_time if start_time else None
+    start_time = get_start_time()
+    uptime = time.time() - start_time if start_time > 0 else None
 
     # 获取记忆服务统计
     memory_service = Services.memory()

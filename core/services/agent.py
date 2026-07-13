@@ -36,7 +36,7 @@ from openai._exceptions import OpenAIError
 from core.config_view import AgentServiceConfig, ToolConfig
 from base.configurable import Configurable
 from base.service_registry import Services
-from core.tools import ToolRegistry, BaseTool, SearchMemoryTool, WebSearchTool, OniWikiTool, OniRagSearchTool, FetchUrlTool, SystemTimeTool
+from core.tools import ToolRegistry, BaseTool, SearchMemoryTool, WebSearchTool, OniWikiTool, OniRagSearchTool, FetchUrlTool, SystemTimeTool, GetGroupMsgHistoryTool, GetFriendMsgHistoryTool
 from core.tools.adjust_effort import AdjustEffortTool
 from pipeline.steps.effort_utils import get_effort_config
 from utils.infra.logger import logger
@@ -49,7 +49,7 @@ from .agent_compaction import AgentCompactionMixin
 from .agent_hook_mixin import AgentHookMixin
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
-# 内置 6 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
+# 内置 8 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
 #   - enable_rtk: bool          — 是否启用 RTK 实时冗余裁剪（工具输出过长时自动压缩）
 #   - output_filter: callable   — RTK 裁剪函数，接受 str 返回 (str, saved_chars)
 #   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
@@ -72,6 +72,8 @@ _tool_registry.register(OniWikiTool())
 _tool_registry.register(OniRagSearchTool())
 _tool_registry.register(FetchUrlTool())
 _tool_registry.register(SystemTimeTool())
+_tool_registry.register(GetGroupMsgHistoryTool())
+_tool_registry.register(GetFriendMsgHistoryTool())
 
 
 class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):

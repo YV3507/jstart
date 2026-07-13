@@ -1,6 +1,7 @@
 # ADR-0011: 弹性工程模式
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -143,3 +144,9 @@ HALF_OPEN ──(探测失败)──────────→ OPEN
 - `utils/throttle/throttle.py` — 限流与重试
 - `utils/throttle/__init__.py` — `common_retry`、`common_retry_with_5xx`
 - `pipeline/parser.py` — 请求合并示例
+
+## Updates
+
+| Date | Change |
+|------|--------|
+| 2026-06-22 | 初始采纳 |

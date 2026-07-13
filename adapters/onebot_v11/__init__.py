@@ -7,10 +7,21 @@ OneBot V11 适配器 — 事件/消息/Bot 的协议前置转换层。
   - event.py    → 事件转换（OneBot 原生事件 → 协议无关抽象事件）
   - bot.py      → Bot 适配器（OneBotBot 包装为 BotProtocol）
 
+同时提供 OneBotProtocolAdapter，实现 adapters.ProtocolAdapter 接口，
+供 adapters.set_adapter() 注册为当前协议适配器。
+
 关联文档：
   - 协议抽象定义：base/
   - 架构设计 - 协议前置：docs/architecture.md#一概述
 """
+
+from __future__ import annotations
+
+from typing import Any
+
+from adapters import ProtocolAdapter
+from base.bot_protocol import BotProtocol
+from base.events import MessageEvent, NoticeEvent
 
 from .message import (
     incoming_from_onebot,
@@ -23,6 +34,20 @@ from .event import (
 )
 from .bot import OneBotBotAdapter
 
+
+class OneBotProtocolAdapter(ProtocolAdapter):
+    """OneBot V11 协议适配器 — 实现 ProtocolAdapter 接口。"""
+
+    def create_bot_adapter(self, bot: Any) -> BotProtocol:
+        return OneBotBotAdapter(bot)
+
+    def convert_message_event(self, event: Any, self_id: str) -> MessageEvent:
+        return message_event_from_onebot(event, self_id)
+
+    def convert_notice_event(self, event: Any, self_id: str) -> NoticeEvent:
+        return notice_event_from_onebot(event, self_id)
+
+
 __all__ = [
     "incoming_from_onebot",
     "outgoing_to_onebot",
@@ -30,4 +55,5 @@ __all__ = [
     "message_event_from_onebot",
     "notice_event_from_onebot",
     "OneBotBotAdapter",
+    "OneBotProtocolAdapter",
 ]

@@ -42,10 +42,12 @@ from utils.infra.errors import RateLimitExceeded
 from utils.infra.cache_registry import register_cache_cleaner
 from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
+from base.service_registry import registry as _service_registry
+from base.service_registry import Services as _Services
 from pipeline.message_aggregator import MessageAggregator
 from utils.text.auto_blacklist import trigger_injection_response
 from utils.state import message_dedup as _message_dedup
-from adapters.onebot_v11 import OneBotBotAdapter, message_event_from_onebot
+from adapters import get_adapter as _get_adapter
 
 
 # ── 零 LLM 开销的启发式注入检测（仅用于占位文本路径） ────────────
@@ -142,8 +144,11 @@ async def handle_message(event: MessageEvent, bot: Bot):
         if any(raw_text.startswith(prefix) for prefix in HandlerConfig.from_global().command_start):
             return
 
-        base_event = message_event_from_onebot(event, str(bot.self_id))
-        bot_adapter = OneBotBotAdapter(bot)
+        _adapter = _get_adapter()
+        base_event = _adapter.convert_message_event(event, str(bot.self_id))
+        bot_adapter = _adapter.create_bot_adapter(bot)
+        # 注册 Bot 适配器到 ServiceRegistry，供 Agent 工具通过 Services.bot() 访问
+        _service_registry.register(_Services.BOT, bot_adapter)
         ctx = MessageContext.from_base(
             base_event, bot_adapter,
             original_event=event, original_bot=bot,
@@ -176,8 +181,17 @@ async def handle_message(event: MessageEvent, bot: Bot):
         await ctx.initialize()
 
         if MessageContextConfig.from_global().enable_message_aggregation:
-            # 聚集模式已用聚合文本覆盖 raw_text，引用/转发解析结果无效，取消后台任务
-            ctx._cancel_enhance_task()
+            # 等待引用/转发解析完成，将引用上下文合并到聚合文本中
+            await ctx.ensure_enhanced_message()
+            enhanced = ctx.data.user_text
+            aggregated = ctx.data.raw_text
+            if enhanced and enhanced != aggregated and ctx.data.base_event is not None:
+                base_text = ctx.data.base_event.get_plaintext().strip()
+                if enhanced.startswith(base_text):
+                    extra = enhanced[len(base_text):].strip()
+                    if extra:
+                        ctx.data.user_text = f"{extra}\n{aggregated}"
+                        ctx.data.raw_text = f"{extra}\n{aggregated}"
 
         if not await ctx.check_permission():
             ctx._cancel_enhance_task()

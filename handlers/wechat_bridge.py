@@ -1,17 +1,17 @@
-# handlers/wechat_bridge.py
 """
 微信桥接启动配置
 
 职责：
   从 ServiceRegistry 获取 WeChatBotAdapter 实例，
   注册消息回调函数（将微信消息转换为 MessageContext 管线处理），
-  并在 NoneBot driver 的 on_startup 事件中启动微信适配器。
+  返回启动协程供 Application 注册到框架生命周期。
 
-此模块在 bot.py 中调用 setup_wechat_bridge(driver) 激活。
+此模块在 core/application.py 中调用 setup_wechat_bridge() 激活，
+返回的启动协程由框架运行时（NoneBotRuntime）在 on_startup 时执行。
 """
 
 import asyncio
-from typing import Any
+from typing import Any, Callable, Coroutine, List
 
 from base.service_registry import Services
 from base.message import OutgoingMessage
@@ -74,23 +74,30 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
             pass
 
 
-def setup_wechat_bridge(driver: Any) -> None:
+def setup_wechat_bridge() -> List[Callable[[], Coroutine[Any, Any, None]]]:
     """
-    配置微信桥接：注册消息回调和 on_startup 启动事件。
+    配置微信桥接并返回启动协程列表。
 
-    Args:
-        driver: NoneBot2 driver 实例，用于注册启动回调
+    从 ServiceRegistry 获取微信适配器实例，注册消息回调。
+    返回的启动协程由 Application 注册到框架运行时的 on_startup 生命周期。
+
+    Returns:
+        启动协程列表（通常为 0 或 1 个），供 Application 注册到框架生命周期
     """
+    startup_coros: List[Callable[[], Coroutine[Any, Any, None]]] = []
     try:
         wechat_adapter = Services.wechat()
         if wechat_adapter is not None and hasattr(wechat_adapter, 'start'):
             wechat_adapter.on_message_callback = _on_wechat_base_event
 
-            @driver.on_startup
             async def _start_wechat():
                 logger.info("微信桥接服务将在后台启动（扫码登录后即自动恢复）...")
                 asyncio.create_task(wechat_adapter.start())
 
+            startup_coros.append(_start_wechat)
+
         logger.info("微信桥接配置已完成")
     except Exception as e:
         logger.error(f"微信桥接启动配置失败: {e}")
+
+    return startup_coros

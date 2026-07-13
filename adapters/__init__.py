@@ -1,4 +1,3 @@
-# adapters/__init__.py
 """
 适配器层 — 各协议平台的实现集合。
 
@@ -6,9 +5,65 @@
   将外部平台（QQ、微信等）的原生事件/消息/API
   转换为基础协议抽象（base/ 包定义），使业务层与平台解耦。
 
+提供 ProtocolAdapter 工厂机制，运行时可切换适配器实现，
+使核心管线代码不直接依赖任何具体协议适配器。
+
 当前内置适配器：
   - onebot_v11/    — QQ 机器人（OneBot V11 协议）
   - wechat/        — 微信桥接（基于 iLink SDK）
 
 添加新平台适配器指南见 docs/dev-guide.md §四。
 """
+
+from __future__ import annotations
+
+from typing import Any, Optional, Protocol
+
+from base.bot_protocol import BotProtocol
+from base.events import MessageEvent, NoticeEvent
+
+
+class ProtocolAdapter(Protocol):
+    """协议适配器接口 — 将平台原生类型转换为协议无关抽象。"""
+
+    def create_bot_adapter(self, bot: Any) -> BotProtocol:
+        """将平台原生 Bot 对象包装为 BotProtocol。"""
+        ...
+
+    def convert_message_event(self, event: Any, self_id: str) -> MessageEvent:
+        """将平台原生消息事件转换为协议无关 MessageEvent。"""
+        ...
+
+    def convert_notice_event(self, event: Any, self_id: str) -> NoticeEvent:
+        """将平台原生通知事件转换为协议无关 NoticeEvent。"""
+        ...
+
+
+# ── 全局适配器注册 ───────────────────────────────────────────────
+
+_current_adapter: Optional[ProtocolAdapter] = None
+
+
+def set_adapter(adapter: ProtocolAdapter) -> None:
+    """设置当前协议适配器。
+
+    由 Application 在启动时调用（init_framework 阶段）。
+    """
+    global _current_adapter
+    _current_adapter = adapter
+
+
+def get_adapter() -> ProtocolAdapter:
+    """获取当前协议适配器。
+
+    Returns:
+        当前适配器实例
+
+    Raises:
+        RuntimeError: 未调用 set_adapter() 时抛出
+    """
+    if _current_adapter is None:
+        raise RuntimeError(
+            "Protocol adapter not set — call adapters.set_adapter() during startup"
+        )
+    return _current_adapter

@@ -1,6 +1,6 @@
 # 二次开发指南
 
-> **相关 ADR**：[ADR-0009: 协议前置架构](adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](adr/0014-rtk-filter.md)
+> **相关 ADR**：[ADR-0009: 协议前置架构](adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](adr/0016-llm-architecture.md)
 
 扩展 Jstart 的功能涉及以下能力：添加新服务、新 Agent 工具、新命令、新协议适配器、管理全局缓存。
 
@@ -122,7 +122,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`core/tools/base.py`](../core/tools/base.py)。
 
-内置 6 个 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 9 个 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
@@ -132,6 +132,9 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `OniRagSearchTool` | [`core/tools/oni_rag.py`](../core/tools/oni_rag.py) | 《缺氧》本地 RAG 知识库关键词匹配检索 |
 | `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
+| `GetGroupMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取指定群聊的最近消息记录 |
+| `GetFriendMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取与指定好友的最近私聊记录 |
+| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别），由 `_run_loop` 拦截处理 |
 
 工具基类规范见 [`core/tools/base.py`](../core/tools/base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
 

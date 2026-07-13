@@ -26,4 +26,6 @@
 
 ## Evolution
 
-- **2025-06**：新增 `is_context_safe()`（多轮渐进式攻击检测）作为步骤 8 的并行子任务，非独立顺序步骤。在 `handlers/message.py` 中通过 `asyncio.create_task` 与 `route()` 同步启动，`route()` 返回后 await 结果。详见 `pipeline/security.py`。
+- **2025-06**：新增 `is_context_safe()`（多轮渐进式攻击检测）。该函数**并非 `MessageContext` 的方法**，而是由 `handlers/message.py` 在步骤 8 处以 `asyncio.create_task` 创建，与 `route()` 并行执行。`route()` 返回后 await 其结果——因此它在概念上属于**管线级联并行任务**而非独立步骤。详见 `pipeline/security.py`。
+
+> **设计澄清**：管线"12 步"的计数仅包括 `MessageContext` 的线性编排方法。`is_context_safe()` 是 handler 层为优化延迟引入的并行任务，不属于步骤计数。这一区分在引入新的并行任务时（如 Mermaid 渲染卸载）可复用相同的模式：handler 层 `create_task` → 管线步骤异步等待结果。

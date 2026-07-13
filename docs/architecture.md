@@ -88,11 +88,12 @@ graph LR
 | 层级 | 目录/模块 | 职责 |
 |------|-----------|------|
 | **协议层** | `base/` (message.py, events.py, bot_protocol.py) | 协议无关的抽象定义：消息模型、事件模型、Bot 接口 |
-| **适配器层** | `adapters/` | 将各平台协议转换为协议抽象（当前：OneBot V11、微信） |
+| **适配器层** | `adapters/` | 将各平台协议转换为协议抽象（当前：OneBot V11、微信）。通过 `adapters.ProtocolAdapter` 接口 + `set_adapter()/get_adapter()` 工厂注入，核心入口不硬编码具体适配器 |
 | **表现层** | `handlers/`, `commands/` | **纯函数**，接收协议无关的 `MessageEvent`，解析参数，委托给应用层处理。与 NoneBot 零耦合 |
-| **绑定层** | `core/dispatcher.py`, `core/event_bindings.py` | 事件注册中心 + 项目中**唯一**直接依赖 NoneBot 的绑定薄层。将纯函数 handler 注册到 NoneBot matcher |
+| **绑定层** | `core/dispatcher.py`, `core/event_bindings.py` | 事件注册中心 + NoneBot 绑定薄层。将纯函数 handler 注册到 NoneBot matcher |
+| **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
 | **应用层** | `core/services/`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具 |
-| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：19 个 ConfigView（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
+| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：21 个 ConfigView（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
 | **工具层** | `core/tools/`, `config/prompts.py`, `utils/infra/decorators.py` | Agent 工具注册表 + PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
@@ -309,14 +310,14 @@ async def some_step(ctx: MessageContext):
        │  — 仅 config_view.py 内部 from_global() 方法引用 —
        │     （通过 ConfigViewBase 自动 _FIELD_NAMES 映射）
        ▼
-[core/config_view.py]                    19 个 ConfigView（_FIELD_NAMES 风格）
+[core/config_view.py]                    21 个 ConfigView（_FIELD_NAMES 风格）
        │                                 分布在 base/config_views/service_configs.py / system_configs.py
        │                                 全部继承 base/config_view_base.py 的 ConfigViewBase
        │                                 from_global() 自动通过字段名映射
        │                                 新增 ConfigView 时零样板代码
        ▼
 [各业务模块]                             通过 _get_cfg() 读取配置
-       │                                 6 个服务类：base/configurable.py 的 Configurable 混入类提供
+       │                                 5 个服务类：base/configurable.py 的 Configurable 混入类提供
        │                                 工具模块：模块级 _get_cfg() 函数
        │                                 每次调用 = 最新配置，热重载 100% 兼容
        ▼
@@ -325,7 +326,7 @@ async def some_step(ctx: MessageContext):
 
 **Settings 元类** (`config/config_loader.py`)：自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用而非值，确保热重载后读取最新值。
 
-这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 240+ 个字段。
+这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~280 个字段。
 
 详见三个关键基类的源码实现：
 
@@ -383,7 +384,24 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
     └─ config/__init__.py     (低优先级，默认值，单一真实来源)
 ```
 
-> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](../config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](../config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](../config/fields/memory.py)（记忆/RAG/AI 检索/迭代检索）、[`config/fields/message.py`](../config/fields/message.py)（消息/审核/限流/消息聚集）、[`config/fields/webui.py`](../config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
+> **配置字段定义文件**：各配置项的默认值、说明、分组定义在 `config/fields/` 目录下的 **12 个文件**中（按业务域拆分）：
+>
+> | 文件 | 内容 |
+> |------|------|
+> | [`config/fields/core.py`](../config/fields/core.py) | 核心机器人行为（管理员、群/好友白名单、Bot 昵称） |
+> | [`config/fields/llm.py`](../config/fields/llm.py) | LLM 服务（API Base/Key/Model）+ OCR + Agent |
+> | [`config/fields/memory.py`](../config/fields/memory.py) | 长期记忆（FTS5/ChromaDB/AI 检索/迭代检索/实体） |
+> | [`config/fields/message.py`](../config/fields/message.py) | 消息处理（审核/限流/消息聚集/表情映射/微信降级） |
+> | [`config/fields/webui.py`](../config/fields/webui.py) | WebUI 管理界面（认证/端口/文档） |
+> | [`config/fields/access.py`](../config/fields/access.py) | 接入控制（全局开关/关键词触发/角色控制） |
+> | [`config/fields/agent.py`](../config/fields/agent.py) | Agent 行为（工具启用/RTK/循环控制/缓存预热） |
+> | [`config/fields/interaction.py`](../config/fields/interaction.py) | 用户交互（戳一戳回复/超时提示/消息收集） |
+> | [`config/fields/ratelimit.py`](../config/fields/ratelimit.py) | 限流阈值（用户级/全局级/管理员豁免） |
+> | [`config/fields/security.py`](../config/fields/security.py) | 安全策略（PII 检测/注入检测/自动黑名单） |
+> | [`config/fields/vision.py`](../config/fields/vision.py) | 视觉服务（图像描述提供商和密钥） |
+> | [`config/fields/wechat.py`](../config/fields/wechat.py) | 微信桥接（启用/心跳/降级模式） |
+>
+> 字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
 
 **热重载机制** (`/重载服务` 或 WebUI 保存)：
 1. 重新加载配置（`reload_settings()`），重新读取 `.env` + `settings.json`。
@@ -689,7 +707,7 @@ sequenceDiagram
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 7 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / rtk_filter） |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / get_group_msg_history / get_friend_msg_history + 动态注入 _adjust_effort）。RTK 由 `BaseTool.output_filter()` 自动调用，非独立工具 |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方"七、全局状态管理"） |
@@ -749,6 +767,7 @@ sequenceDiagram
 | [ADR-0013](archive/adr/0013-config-preset-delta.md) | 配置预设差量合并 | Accepted |
 | [ADR-0014](archive/adr/0014-rtk-filter.md) | RTK 实时冗余裁剪 | Accepted |
 | [ADR-0015](archive/adr/0015-test-isolation-strategy.md) | 测试隔离策略 | Accepted |
+| [ADR-0016](archive/adr/0016-llm-architecture.md) | LLM 交互架构 | Accepted |
 
 > **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 
@@ -760,7 +779,11 @@ sequenceDiagram
 
 ### A.1 启动初始化时序
 
-启动流程由 [`core/application.py`](../core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_nonebot → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
+启动流程由 [`core/application.py`](../core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_framework → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
+
+`Application` 不直接依赖 NoneBot。NoneBot 的初始化/事件循环/生命周期钩子统一封装在 [`core/runtime.py`](../core/runtime.py) 的 `NoneBotRuntime` 中，Application 以组合方式委托调用。若替换框架，只需提供新的 Runtime 实现。
+
+协议适配器通过工厂模式解耦：`adapters.set_adapter()` 在 `init_framework` 阶段注册当前适配器（`OneBotProtocolAdapter`），核心入口通过 `adapters.get_adapter()` 获取，不再硬编码 OneBot 类型。
 
 ### A.2 MessageContext 状态机
 

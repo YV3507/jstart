@@ -20,9 +20,11 @@ from .oni_wiki import OniWikiTool
 from .oni_rag import OniRagSearchTool
 from .fetch_url import FetchUrlTool
 from .system_time import SystemTimeTool
+from .msg_history import GetGroupMsgHistoryTool, GetFriendMsgHistoryTool
 
 __all__ = [
     "ToolRegistry", "BaseTool",
     "SearchMemoryTool", "WebSearchTool",
     "OniWikiTool", "OniRagSearchTool", "FetchUrlTool", "SystemTimeTool",
+    "GetGroupMsgHistoryTool", "GetFriendMsgHistoryTool",
 ]

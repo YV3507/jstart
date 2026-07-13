@@ -1,6 +1,7 @@
 # ADR-0015: 测试隔离策略
 
 - **Date**: 2026-06-22
+- **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 

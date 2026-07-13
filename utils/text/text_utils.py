@@ -31,9 +31,8 @@ def truncate_msg(msg: str, max_len: int = 100) -> str:
 
 
 def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segment_count: int = 0):
-    from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
 
-    if isinstance(event, GroupMessageEvent):
+    if hasattr(event, 'group_id'):
         group_id = mask_qq(event.group_id)
         user_id = mask_qq(event.user_id)
         if is_forward:
@@ -45,7 +44,7 @@ def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segm
             logger.success(
                 f"[message.group.reply]: Reply to {user_id}@[群:{group_id}] '{truncated}'"
             )
-    elif isinstance(event, PrivateMessageEvent):
+    elif hasattr(event, 'user_id'):
         user_id = mask_qq(event.user_id)
         if is_forward:
             logger.success(

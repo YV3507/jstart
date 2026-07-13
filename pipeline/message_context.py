@@ -368,9 +368,9 @@ class MessageContext:
     async def _do_enhance_message(self) -> None:
         """后台任务：解析引用/转发消息。"""
         try:
-            if self.data.original_event is not None and self.data.original_bot is not None:
+            if self.data.original_event is not None:
                 self.user_text = await get_enhanced_user_message(
-                    self.data.original_event, self.data.original_bot, self.raw_text
+                    self.data.original_event, self.base_bot, self.raw_text
                 )
         except Exception as e:
             logger.error(f"解析引用/转发消息失败: {e}")
