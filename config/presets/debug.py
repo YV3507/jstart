@@ -26,7 +26,7 @@ PRESET = {
         "ENABLE_RATELIMIT": False,
         "GLOBAL_RATELIMIT_ENABLE": False,
         "ENABLE_AGENT": True,
-        "AGENT_ENABLE_COMPLEXITY": 0,
+        "ENABLE_AGENT_ROUTING": True,
         "AGENT_MAX_ITERATIONS": 3,
         "AGENT_TIMEOUT": 60,
         "AGENT_TOOL_TIMEOUT": 10,

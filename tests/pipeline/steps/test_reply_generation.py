@@ -260,7 +260,7 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result, "（模型返回了空内容）")
 
-    async def test_uses_reasoner_model_for_high_complexity(self):
+    async def test_uses_reasoner_model_for_high_effort(self):
         from pipeline.steps.reply_generation import _direct_reply
         ctx = _make_ctx()
         call_mock = AsyncMock(return_value="推理回复")
@@ -269,10 +269,10 @@ class TestDirectReply(unittest.IsolatedAsyncioTestCase):
         with patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed:
             mock_compressed.return_value = []
             await _direct_reply(
-                ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, 1
+                ctx, "system prompt", [], [], {"role": "user", "content": "你好"}, "high"
             )
 
-        # complexity >= 1 时应使用 deepseek_reasoner_model
+        # effort="high" 时应使用 deepseek_reasoner_model
         call_args = call_mock.call_args
         self.assertEqual(call_args[1]["model"], "deepseek-reasoner")
 
@@ -298,7 +298,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
             mock_md.side_effect = lambda x: x
 
-            result, pending = await generate_reply(ctx, use_agent=False, complexity=0)
+            result, pending = await generate_reply(ctx, use_agent=False, complexity=0, effort="low")
 
         self.assertIsNotNone(result)
         self.assertIsNone(pending)
@@ -323,7 +323,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
             mock_agent.run = AsyncMock(return_value="Agent回复内容")
             mock_md.side_effect = lambda x: x
 
-            result, pending = await generate_reply(ctx, use_agent=True, complexity=1)
+            result, pending = await generate_reply(ctx, use_agent=True, complexity=1, effort="medium")
 
         self.assertEqual(result, "Agent回复内容")
         self.assertIsNotNone(pending)
@@ -349,7 +349,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
             mock_agent.run = AsyncMock(side_effect=Exception("agent error"))
             mock_md.side_effect = lambda x: x
 
-            result, pending = await generate_reply(ctx, use_agent=True, complexity=0)
+            result, pending = await generate_reply(ctx, use_agent=True, complexity=0, effort="low")
 
         self.assertIn("处理失败", result)
         self.assertIsNone(pending)

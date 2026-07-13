@@ -225,28 +225,31 @@ class OpenAIService(Configurable, LLMService):
         return response.choices[0].message
         
     @common_retry_with_5xx
-    async def adaptive_router(self, query: str, send_func=None) -> tuple[int, bool]:
-        """路由判断：评估用户消息的复杂度和安全性。
+    async def adaptive_router(self, query: str, send_func=None) -> tuple[int, str, bool]:
+        """路由判断：评估用户消息的复杂度、effort 级别和安全性。
 
         使用低延迟路由模型快速分类消息，决定后续处理路径：
         - 复杂度 0-2：分别对应简单/中等/复杂对话
         - 复杂度 3：检测到注入攻击
+        - effort 由 complexity 初始映射：{0: "low", 1: "medium", 2: "high"}
 
         Args:
             query: 用户消息文本
             send_func: 可选，用于在路由过程中发送中间提示
 
         Returns:
-            (复杂度等级, 是否为注入攻击)
-            复杂度：0=简单, 1=中等, 2=复杂；注入：True=检测到提示注入
+            (复杂度等级, effort级别, 是否为注入攻击)
+            复杂度：0=简单, 1=中等, 2=复杂
+            effort："low" | "medium" | "high"
+            注入：True=检测到提示注入
         """
         cfg = self._get_cfg()
         if not cfg.enable_adaptive_routing:
-            return 0, False
+            return 0, "low", False
 
         if not await check_global_rate_limit():
             logger.warning("路由判断时全局限流已触发，使用默认简单策略")
-            return 0, False
+            return 0, "low", False
 
         prompt = cfg.unified_routing_prompt_template.format(query=query)
         answer = await _router_call_with_retry(self.client, cfg, prompt)
@@ -339,20 +342,25 @@ def _parse_routing_number(answer: str) -> Optional[int]:
     return None
 
 
-def _router_handle_empty(cfg: LLMServiceConfig) -> tuple[int, bool]:
+def _complexity_to_effort(complexity: int) -> str:
+    """将 complexity 映射为初始 effort 级别。"""
+    return {0: "low", 1: "medium", 2: "high"}.get(complexity, "low")
+
+
+def _router_handle_empty(cfg: LLMServiceConfig) -> tuple[int, str, bool]:
     """路由返回空或解析失败时的降级处理。"""
     logger.warning("触发路由降级策略")
     if cfg.routing_fallback_action in ("block", "inject"):
         logger.warning("降级策略为 block/inject，视为注入拦截")
-        return 0, True
-    return 0, False
+        return 0, "low", True
+    return 0, "low", False
 
 
 async def _router_map_result(
     result: int, query: str, cfg: LLMServiceConfig, send_func,
-) -> tuple[int, bool]:
+) -> tuple[int, str, bool]:
     """
-    将路由数字映射为 (复杂度等级, 是否注入)。
+    将路由数字映射为 (复杂度, effort, 是否注入)。
 
     result 含义：
       0 — 简单问题
@@ -362,11 +370,11 @@ async def _router_map_result(
     """
     if result == 3:
         logger.warning(f"路由检测到注入: {query[:50]}...")
-        return 0, True
+        return 0, "low", True
     if result >= 1:
         level = "复杂" if result == 2 else "中等"
         logger.info(f"路由判断为{level}问题")
         if cfg.enable_deepseek_message and cfg.deepseek_message and send_func:
             await send_func(cfg.deepseek_message)
-        return result, False
-    return 0, False
+        return result, _complexity_to_effort(result), False
+    return 0, "low", False

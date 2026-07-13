@@ -39,7 +39,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.mock_llm = MagicMock()
         self.mock_llm.call = AsyncMock(return_value="测试回复：叽！")
         self.mock_llm.call_with_tools = AsyncMock()
-        self.mock_llm.adaptive_router = AsyncMock(return_value=(0, False))
+        self.mock_llm.adaptive_router = AsyncMock(return_value=(0, "low", False))
 
         self.mock_memory = MagicMock()
         self.mock_memory.search_memory = AsyncMock(return_value=[])
@@ -79,7 +79,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
 
-        self.mock_llm.adaptive_router = AsyncMock(return_value=(0, True))
+        self.mock_llm.adaptive_router = AsyncMock(return_value=(0, "low", True))
 
         event = MagicMock()
         event.user_id = 555555
@@ -129,7 +129,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.build_final_text()
         await ctx.audit_input()
 
-        _, is_injection = await ctx.route(None)
+        _, _, is_injection = await ctx.route(None)
         self.assertTrue(is_injection)
 
     async def test_pipeline_rate_limit_triggered(self):
@@ -287,7 +287,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.build_final_text()
         await ctx.audit_input()
 
-        reply, _ = await ctx.generate_reply(use_agent=False, complexity=0, send_func=None)
+        reply, _ = await ctx.generate_reply(use_agent=False, complexity=0, effort="low", send_func=None)
         self.assertIn("AI服务暂时不可用", reply)
 
     async def test_pipeline_private_message_allowed(self):
@@ -390,7 +390,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.build_final_text()
         await ctx.audit_input()
 
-        reply, pending = await ctx.generate_reply(use_agent=False, complexity=0, send_func=None)
+        reply, pending = await ctx.generate_reply(use_agent=False, complexity=0, effort="low", send_func=None)
 
         # 普通对话模式：pending 应为 None
         self.assertIsInstance(reply, str)
@@ -456,7 +456,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.build_final_text()
         await ctx.audit_input()
 
-        reply, pending = await ctx.generate_reply(use_agent=True, complexity=1, send_func=None)
+        reply, pending = await ctx.generate_reply(use_agent=True, complexity=1, effort="medium", send_func=None)
 
         self.assertIsInstance(reply, str)
         self.assertIsNotNone(pending, "Agent 模式应返回 pending_history")

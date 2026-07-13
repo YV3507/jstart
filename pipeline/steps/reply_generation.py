@@ -43,6 +43,7 @@ async def generate_reply(
     ctx: "MessageContext",
     use_agent: bool,
     complexity: int,
+    effort: str = "low",
     send_func=None,
 ) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
     """
@@ -55,6 +56,7 @@ async def generate_reply(
     Args:
         use_agent: 是否启用 Agent 工具调用模式
         complexity: 复杂度等级，用于选择模型
+        effort: effort 级别（"low" | "medium" | "high"），用于资源预算分配
         send_func: 发送回调，传给 Agent 用于在思考过程中回复
 
     Returns:
@@ -62,7 +64,7 @@ async def generate_reply(
         Agent 历史将通过 commit_agent_history() 在 send_reply 成功后提交。
     """
     context_messages = await get_context_messages(ctx.conversation_id)
-    long_term_memories = await retrieve_memories(ctx, complexity)
+    long_term_memories = await retrieve_memories(ctx, effort)
 
     memory_messages = await _build_memory_messages(ctx, long_term_memories)
 
@@ -76,11 +78,11 @@ async def generate_reply(
 
     if use_agent:
         reply, pending_history = await _agent_reply(
-            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, send_func
+            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, effort, send_func
         )
     else:
         reply = await _direct_reply(
-            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, complexity
+            ctx, enhanced_system_prompt, memory_messages, context_messages, user_msg, effort
         )
         pending_history = None
 
@@ -258,7 +260,7 @@ def _msg_key(msg: dict) -> str:
     return f"{role}|{name}|{content[:100]}"
 
 
-async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, send_func) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, effort, send_func) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
     """Agent 模式回复生成。
 
     Agent 运行时在本地维护历史副本，不直接写入全局 agent_history。
@@ -280,6 +282,7 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
         # agent_service.run() 内部会进一步调用 _sync_messages 确保缓存前缀一致
         result = await agent_service.run(
             initial_messages=agent_messages,
+            initial_effort=effort,
             conversation_id=ctx.conversation_id,
             send_func=send_func,
             max_iterations=ctx._cfg.agent_max_iterations,
@@ -299,15 +302,15 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
         return "Agent 处理失败，请稍后再试", None
 
 
-async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, complexity) -> str:
+async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, effort) -> str:
     """
     普通对话模式回复生成 — 无 Agent 工具调用。
 
     消息序列：[system] → [memory] → [compressed_session] → [context_messages] → [user_msg]
 
-    根据复杂度选择模型：
-      - complexity >= 1: 使用 deepseek_reasoner_model（推理模型，适用于复杂问题）
-      - complexity < 1: 使用 llm_model（默认对话模型）
+    根据 effort 选择模型：
+      - effort="high": 使用 deepseek_reasoner_model（推理模型，适用于复杂问题）
+      - effort="low"/"medium": 使用 llm_model（默认对话模型）
 
     Args:
         ctx: 消息处理上下文
@@ -315,7 +318,7 @@ async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, u
         memory_messages: 长期记忆辅助消息列表
         context_messages: 短期上下文消息列表
         user_msg: 用户当前消息字典
-        complexity: 路由复杂度等级（用于模型选择）
+        effort: effort 级别（用于模型选择）
 
     Returns:
         LLM 生成的回复文本字符串
@@ -341,7 +344,7 @@ async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, u
     current_messages.append(user_msg)
 
     model_to_use = (
-        ctx._cfg.deepseek_reasoner_model if complexity >= 1 else ctx._cfg.llm_model
+        ctx._cfg.deepseek_reasoner_model if effort == "high" else ctx._cfg.llm_model
     )
     try:
         if not ctx.llm_service:

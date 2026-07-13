@@ -42,7 +42,7 @@ _BASE_CFG_DEFAULTS: dict[str, Any] = dict(
     memory_rank_weight_importance=0.1,
     memory_rank_weight_access=0.1,
     memory_rank_role_bonus=0.1,
-    rag_deep_top_k=5,
+    effort_high_memory_top_k=5,
     file_memory_fts_fetch_candidates=20,
     file_memory_query_rewrite_enable=False,
     memory_entity_extraction_enable=False,
@@ -360,7 +360,7 @@ class TestSearchAdaptiveBenchmark(unittest.IsolatedAsyncioTestCase):
         times = []
         for _ in range(iterations):
             t0 = time.perf_counter()
-            await backend.search_adaptive("conv_001", "测试查询", complexity=2)
+            await backend.search_adaptive("conv_001", "测试查询", effort="high")
             elapsed = (time.perf_counter() - t0) * 1000
             times.append(elapsed)
 

@@ -103,9 +103,27 @@ class SearchMemoryTool(BaseTool):
                 try:
                     fts_docs = await memory_service.search(effective_cid, query, top_k=cfg.long_term_memory_top_k, source_type=source_type)
                 except Exception:
-                    fts_docs = await memory_service.search_adaptive(effective_cid, query, complexity=1)
+                    fts_docs = await memory_service.search_adaptive(effective_cid, query, effort="medium")
             else:
-                fts_docs = await memory_service.search_adaptive(effective_cid, query, complexity=1)
+                cfg_tool = _get_cfg()
+                if getattr(cfg_tool, 'enable_ai_retrieval', False):
+                    # 使用 AI 增强检索
+                    from memory.ai_retrieval import AIRetrievalGateway
+                    llm_service = Services.llm()
+                    if llm_service:
+                        gateway = AIRetrievalGateway(llm_service)
+                        plan = await gateway.analyze_context([], query, cfg_tool)
+                        all_docs = set()
+                        for q in plan.search_queries[:3]:
+                            docs = await memory_service.search_adaptive(effective_cid, q, effort="medium")
+                            all_docs.update(docs)
+                        scored = await gateway.judge_relevance(query, list(all_docs), cfg_tool)
+                        threshold = getattr(cfg_tool, 'ai_retrieval_relevance_threshold', 0.3)
+                        fts_docs = [doc for doc, score in scored if score >= threshold]
+                    else:
+                        fts_docs = await memory_service.search_adaptive(effective_cid, query, effort="medium")
+                else:
+                    fts_docs = await memory_service.search_adaptive(effective_cid, query, effort="medium")
 
             all_docs = list(dict.fromkeys(entity_docs + fts_docs))
             if not all_docs:

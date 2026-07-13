@@ -35,13 +35,14 @@ from nonebot.exception import FinishedException
 from openai import OpenAIError
 from cachetools import TTLCache
 
-from core.config_view import HandlerConfig
+from core.config_view import HandlerConfig, MessageContextConfig
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.cache_registry import register_cache_cleaner
 from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
+from pipeline.message_aggregator import MessageAggregator
 from utils.text.auto_blacklist import trigger_injection_response
 from utils.state import message_dedup as _message_dedup
 from adapters.onebot_v11 import OneBotBotAdapter, message_event_from_onebot
@@ -64,19 +65,46 @@ def _heuristic_injection_check(text: str) -> bool:
     return bool(_INJECTION_PATTERNS.search(text))
 
 
-_cfg = HandlerConfig.from_global()
-_processed_message_ids = _message_dedup.processed_message_ids
-if _message_dedup.processed_message_ids is None:
-    _message_dedup.processed_message_ids = TTLCache(maxsize=_cfg.message_dedup_maxsize, ttl=_cfg.message_dedup_ttl)
-_processed_message_ids = _message_dedup.processed_message_ids  # type: ignore[assignment]
-assert isinstance(_processed_message_ids, TTLCache)
+_processed_message_ids: TTLCache | None = None
+"""已处理消息 ID 缓存，首次使用时通过 _get_processed_message_ids() 延迟初始化"""
+
+
+def _get_processed_message_ids() -> TTLCache:
+    """惰性获取消息去重缓存，避免模块导入时触发全局配置加载。"""
+    global _processed_message_ids
+    if _processed_message_ids is None:
+        cfg = HandlerConfig.from_global()
+        if _message_dedup.processed_message_ids is None:
+            _message_dedup.processed_message_ids = TTLCache(
+                maxsize=cfg.message_dedup_maxsize, ttl=cfg.message_dedup_ttl
+            )
+        _processed_message_ids = _message_dedup.processed_message_ids
+    return _processed_message_ids
+
+
 message_handler = on_message(block=False)
+
+# 消息语义聚集器单例（惰性初始化，避免模块导入时触发全局配置加载）
+_message_aggregator: MessageAggregator | None = None
+
+
+def _get_message_aggregator() -> MessageAggregator:
+    """惰性获取消息聚集器，避免模块导入时触发全局配置加载。"""
+    global _message_aggregator
+    if _message_aggregator is None:
+        cfg = MessageContextConfig.from_global()
+        _message_aggregator = MessageAggregator(
+            timeout=cfg.message_aggregation_timeout,
+            max_segments=cfg.message_aggregation_max_segments,
+            separator=cfg.message_aggregation_separator,
+        )
+    return _message_aggregator
 
 
 def _clear_processed_message_ids():
-    assert isinstance(_processed_message_ids, TTLCache)
-    old_count = len(_processed_message_ids)
-    _processed_message_ids.clear()
+    cache = _get_processed_message_ids()
+    old_count = len(cache)
+    cache.clear()
     logger.debug(f"已清理消息去重缓存，清除了 {old_count} 条记录")
 
 
@@ -101,14 +129,14 @@ async def _dec_handler() -> None:
 
 @message_handler.handle()
 async def handle_message(event: MessageEvent, bot: Bot):
-    assert isinstance(_processed_message_ids, TTLCache)
+    _msg_ids = _get_processed_message_ids()
     current_active = await _inc_handler()
     ctx: Optional[MessageContext] = None
     try:
-        if event.message_id in _processed_message_ids:
+        if event.message_id in _msg_ids:
             logger.debug(f"跳过重复消息: {event.message_id}")
             return
-        _processed_message_ids[event.message_id] = True
+        _msg_ids[event.message_id] = True
 
         raw_text = event.get_plaintext().strip()
         if any(raw_text.startswith(prefix) for prefix in HandlerConfig.from_global().command_start):
@@ -121,7 +149,35 @@ async def handle_message(event: MessageEvent, bot: Bot):
             original_event=event, original_bot=bot,
         )
 
+        # ═══ 消息语义聚集（P1）═══ 在 initialize/权限检查之前 ═══
+        # 必须在权限检查之前执行，否则无 @/关键词的消息在 check_permission()
+        # 处被丢弃，永远无法进入 buffer，导致后续带 @ 的消息无法聚集前者。
+        if MessageContextConfig.from_global().enable_message_aggregation:
+            aggregated, is_host = await _get_message_aggregator().push(
+                user_id=str(ctx.user_id),
+                conversation_id=ctx.conversation_id,
+                text=ctx.raw_text,
+            )
+            if aggregated is None and is_host:
+                # 当前 handler 为 host，等待超时聚集
+                aggregated = await _get_message_aggregator().wait_for_aggregation(
+                    user_id=str(ctx.user_id),
+                    conversation_id=ctx.conversation_id,
+                )
+            if aggregated is None:
+                # 非 host handler：直接退出，不执行后续任何步骤
+                logger.debug(f"消息聚集等待态, user={mask_qq(ctx.user_id)}, conv={ctx.conversation_id}")
+                return
+            # 聚集完成：用聚合文本覆盖 raw_text/user_text
+            ctx.data.raw_text = aggregated
+            ctx.data.user_text = aggregated
+            logger.debug(f"消息聚集完成, user={mask_qq(ctx.user_id)}, text={aggregated!r}")
+
         await ctx.initialize()
+
+        if MessageContextConfig.from_global().enable_message_aggregation:
+            # 聚集模式已用聚合文本覆盖 raw_text，引用/转发解析结果无效，取消后台任务
+            ctx._cancel_enhance_task()
 
         if not await ctx.check_permission():
             ctx._cancel_enhance_task()
@@ -150,7 +206,7 @@ async def handle_message(event: MessageEvent, bot: Bot):
 
         if ctx.final_text in placeholder_texts:
             # 占位文本：用启发式规则检测注入（微秒级），不额外调用 LLM
-            complexity, is_injection = 0, _heuristic_injection_check(ctx.final_text)
+            complexity, effort, is_injection = 0, "low", _heuristic_injection_check(ctx.final_text)
             logger.debug(f"检测到占位文本，跳过路由 LLM 调用，启发式注入={is_injection}")
 
             if is_injection:
@@ -195,7 +251,7 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 )
 
             try:
-                complexity, is_injection = await ctx.route(message_handler.send)
+                complexity, effort, is_injection = await ctx.route(message_handler.send)
             except Exception:
                 # route() 抛异常时清理 scan_task，避免后台任务泄漏
                 if scan_task:
@@ -238,9 +294,9 @@ async def handle_message(event: MessageEvent, bot: Bot):
                     )
                     return
 
-        use_agent = cfg.enable_agent and complexity >= cfg.agent_enable_complexity
-        logger.debug(f"开始生成回复 use_agent={use_agent} complexity={complexity}")
-        llm_reply, agent_history_pending = await ctx.generate_reply(use_agent, complexity, message_handler.send)
+        use_agent = cfg.enable_agent and cfg.enable_agent_routing
+        logger.debug(f"开始生成回复 use_agent={use_agent} complexity={complexity} effort={effort}")
+        llm_reply, agent_history_pending = await ctx.generate_reply(use_agent, complexity, effort, message_handler.send)
 
         if not await ctx.audit_output(llm_reply):
             if cfg.output_audit_fail_message:

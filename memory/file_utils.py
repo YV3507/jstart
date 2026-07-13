@@ -63,6 +63,30 @@ def expand_query(query: str, enabled: bool) -> str:
 
 _cjk_regex = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]')
 
+_NEGATION_WORDS = {"不", "没", "别", "不要", "不喜欢"}
+
+
+def _extract_phrases(text: str) -> list[str]:
+    """提取所有2字以上连续CJK子串"""
+    if not text:
+        return []
+    phrases: list[str] = []
+    i = 0
+    while i < len(text):
+        if _cjk_regex.match(text[i]):
+            j = i
+            while j < len(text) and _cjk_regex.match(text[j]):
+                j += 1
+            if j - i >= 2:
+                block = text[i:j]
+                for start in range(len(block)):
+                    for end in range(start + 2, len(block) + 1):
+                        phrases.append(block[start:end])
+            i = j
+        else:
+            i += 1
+    return phrases
+
 
 def cjk_relevance_boost(query: str, content: str) -> float:
     if not query or not content:
@@ -71,9 +95,26 @@ def cjk_relevance_boost(query: str, content: str) -> float:
     content_chars = set(_cjk_regex.findall(content))
     if not query_chars:
         return 0.0
+
+    # 1. 字符重叠度（原逻辑）
     intersection = query_chars & content_chars
     overlap_ratio = len(intersection) / len(query_chars)
-    return overlap_ratio * 0.3
+    score = overlap_ratio * 0.3
+
+    # 2. 连续多字短语匹配加分
+    query_phrases = set(_extract_phrases(query))
+    content_phrases = set(_extract_phrases(content))
+    matched_phrases = query_phrases & content_phrases
+    score += len(matched_phrases) * 0.1
+
+    # 3. 否定词惩罚
+    for neg in _NEGATION_WORDS:
+        if neg in query and neg not in content:
+            score -= 0.2
+            break
+
+    # 4. 钳制在 [0.0, 0.5] 范围
+    return max(0.0, min(0.5, score))
 
 
 def guess_importance(content: str, role: str) -> float:

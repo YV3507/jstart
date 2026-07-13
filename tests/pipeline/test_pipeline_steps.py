@@ -235,21 +235,22 @@ class TestRoutingStep(unittest.IsolatedAsyncioTestCase):
     async def test_route_default_when_no_llm(self):
         self.ctx.llm_service = None
         from pipeline.steps.routing import route
-        complexity, is_injection = await route(self.ctx)
+        complexity, effort, is_injection = await route(self.ctx)
         self.assertEqual(complexity, 0)
         self.assertFalse(is_injection)
 
     async def test_route_returns_complexity(self):
-        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(2, False))
+        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(2, "high", False))
         from pipeline.steps.routing import route
-        complexity, is_injection = await route(self.ctx)
+        complexity, effort, is_injection = await route(self.ctx)
         self.assertEqual(complexity, 2)
+        self.assertEqual(effort, "high")
         self.assertFalse(is_injection)
 
     async def test_route_detects_injection(self):
-        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(0, True))
+        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(0, "low", True))
         from pipeline.steps.routing import route
-        complexity, is_injection = await route(self.ctx)
+        complexity, effort, is_injection = await route(self.ctx)
         self.assertTrue(is_injection)
 
     async def test_route_exception_defaults(self):
@@ -257,13 +258,14 @@ class TestRoutingStep(unittest.IsolatedAsyncioTestCase):
             side_effect=Exception("routing error")
         )
         from pipeline.steps.routing import route
-        complexity, is_injection = await route(self.ctx)
+        complexity, effort, is_injection = await route(self.ctx)
         self.assertEqual(complexity, 0)
+        self.assertEqual(effort, "low")
         self.assertFalse(is_injection)
 
     async def test_route_passes_send_func(self):
         send_func = MagicMock()
-        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(1, False))
+        self.ctx.llm_service.adaptive_router = AsyncMock(return_value=(1, "medium", False))
         from pipeline.steps.routing import route
         await route(self.ctx, send_func)
         self.ctx.llm_service.adaptive_router.assert_awaited_once_with(
@@ -294,32 +296,34 @@ class TestMemorySteps(unittest.IsolatedAsyncioTestCase):
     async def test_retrieve_disabled_returns_empty(self):
         self.ctx._cfg.enable_long_term_memory = False
         from pipeline.steps.memory_steps import retrieve_memories
-        result = await retrieve_memories(self.ctx, 1)
+        result = await retrieve_memories(self.ctx, "medium")
         self.assertEqual(result, [])
 
     async def test_retrieve_no_service_returns_empty(self):
         self.ctx.memory_service = None
         from pipeline.steps.memory_steps import retrieve_memories
-        result = await retrieve_memories(self.ctx, 1)
+        result = await retrieve_memories(self.ctx, "medium")
         self.assertEqual(result, [])
 
     async def test_retrieve_returns_memories(self):
+        self.ctx._cfg.enable_ai_retrieval = False
         self.ctx.memory_service.search_adaptive = AsyncMock(
             return_value=["记忆1", "记忆2"]
         )
         from pipeline.steps.memory_steps import retrieve_memories
-        result = await retrieve_memories(self.ctx, 1)
+        result = await retrieve_memories(self.ctx, "medium")
         self.assertEqual(result, ["记忆1", "记忆2"])
         self.ctx.memory_service.search_adaptive.assert_awaited_once_with(
-            "conv_001", "用户消息", 1
+            "conv_001", "用户消息", "medium"
         )
 
     async def test_retrieve_exception_returns_empty(self):
+        self.ctx._cfg.enable_ai_retrieval = False
         self.ctx.memory_service.search_adaptive = AsyncMock(
             side_effect=Exception("search error")
         )
         from pipeline.steps.memory_steps import retrieve_memories
-        result = await retrieve_memories(self.ctx, 1)
+        result = await retrieve_memories(self.ctx, "medium")
         self.assertEqual(result, [])
 
     async def test_store_memories_with_long_term(self):

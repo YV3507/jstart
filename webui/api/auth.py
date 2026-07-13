@@ -38,30 +38,29 @@ def _get_cfg() -> WebUIConfig:
 router = APIRouter()
 security = HTTPBearer()
 
-_cfg = _get_cfg()
-SECRET_KEY = _cfg.webui_secret_key
 ALGORITHM = "HS256"
-EXPIRE_HOURS = _cfg.webui_token_expire_hours
 
 class LoginRequest(BaseModel):
     user_id: int
     password: Optional[str] = None
 
 def create_token(user_id: int) -> str:
+    cfg = _get_cfg()
     payload = {
         "sub": str(user_id),
-        "exp": datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=EXPIRE_HOURS),
+        "exp": datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=cfg.webui_token_expire_hours),
         "iat": datetime.datetime.now(timezone.utc),
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, cfg.webui_secret_key, algorithm=ALGORITHM)
 
 def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) -> int:
     """验证 JWT 并返回管理员 QQ 号"""
     token = credentials.credentials
+    cfg = _get_cfg()
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, cfg.webui_secret_key, algorithms=[ALGORITHM])
         user_id = int(payload["sub"])
-        if user_id not in _get_cfg().admin_ids:
+        if user_id not in cfg.admin_ids:
             raise HTTPException(status_code=403, detail="Not admin")
         return user_id
     except jwt.ExpiredSignatureError:

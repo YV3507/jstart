@@ -115,3 +115,63 @@ CACHE_HIT_RATE_THRESHOLD = 50.0
 
 CACHE_HIT_STREAK_LIMIT = 5
 """LLM 缓存连续命中上限。同一请求连续命中超过此次数时跳过缓存强制重新请求，防止缓存污染导致回复僵化。"""
+
+
+# =============================================================================
+# Effort 级别系统
+#
+# 每级 effort 对应一套完整的资源预算配置。
+# complexity → effort 的初始映射（可由 Agent 循环自调节覆盖）：
+#   complexity=0 → effort="low"
+#   complexity=1 → effort="medium"
+#   complexity=2 → effort="high"
+# =============================================================================
+
+# --- low effort（简单问候、日常闲聊）---
+EFFORT_LOW_MODEL = "deepseek-v4-flash"
+"""low effort 使用的模型。"""
+EFFORT_LOW_MAX_TOKENS = 4096
+"""low effort 最大输出 token 数。≤0 表示不设上限，使用模型默认值。"""
+EFFORT_LOW_TEMPERATURE = 0.7
+"""low effort 的 temperature 参数。"""
+EFFORT_LOW_MEMORY_TOP_K = 2
+"""low effort 的记忆检索条数。"""
+EFFORT_LOW_ENABLE_QUERY_REWRITE = False
+"""low effort 是否启用查询改写。"""
+EFFORT_LOW_ENABLE_AI_RETRIEVAL = False
+"""low effort 是否启用 AI 驱动检索。"""
+
+# --- medium effort（知识问答、需要回忆）---
+EFFORT_MEDIUM_MODEL = "deepseek-v4-flash"
+"""medium effort 使用的模型。"""
+EFFORT_MEDIUM_MAX_TOKENS = 32768
+"""medium effort 最大输出 token 数。≤0 表示不设上限，使用模型默认值。"""
+EFFORT_MEDIUM_TEMPERATURE = 0.7
+"""medium effort 的 temperature 参数。"""
+EFFORT_MEDIUM_MEMORY_TOP_K = 5
+"""medium effort 的记忆检索条数。"""
+EFFORT_MEDIUM_ENABLE_QUERY_REWRITE = True
+"""medium effort 是否启用查询改写。"""
+EFFORT_MEDIUM_ENABLE_AI_RETRIEVAL = True
+"""medium effort 是否启用 AI 驱动检索。"""
+
+# --- high effort（复杂推理、多轮分析）---
+EFFORT_HIGH_MODEL = "deepseek-v4-flash"
+"""high effort 使用的模型。"""
+EFFORT_HIGH_MAX_TOKENS = 0
+"""high effort 最大输出 token 数。≤0 表示不设上限，使用模型默认值。"""
+EFFORT_HIGH_TEMPERATURE = 0.6
+"""high effort 的 temperature 参数。"""
+EFFORT_HIGH_MEMORY_TOP_K = 15
+"""high effort 的记忆检索条数。"""
+EFFORT_HIGH_ENABLE_QUERY_REWRITE = True
+"""high effort 是否启用查询改写。"""
+EFFORT_HIGH_ENABLE_AI_RETRIEVAL = True
+"""high effort 是否启用 AI 驱动检索。"""
+
+# --- Agent 循环 Effort 自调节 ---
+EFFORT_ADJUST_COOLDOWN = 3
+"""Effort 调整冷却期（迭代轮数）。AI 调整 effort 后至少 N 轮才能再次调整，防止振荡。"""
+
+EFFORT_ADJUST_MAX_LEVEL = "high"
+"""AI 可自主调整到的最高 effort 级别。系统硬上限，防止 AI 滥用 high 资源。"""

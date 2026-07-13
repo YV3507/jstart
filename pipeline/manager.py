@@ -25,12 +25,21 @@ from utils.state.conversation_store import get_context, get_lock as _get_global_
 conversation_context = get_context()
 context_lock = _get_global_lock()
 
-_default_cfg = ContextManagerConfig.from_global()
-_summary_semaphore = asyncio.Semaphore(_default_cfg.short_term_memory_summary_concurrency)
+_summary_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_summary_semaphore() -> asyncio.Semaphore:
+    """惰性获取摘要并发信号量，避免模块导入时触发全局配置加载。"""
+    global _summary_semaphore
+    if _summary_semaphore is None:
+        _summary_semaphore = asyncio.Semaphore(
+            ContextManagerConfig.from_global().short_term_memory_summary_concurrency
+        )
+    return _summary_semaphore
 
 
 def _prune_conversations():
-    max_conv = _default_cfg.context_max_conversations
+    max_conv = ContextManagerConfig.from_global().context_max_conversations
     if len(conversation_context) <= max_conv:
         return
     sorted_convos = sorted(
@@ -183,7 +192,7 @@ async def update_context(
             async def summarize_and_replace(msg_id=msg_id):
                 """后台摘要任务：超出阈值的长消息由 LLM 生成摘要后替换原文。"""
                 try:
-                    async with _summary_semaphore:
+                    async with _get_summary_semaphore():
                         summary = await _summarize_content(content, cfg)
                     # 使用 per-conversation 锁而非全局锁，避免与其他会话竞争
                     bg_lock = _get_context_lock(conversation_id)

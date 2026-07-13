@@ -100,16 +100,16 @@ class MemoryService(Configurable):
             return []
         return await self._backend.search(conversation_id, query, top_k, source_type)
 
-    async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
         if not self._backend:
             return []
         cfg = self._get_cfg()
         if not cfg.enable_long_term_memory:
             return []
 
-        documents = await self._backend.search_adaptive(conversation_id, query, complexity)
+        documents = await self._backend.search_adaptive(conversation_id, query, effort)
 
-        if cfg.rag_enable_rerank and documents and complexity >= 2:
+        if cfg.rag_enable_rerank and documents and effort == "high":
             documents = await rerank_documents(query, documents)
 
         return documents

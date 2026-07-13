@@ -43,8 +43,8 @@ class LLMService(Protocol):
         """
         ...
 
-    async def adaptive_router(self, query: str, send_func=None) -> tuple[int, bool]:
-        """自适应路由：评估用户消息的复杂度和安全性。
+    async def adaptive_router(self, query: str, send_func=None) -> tuple[int, str, bool]:
+        """自适应路由：评估用户消息的复杂度、effort 级别和安全性。
 
         使用低延迟模型快速分类消息，决定走简单回复、Agent 模式、还是拦截。
 
@@ -53,8 +53,10 @@ class LLMService(Protocol):
             send_func: 可选，用于在路由过程中发送中间提示
 
         Returns:
-            (复杂度等级, 是否为注入攻击)
-            复杂度: 0=简单, 1=中等, 2=复杂; 注入: True=检测到提示注入
+            (复杂度等级, effort级别, 是否为注入攻击)
+            复杂度: 0=简单, 1=中等, 2=复杂
+            effort: "low" | "medium" | "high" — 由 complexity 初始映射
+            注入: True=检测到提示注入
         """
         ...
 
@@ -92,16 +94,16 @@ class MemoryService(Protocol):
         """
         ...
 
-    async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
-        """自适应检索：根据问题复杂度动态调整检索策略。
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+        """自适应检索：根据 effort 级别动态调整检索策略。
 
-        简单问题（complexity=0）使用较少 top_k 快速检索，
-        复杂问题（complexity=2）使用更多 top_k 深度检索。
+        简单问题（effort="low"）使用较少 top_k 快速检索，
+        复杂问题（effort="high"）使用更多 top_k 深度检索。
 
         Args:
             conversation_id: 会话ID
             query: 查询文本
-            complexity: 问题复杂度等级（0=简单, 1=中等, 2=复杂）
+            effort: effort 级别（"low" | "medium" | "high"）
 
         Returns:
             相关记忆文本列表

@@ -59,15 +59,68 @@ class TestCjkRelevanceBoost:
 
     def test_full_overlap(self):
         score = cjk_relevance_boost("你好", "你好世界")
-        assert score == pytest.approx(0.3)
+        assert score == pytest.approx(0.4)  # 1.0*0.3 + 短语"你好"+0.1
 
     def test_partial_overlap(self):
         score = cjk_relevance_boost("你好世界", "世界和平")
-        assert score == pytest.approx(0.15)  # 2/4 * 0.3
+        assert score == pytest.approx(0.25)  # 2/4*0.3 + 短语"世界"+0.1
 
     def test_no_overlap(self):
         score = cjk_relevance_boost("你好", "再见")
         assert score == 0.0
+
+    def test_phrase_bonus_single_phrase(self):
+        """单条连续短语匹配加分"""
+        # query="人工智能"(4字) → 短语: 人工,人工智,人工智能,工智,工智能,智能 共6个
+        # content="人工智能技术" 包含所有6个短语 → +0.6, 钳制到0.5
+        score = cjk_relevance_boost("人工智能", "人工智能技术")
+        assert score == pytest.approx(0.5)
+
+    def test_phrase_bonus_multiple_phrases(self):
+        """多条连续短语匹配加分并受上限钳制"""
+        # query="机器学习" → 连续CJK块"机器学习"(4字)
+        # 短语: 机器, 机器学, 机器学习, 器学, 器学习, 学习 共6个
+        # content="机器学习深度学习" → 包含以上所有6个短语
+        # 基本分 0.3 + 0.6 = 0.9 → 钳制到0.5
+        score = cjk_relevance_boost("机器学习", "机器学习深度学习")
+        assert score == pytest.approx(0.5)  # 钳制到上限0.5
+
+    def test_phrase_no_match_no_bonus(self):
+        """无连续短语匹配时不加分"""
+        score = cjk_relevance_boost("你好世界", "再见")
+        assert score == 0.0
+
+    def test_negation_penalty(self):
+        """否定词惩罚：query有"不"但content没有"""
+        score = cjk_relevance_boost("不喜欢", "喜欢这个产品")
+        # query字符: 不,喜,欢 → content有"喜","欢" → 2/3*0.3=0.2
+        # 短语: 不喜欢, 喜欢 → content有"喜欢" → +0.1
+        # 否定词: "不喜欢" in query, "不喜欢" not in content → -0.2
+        # 总分: 0.2 + 0.1 - 0.2 = 0.1
+        assert score == pytest.approx(0.1)
+
+    def test_negation_no_penalty_when_also_in_content(self):
+        """query和content都有否定词时不惩罚"""
+        score = cjk_relevance_boost("不喜欢", "我也不喜欢")
+        # query字符: 不,喜,欢 → content有"不","喜","欢" → 3/3*0.3=0.3
+        # 短语: 不喜欢, 喜欢 → content有"不喜欢","喜欢" → +0.2
+        # 否定词: "不喜欢" in content → 不惩罚
+        # 总分: 0.3 + 0.2 = 0.5
+        assert score == pytest.approx(0.5)
+
+    def test_negation_penalty_single_char(self):
+        """单字否定词"不"的惩罚"""
+        score = cjk_relevance_boost("不好", "好产品")
+        # query字符: 不,好 → content有"好" → 1/2*0.3=0.15
+        # 短语: 不好 → content没有 → +0
+        # 否定词: "不" in query, "不" not in content → -0.2
+        # 总分: 0.15 - 0.2 = -0.05 → 钳制到0.0
+        assert score == pytest.approx(0.0)
+
+    def test_boundary_caps_at_max(self):
+        """总分不超过上限0.5"""
+        score = cjk_relevance_boost("你好世界", "你好世界")
+        assert score <= 0.5
 
 
 class TestGuessImportance:

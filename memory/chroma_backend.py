@@ -249,7 +249,7 @@ class ChromaMemoryBackend(MemoryBackend):
         except Exception as e:
             logger.error(f"添加记忆失败: {e}")
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None, sort_mode: str = "balanced") -> List[str]:
         await self._ensure_initialized()
         assert self._collection is not None
         if not query or not query.strip():
@@ -282,16 +282,28 @@ class ChromaMemoryBackend(MemoryBackend):
             combined = []
             for doc, meta, dist in zip(documents, metadatas, distances):
                 sim_score = 1 - dist
+
+                if sort_mode == "relevance":
+                    combined.append((sim_score, doc))
+                    continue
+
                 age_days = (now - meta.get('timestamp', now)) / 86400
                 time_score = math.exp(-0.1 * age_days)
                 importance = meta.get('importance', 0)
                 access_count = meta.get('access_count', 0)
                 role_bonus = cfg.memory_rank_role_bonus if meta.get('role') == 'assistant' else 0.0
 
+                time_weight = cfg.memory_rank_weight_time
+                importance_weight = cfg.memory_rank_weight_importance
+                if sort_mode == "time":
+                    time_weight *= 2
+                elif sort_mode == "importance":
+                    importance_weight *= 2
+
                 final_score = (
                     cfg.memory_rank_weight_sim * sim_score +
-                    cfg.memory_rank_weight_time * time_score +
-                    cfg.memory_rank_weight_importance * importance +
+                    time_weight * time_score +
+                    importance_weight * importance +
                     cfg.memory_rank_weight_access * math.log1p(access_count) +
                     role_bonus
                 )
@@ -299,7 +311,7 @@ class ChromaMemoryBackend(MemoryBackend):
 
             combined.sort(key=lambda x: x[0], reverse=True)
             result = [doc for _, doc in combined[:top_k]]
-            logger.debug(f"[Memory] ChromaDB 搜索 | query={query[:30]} | 结果={len(result)}")
+            logger.debug(f"[Memory] ChromaDB 搜索 | sort_mode={sort_mode} | query={query[:30]} | 结果={len(result)}")
             return result
 
         except CircuitBreakerOpenError:
@@ -309,17 +321,26 @@ class ChromaMemoryBackend(MemoryBackend):
             logger.error(f"ChromaDB 检索失败: {e}")
             return []
 
-    async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
         cfg = self._get_cfg()
         if not cfg.enable_long_term_memory:
             return []
-        if complexity == 0:
-            top_k = cfg.rag_simple_top_k
-        elif complexity == 1:
-            top_k = cfg.rag_medium_top_k
+        if effort == "low":
+            top_k = cfg.effort_low_memory_top_k
+            return await self.search(conversation_id, query, top_k)
+        elif effort == "medium":
+            top_k = cfg.effort_medium_memory_top_k
+            return await self.search(conversation_id, query, top_k)
         else:
-            top_k = cfg.rag_deep_top_k
-        return await self.search(conversation_id, query, top_k)
+            top_k = cfg.effort_high_memory_top_k
+            if cfg.rag_enable_multi_recall:
+                all_docs = set()
+                sort_modes = ["time", "importance", "relevance"]
+                for sort_mode in sort_modes:
+                    docs = await self.search(conversation_id, query, top_k, sort_mode=sort_mode)
+                    all_docs.update(docs)
+                return list(all_docs)
+            return await self.search(conversation_id, query, top_k)
 
     async def get_stats(self) -> dict:
         await self._ensure_initialized()

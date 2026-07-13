@@ -256,7 +256,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         except Exception as e:
             logger.error(f"写入 FTS 索引失败: {e}")
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None, sort_mode: str = "balanced") -> List[str]:
         """
         全文搜索记忆（三层递进搜索策略）。
 
@@ -371,6 +371,14 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
 
             from memory.file_utils import cjk_relevance_boost
 
+            # sort_mode == "relevance": 按 FTS5 rank 原始顺序返回，不外加加权
+            if sort_mode == "relevance":
+                rows_list = list(rows)
+                result = [content for content, *_ in rows_list[:top_k]]
+                _elapsed = (time.perf_counter() - _t0) * 1000
+                logger.debug(f"[Memory] FTS5 搜索 | sort_mode=relevance | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
+                return result
+
             combined = []
             for content, ts, role, access_count, importance_val in rows:
                 age_days = (now - (ts or now)) / 86400
@@ -382,9 +390,16 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                 else:
                     boosted = 0.0
 
+                time_weight = cfg.memory_rank_weight_time
+                importance_weight = cfg.memory_rank_weight_importance
+                if sort_mode == "time":
+                    time_weight *= 2
+                elif sort_mode == "importance":
+                    importance_weight *= 2
+
                 final_score = (
-                    cfg.memory_rank_weight_time * time_score +
-                    cfg.memory_rank_weight_importance * (importance_val or 0) +
+                    time_weight * time_score +
+                    importance_weight * (importance_val or 0) +
                     cfg.memory_rank_weight_access * math.log1p(access_count or 0) +
                     role_bonus + boosted
                 )
@@ -393,34 +408,29 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             combined.sort(key=lambda x: x[0], reverse=True)
             result = [doc for score, doc in combined[:top_k]]
             _elapsed = (time.perf_counter() - _t0) * 1000
-            logger.debug(f"[Memory] FTS5 搜索 | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
+            logger.debug(f"[Memory] FTS5 搜索 | sort_mode={sort_mode} | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
             return result
 
         except Exception as e:
             logger.error(f"FTS 检索失败: {e}")
             return []
 
-    async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
         """
-        自适应 RAG 检索 — 根据复杂度动态调整检索策略。
+        自适应 RAG 检索 — 根据 effort 级别动态调整检索策略。
 
-        三种复杂度等级的检索配置：
+        三种 effort 级别的检索配置：
 
-        | 等级 | top_k | 查询改写 | 多路召回 | 适用场景 |
-        |------|-------|---------|---------|---------|
-        | 0    | rag_simple_top_k | 否 | 否 | 日常问候、简单问答 |
-        | 1    | rag_medium_top_k | 可选 | 否 | 知识性问题、需要回忆 |
-        | 2    | rag_deep_top_k   | 开启 | 启用多路 | 复杂推理、多轮分析 |
-
-        增强特性（复杂度 >= 1 时按配置启用）：
-          - query_rewrite: 调用 LLM 生成多个查询变体，扩展检索覆盖面
-          - multi_recall: 使用多个 top_k 值分别检索后合并结果去重
-          - rerank: 使用 DashScope Rerank 模型对候选结果重新排序（在后端调用方处理）
+        | 级别    | top_k | 查询改写 | 多路召回 | 适用场景 |
+        |---------|-------|---------|---------|---------|
+        | low     | effort_low_memory_top_k | 否 | 否 | 日常问候、简单问答 |
+        | medium  | effort_medium_memory_top_k | 可选 | 否 | 知识性问题、需要回忆 |
+        | high    | effort_high_memory_top_k   | 开启 | 启用多路 | 复杂推理、多轮分析 |
 
         Args:
             conversation_id: 会话标识
             query: 用户查询文本
-            complexity: 路由复杂度等级（0/1/2）
+            effort: effort 级别（"low" | "medium" | "high"）
 
         Returns:
             检索到的记忆文本列表（已去重）
@@ -429,20 +439,20 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         if not cfg.enable_long_term_memory:
             return []
 
-        if complexity == 0:
-            top_k = cfg.rag_simple_top_k
+        if effort == "low":
+            top_k = cfg.effort_low_memory_top_k
             use_multi = False
             use_query_rewrite = False
-        elif complexity == 1:
-            top_k = cfg.rag_medium_top_k
+        elif effort == "medium":
+            top_k = cfg.effort_medium_memory_top_k
             use_multi = False
             use_query_rewrite = cfg.file_memory_query_rewrite_enable
         else:
-            top_k = cfg.rag_deep_top_k
+            top_k = cfg.effort_high_memory_top_k
             use_multi = cfg.rag_enable_multi_recall
             use_query_rewrite = cfg.file_memory_query_rewrite_enable
 
-        fetch_top_k = cfg.file_memory_fts_fetch_candidates if complexity >= 2 else top_k
+        fetch_top_k = cfg.file_memory_fts_fetch_candidates if effort == "high" else top_k
         documents = []
 
         if use_query_rewrite:
@@ -454,9 +464,9 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             documents = list(all_docs)
         elif use_multi:
             all_docs = set()
-            topk_values = [fetch_top_k] + cfg.rag_multi_recall_topk_list
-            for tk in set(topk_values):
-                docs = await self.search(conversation_id, query, tk)
+            sort_modes = ["time", "importance", "relevance"]
+            for sort_mode in sort_modes:
+                docs = await self.search(conversation_id, query, fetch_top_k, sort_mode=sort_mode)
                 all_docs.update(docs)
             documents = list(all_docs)
         else:
@@ -567,7 +577,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         for fact in facts:
             if fact not in self._recent_facts[user_id]:
                 self._recent_facts[user_id].append(fact)
-        max_buffer = self._get_cfg().rag_deep_top_k * 2
+        max_buffer = self._get_cfg().effort_high_memory_top_k * 2
         if len(self._recent_facts[user_id]) > max_buffer:
             self._recent_facts[user_id] = self._recent_facts[user_id][-max_buffer:]
         asyncio.create_task(self._persist_recent_facts())

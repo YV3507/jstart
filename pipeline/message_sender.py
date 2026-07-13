@@ -275,7 +275,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
         seg_desc = seg_type
         if seg_type == "text":
             segments = []
-            if is_first:
+            if is_first and self._user_id:
                 segments.append(OutgoingSegment.at(str(self._user_id)))
                 segments.append(OutgoingSegment.text(" "))
             segments.append(OutgoingSegment.text(seg["content"]))
@@ -325,7 +325,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                             OutgoingSegment.at(str(self._user_id)),
                             OutgoingSegment.text(" " + chunk),
                         ])
-                        if is_parallel and not first_text_done
+                        if is_parallel and not first_text_done and self._user_id
                         else OutgoingMessage.text(chunk)
                     )
                     first_text_done = True

@@ -18,6 +18,9 @@ python -m pytest tests/ --benchmark-skip -v
 # 仅运行特定模块
 python -m pytest tests/webui/test_webui_api.py tests/memory/test_file_memory_backend.py -v
 
+# 运行 P1-P3 新增测试（消息聚集 / AI 检索 / 迭代检索）
+python -m pytest tests/test_message_aggregator.py tests/test_ai_retrieval.py tests/test_iterative_retrieval.py -v
+
 # 子进程隔离运行
 python tests/run_all_tests.py
 
@@ -33,9 +36,12 @@ python -m pytest tests/utils/test_benchmarks.py -v
 | 类别 | 说明 |
 |------|------|
 | **核心逻辑** | 配置加载、限流、熔断器、路由、上下文管理、消息管线编排、管线回滚、启动生命周期 |
+| **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/test_message_aggregator.py` — 21 个测试） |
+| **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/降级（`tests/test_ai_retrieval.py` — 25 个测试） |
+| **迭代检索** | 多轮迭代式检索循环/LLM 充分性判断/死循环防护（`tests/test_iterative_retrieval.py` — 11 个测试） |
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
 | **Agent 工具** | 本地 RAG、URL 获取、工具注册表 |
-| **记忆系统** | FTS5 全文检索、实体提取、叙事摘要、事实缓冲、备份维护 |
+| **记忆系统** | FTS5 全文检索、CJK 相关性评分、多路召回策略、实体提取、叙事摘要、事实缓冲、备份维护 |
 | **协议适配** | OneBot 核心方法、消息编解码、协议前置通路 |
 | **插件框架** | 插件基类、注册表（注册/发现/过滤）、钩子混入（异常隔离/超时/链式传递） |
 | **WebUI** | 32+ 项无外部依赖的 API 端点测试 |

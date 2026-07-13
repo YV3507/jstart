@@ -213,6 +213,10 @@ class TestAuthVerifyAdmin(_WebUIMockMixin, unittest.TestCase):
     def setUp(self):
         self._cfg_patcher = patch("webui.api.auth._get_cfg")
         self.mock_cfg_func = self._cfg_patcher.start()
+        self.mock_cfg = MagicMock()
+        self.mock_cfg.webui_token_expire_hours = 24
+        self.mock_cfg.webui_secret_key = "test-secret-key"
+        self.mock_cfg_func.return_value = self.mock_cfg
 
     def tearDown(self):
         self._cfg_patcher.stop()
@@ -271,6 +275,10 @@ class TestAuthLogin(_WebUIMockMixin, unittest.TestCase):
     def setUp(self):
         self._cfg_patcher = patch("webui.api.auth._get_cfg")
         self.mock_cfg_func = self._cfg_patcher.start()
+        self.mock_cfg = MagicMock()
+        self.mock_cfg.webui_token_expire_hours = 24
+        self.mock_cfg.webui_secret_key = "test-secret-key"
+        self.mock_cfg_func.return_value = self.mock_cfg
 
     def tearDown(self):
         self._cfg_patcher.stop()

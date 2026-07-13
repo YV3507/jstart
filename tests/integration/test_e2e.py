@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/utils/test_e2e.py
+# tests/integration/test_e2e.py
 """
 端到端集成测试
 

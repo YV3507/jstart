@@ -246,6 +246,14 @@ class MessageContext:
         self.data.final_text = value
 
     @property
+    def effort(self):
+        return self.data.effort
+
+    @effort.setter
+    def effort(self, value):
+        self.data.effort = value
+
+    @property
     def bot_nickname(self):
         return self.data.bot_nickname
 
@@ -426,7 +434,7 @@ class MessageContext:
         return await _timed_step("audit_input", _audit_input(self))
 
     # ── 步骤 8：自适应路由 ────────────────────────────────────────
-    async def route(self, send_func=None) -> Tuple[int, bool]:
+    async def route(self, send_func=None) -> Tuple[int, str, bool]:
         return await _timed_step("route", _route(self, send_func))
 
     # ── 步骤 9：生成回复 ──────────────────────────────────────────
@@ -435,9 +443,9 @@ class MessageContext:
     # pending_agent_history 不会立即写入全局 agent_history，而是在步骤 12 发送成功后，
     # 由 handler 通过 commit_agent_history() 以 append 方式提交，确保并发安全。
     async def generate_reply(
-        self, use_agent: bool, complexity: int, send_func=None,
+        self, use_agent: bool, complexity: int, effort: str, send_func=None,
     ) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
-        return await _timed_step("generate_reply", _generate_reply(self, use_agent, complexity, send_func))
+        return await _timed_step("generate_reply", _generate_reply(self, use_agent, complexity, effort, send_func))
 
     # ── 步骤 10：输出审核 ─────────────────────────────────────────
     async def audit_output(self, reply: str) -> bool:

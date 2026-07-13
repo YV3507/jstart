@@ -9,7 +9,8 @@ NapCat OneBot V11 实现差异隔离层。
 
 隔离范围（当前）：
   - share/location：NapCat 不支持发送，NapCat 模式下自动转为文本描述
-  - markdown：NapCat 不支持直接发送，NapCat 模式下自动转为文本描述
+  - markdown：NapCat 仅在合并转发节点内支持发送，直接发送时转为文本描述
+  - 合并转发节点：NapCat protobuf 要求 user_id 为数字类型，自动做 str→int 转换
 
 设计原则：
   - 模块无状态：所有函数为纯函数或依赖全局配置
@@ -22,9 +23,9 @@ NapCat OneBot V11 实现差异隔离层。
   - 适配器配置：base/config_views/system_configs.py (OneBotConfig)
 """
 
-from typing import Optional
+from typing import Optional, List
 
-from base.message import OutgoingSegment
+from base.message import IncomingSegment, OutgoingSegment
 from utils.infra.logger import logger
 
 
@@ -86,7 +87,7 @@ def apply_napcat_segment_fallback(seg: OutgoingSegment) -> Optional[OutgoingSegm
         preview = content[:80] + "..." if len(content) > 80 else content
         text = f"[Markdown 消息] {preview}"
         logger.warning(
-            "NapCat 不支持直接发送 markdown 段，已转为文本描述"
+            "NapCat 仅在合并转发节点内支持 markdown 段，当前场景无法直接发送，已转为文本描述"
         )
         return OutgoingSegment(type="text", data={"text": text})
 
@@ -103,3 +104,49 @@ def apply_napcat_segment_fallback(seg: OutgoingSegment) -> Optional[OutgoingSegm
         return OutgoingSegment(type="text", data={"text": text})
 
     return None
+
+
+def apply_napcat_inbound_image(seg: IncomingSegment) -> IncomingSegment:
+    """NapCat 模式下增强入站 image 段的元数据标注。
+
+    NapCat 以 image(file=marketface) 形式上报商城表情，此函数自动
+    在 data 中补入 sub_type="marketface" 标记，方便下游区分处理。
+    非 NapCat 模式或非 image 段的输入原样返回。
+
+    Returns:
+        增强后的 IncomingSegment，调用方可直接使用。
+    """
+    if not _is_napcat_mode():
+        return seg
+
+    if seg.type == "image" and seg.data.get("file") == "marketface":
+        seg.data["sub_type"] = "marketface"
+
+    return seg
+
+
+def apply_napcat_forward_nodes(nodes: List[dict]) -> List[dict]:
+    """NapCat 模式下修正合并转发节点的字段类型。
+
+    NapCat 底层使用 protobuf 协议通信，要求合并转发节点中的 user_id
+    字段为数字类型（int），而非标准 OneBot V11 的字符串类型。
+    此函数将 user_id 从 str 转为 int，避免 NapCat 报 "Get Uid Error"。
+
+    Args:
+        nodes: forward_nodes_to_onebot() 产出的节点字典列表。
+
+    Returns:
+        修正后的节点列表（NapCat 模式），或原样返回（非 NapCat 模式）。
+    """
+    if not _is_napcat_mode():
+        return nodes
+
+    for node in nodes:
+        data = node.get("data", {})
+        if "user_id" in data:
+            try:
+                data["user_id"] = int(data["user_id"])
+            except (ValueError, TypeError):
+                data["user_id"] = 0
+
+    return nodes

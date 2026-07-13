@@ -57,7 +57,7 @@ class MemoryBackend(ABC):
         ...
 
     @abstractmethod
-    async def search_adaptive(self, conversation_id: str, query: str, complexity: int) -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
         ...
 
     async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> List[str]:

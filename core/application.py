@@ -69,7 +69,7 @@ class Application:
         setup_root_logger()
         logger.info("日志级别已设置为 %s", cfg.log_level)
 
-        if cfg.admin_ids == (987654321,):
+        if cfg.admin_ids == [987654321]:
             logger.warning(
                 "管理员ID列表仍为默认值 [987654321]，"
                 "请修改 .env 或 config.py 中的 ADMIN_IDS 以正确配置管理员权限"

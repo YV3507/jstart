@@ -58,7 +58,8 @@ def segment_from_onebot(seg: OneBotMessageSegment) -> IncomingSegment:
 def incoming_from_onebot(message: OneBotMessage) -> IncomingMessage:
     """将 OneBotMessage 转换为协议无关的 IncomingMessage。
 
-    在完成基本转换后，自动检测并学习 mface 商城表情映射。
+    在完成基本转换后，自动检测并学习 mface 商城表情映射，
+    并对 NapCat 入站 image 段做增强标注。
 
     Args:
         message: OneBot V11 消息实例
@@ -67,6 +68,9 @@ def incoming_from_onebot(message: OneBotMessage) -> IncomingMessage:
         协议无关的入站消息
     """
     segments = [segment_from_onebot(seg) for seg in message]
+    # NapCat 入站增强：标记 image(file=marketface) 为 sub_type=marketface
+    for seg in segments:
+        napcat_compat.apply_napcat_inbound_image(seg)
     _try_learn_mface(segments)
     return IncomingMessage(segments=segments)
 
@@ -283,12 +287,15 @@ def forward_nodes_to_onebot(nodes: List[ForwardNode]) -> List[dict]:
       1. 自定义节点：使用 name/uin/content 构造伪造消息
       2. 引用节点：使用 ref_id 引用已有消息
 
+    NapCat 模式下额外处理：
+      - 自动将 user_id 从 str 转为 int，满足 NapCat protobuf 协议要求
+
     Args:
         nodes: 协议无关的转发节点列表
 
     Returns:
         OneBot 合并转发节点字典列表，格式：
-        - 自定义节点：[{"type": "node", "data": {"nickname": str, "user_id": str, "content": OneBotMessage}}, ...]
+        - 自定义节点：[{"type": "node", "data": {"nickname": str, "user_id": str/int, "content": OneBotMessage}}, ...]
         - 引用节点：[{"type": "node", "data": {"id": str}}, ...]
     """
     result = []
@@ -312,4 +319,4 @@ def forward_nodes_to_onebot(nodes: List[ForwardNode]) -> List[dict]:
                     "content": content,
                 },
             })
-    return result
+    return napcat_compat.apply_napcat_forward_nodes(result)

@@ -598,8 +598,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         from base.message import IncomingMessage, IncomingSegment
         from core.config_view import MessageContextConfig
         # 清理 parser 缓存，防止测试间互相污染
-        from pipeline.parser import _parsed_cache
-        _parsed_cache.clear()
+        from pipeline.parser import _get_parsed_cache
+        _get_parsed_cache().clear()
 
         self.base_event = BaseMessageEvent(
             message_id="8001",

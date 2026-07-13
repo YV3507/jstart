@@ -145,6 +145,14 @@ sequenceDiagram
     alt 无权限
         NB-->>OneBot: 忽略
     end
+    Note over NB,Ctx: 消息语义聚集 (P1): 短时间连续消息聚合成一条处理
+    NB->>Ctx: _message_aggregator.push(text)
+    alt 等待更多消息（超时内）
+        Ctx-->>NB: 跳过整条管线
+        NB-->>OneBot: 不回复
+    else 聚集完成
+        Ctx->>Ctx: 用聚合文本覆盖 user_text
+    end
     NB->>Ctx: check_rate_limit()
     Ctx->>Rate: 检查用户限流
     Rate-->>Ctx: 是否允许
@@ -169,7 +177,7 @@ sequenceDiagram
     NB->>Ctx: ⚡ 并行: route() + is_context_safe()
     par 并行执行 (两步独立 LLM 调用)
         Ctx->>LLM: route() — 自适应路由复杂度 & 注入检测
-        LLM-->>Ctx: (complexity, is_injection)
+        LLM-->>Ctx: (complexity, effort, is_injection)
     and
         Ctx->>Security: is_context_safe() — 多轮对话安全扫描
         Security->>LLM: 分析渐进式攻击
@@ -186,8 +194,18 @@ sequenceDiagram
         Ctx-->>NB: 清空上下文 / 拦截
         NB-->>OneBot: 发送警告回复 (可选)
     end
-    NB->>Ctx: generate_reply(use_agent, complexity)
-    Note over Ctx: 内部: retrieve_memories + 组装消息 + LLM 调用
+    NB->>Ctx: generate_reply(use_agent, effort)
+    Note over Ctx: 内部: retrieve_memories(effort) + 组装消息 + LLM 调用
+    Note over Ctx,Memory: retrieve_memories 根据 effort 和 enable_ai_retrieval 选择检索策略
+    alt effort=low: 简单 FTS5 检索
+        Ctx->>Memory: search_adaptive(top_k=3)
+    else effort=medium/high + AI 检索启用
+        Ctx->>Memory: AIRetrievalGateway — 多维查询生成 + AI 相关性过滤
+        Ctx->>Memory: 记忆缺失检测 → 补充检索（gap detection）
+    else effort=medium/high + 仅 FTS5
+        Ctx->>Memory: search_adaptive (多路召回: time/importance/relevance)
+        note over Ctx,Memory: effort=high 时启用迭代检索: 检索→LLM判断→补充 query→再检索
+    end
     alt 普通对话模式
         Ctx->>LLM: 组装系统提示+记忆+上下文+用户消息
         LLM-->>Ctx: 模型回复
@@ -328,7 +346,7 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 | `OCRServiceConfig` | `core/services/ocr.py` |
 | `AuditServiceConfig` | `core/services/audit.py` |
 | `ImageCaptionServiceConfig` | `core/services/image_caption.py`, `utils/media/image_caption/*.py` |
-| `MessageContextConfig` | `pipeline/message_context.py`（协议无关编排器） |
+| `MessageContextConfig` | `pipeline/message_context.py`（协议无关编排器，含消息聚集/AI 检索/迭代检索配置） |
 | `ContextManagerConfig` | `pipeline/manager.py`（短期上下文管理） |
 | `ContextConfig` | `pipeline/parser.py`, `message_sender.py` |
 | `SecurityScanConfig` | `pipeline/security.py`（多轮对话安全扫描） |
@@ -365,7 +383,7 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
     └─ config/__init__.py     (低优先级，默认值，单一真实来源)
 ```
 
-> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](../config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](../config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](../config/fields/memory.py)（记忆/RAG）、[`config/fields/message.py`](../config/fields/message.py)（消息/审核/限流）、[`config/fields/webui.py`](../config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
+> **配置字段定义文件**：各配置项的默认值、说明、分组在 [`config/fields/core.py`](../config/fields/core.py)（核心/管理员/OneBot）、[`config/fields/llm.py`](../config/fields/llm.py)（LLM/OCR/Agent）、[`config/fields/memory.py`](../config/fields/memory.py)（记忆/RAG/AI 检索/迭代检索）、[`config/fields/message.py`](../config/fields/message.py)（消息/审核/限流/消息聚集）、[`config/fields/webui.py`](../config/fields/webui.py)（WebUI）中定义。字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
 
 **热重载机制** (`/重载服务` 或 WebUI 保存)：
 1. 重新加载配置（`reload_settings()`），重新读取 `.env` + `settings.json`。
@@ -506,13 +524,14 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | 文件 | 职责 |
 |------|------|
 | `base.py` | `MemoryBackend` 抽象基类 + `generate_summary()`/`rewrite_query()` 共享函数 |
-| `chroma_backend.py` | ChromaDB HTTP 客户端向量检索实现 |
-| `file_backend.py` | JSONL + FTS5 文件记忆核心 CRUD（默认后端） |
-| `file_utils.py` | jieba 分词扩展 / 重要性评分 / 事实提取工具 |
+| `chroma_backend.py` | ChromaDB HTTP 客户端向量检索实现（支持多路召回策略） |
+| `file_backend.py` | JSONL + FTS5 文件记忆核心 CRUD（默认后端，支持多路召回: time/importance/relevance） |
+| `file_utils.py` | jieba 分词扩展 / 重要性评分 / 事实提取工具 / **CJK 相关性评分（短语匹配 + 否定词惩罚）** |
 | `file_personality.py` | 人格文件生成 + 实体关系图谱提取 mixin |
 | `file_maintenance.py` | 摘要循环 / 备份 / SQLite 维护 mixin |
 | `file_admin.py` | 管理接口 mixin（WebUI CRUD + 导出） |
 | `summary_utils.py` | 摘要生成与查询改写纯工具函数（与基类分离，依赖 LLM 服务） |
+| `ai_retrieval.py` | **AI 驱动检索网关** — `AIRetrievalGateway` 分析上下文生成多维 query、AI 相关性过滤、记忆缺失检测 |
 
 记忆系统的三大核心流程——对话时写入、检索读取、后台维护——由不同的模块协作完成：
 
@@ -543,17 +562,29 @@ sequenceDiagram
 
     rect rgb(230, 230, 255)
         Note over Msg,Agent: 检索读取路径
-        Msg->>Backend: search_adaptive(query, complexity)
-        alt complexity=0
-            Backend->>FTS: MATCH 查询 (top_k=3)
-        else complexity=1
-            Backend->>FTS: MATCH 查询 (top_k=5) + 查询改写
-        else complexity=2
-            Backend->>FTS: MATCH 查询 (top_k=10) + 多路召回
-            Backend->>FTS: 重排序 (Rerank API)
+        Msg->>Backend: search_adaptive(query, effort)
+        alt effort=low — 快速检索
+            Backend->>FTS: FTS5 MATCH 查询 (top_k=3)
+        else effort=medium — 标准检索
+            Backend->>Backend: 查询改写 + 多路召回 (time/importance/relevance)
+            Backend->>FTS: 三路排序策略并发执行
+        else effort=high — 深度检索
+            Backend->>Backend: 多路召回 + 迭代检索增强
+            Backend->>FTS: 检索 → LLM判断 → 补充 query → 再检索(最多2轮)
         end
-        FTS-->>Backend: 相关文本 (按时间衰减+重要性排序)
+        FTS-->>Backend: 相关文本 (按排序策略加权)
         Backend-->>Msg: 记忆文本列表
+
+        alt AI 检索启用 (effort=medium/high)
+            Note over Msg,Gateway: 可选 AI 增强通道
+            Msg->>Gateway: AIRetrievalGateway
+            Gateway->>Gateway: 分析上下文 → 生成多维搜索 query
+            Gateway->>Backend: 多 query 并发检索
+            Backend-->>Gateway: 合并结果
+            Gateway->>Gateway: AI 相关性评分 (阈值0.3)
+            Gateway->>Gateway: 记忆缺失检测 → 补充检索
+            Gateway-->>Msg: 过滤后的高相关记忆
+        end
 
         Msg->>Backend: get_personality_text(user_id)
         Backend->>Pers: 读取 core_facts.md + user_facts.md 片段
@@ -584,7 +615,12 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 - **存储**：对话消息即时追加到 `data/raw_logs/*.jsonl` 文件（按 ISO 周分文件，O(1) 追加写），同时写入 SQLite FTS5 全文索引（`data/memory_index.db`）。
 - **索引**：使用 SQLite FTS5（`unicode61` tokenizer）支持中文全文搜索，毫米级响应，无外部网络依赖。
-- **检索**：支持按复杂度分级检索（`search_adaptive`），复杂问题启用多路召回 + 重排序（Rerank）。`search_memory` Agent 工具支持跨会话检索（`global_search=True`）、精确实体知识检索（`entity` 参数）、来源类型过滤（`source_type`），以及实体关系表 `search_by_entity()` 方法。
+- **检索**：支持按 effort 分级检索（`search_adaptive(effort)`），根据 effort 等级和 `enable_ai_retrieval` 配置选择检索策略：
+  - **effort=low**：简单 FTS5 查询（top_k=3），低延迟
+  - **effort=medium**：查询改写 + 三路召回（time/importance/relevance 三种排序策略）
+  - **effort=high + AI 检索禁用**：多路召回 + **多轮迭代检索**（`_iterative_retrieval`：检索 → LLM 判断 → 补充 query → 再检索，最多 2 轮）
+  - **effort=medium/high + AI 检索启用**：`AIRetrievalGateway` 分析上下文生成多维 query → 多 query 并发检索 → AI 相关性评分（阈值 0.3）→ 记忆缺失检测 → 补充检索
+- `search_memory` Agent 工具支持 AI 增强检索（`enable_ai_retrieval` 配置），也支持跨会话检索（`global_search=True`）、精确实体知识检索（`entity` 参数）、来源类型过滤（`source_type`），以及实体关系表 `search_by_entity()` 方法。
 - **事实提取**：对话时即时从用户消息中提取身份、偏好等事实，存入内存缓冲 `_recent_facts` 并同时持久化到 `personality/recent_facts.json`（原子写入），重启不丢失。
 - **热迁移**：短期上下文淘汰时，高重要性消息自动写入长期记忆 FTS 索引，减少有价值信息流失。
 - **叙事摘要**：人格文件重写时，调用 LLM 生成有温度的叙事性记忆总结（注入完整角色设定 `SYSTEM_PROMPT`），追加到 `core_facts.md` 的 `## 记忆` 章节。
@@ -752,9 +788,9 @@ sequenceDiagram
 路由决策树：
 
 ```
-复杂度 0 (简单聊天) → 是否启用 Agent 由 agent_enable_complexity 控制
-复杂度 1 (中等问题) → 默认启用 Agent + 可能触发工具调用
-复杂度 2 (复杂问题) → 增加 RAG 检索数量 (rag_deep_top_k)
+复杂度 0 (简单聊天) → effort=low, 简单 FTS5 检索 (top_k=3)
+复杂度 1 (中等问题) → effort=medium, 查询改写 + 多路召回 (time/importance/relevance)
+复杂度 2 (复杂问题) → effort=high, 多路召回 + 迭代检索 (最多 2 轮)
 复杂度 3 (注入检测) → 直接拒绝，触发自动黑名单计数器
 ```
 

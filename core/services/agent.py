@@ -37,6 +37,8 @@ from core.config_view import AgentServiceConfig, ToolConfig
 from base.configurable import Configurable
 from base.service_registry import Services
 from core.tools import ToolRegistry, BaseTool, SearchMemoryTool, WebSearchTool, OniWikiTool, OniRagSearchTool, FetchUrlTool, SystemTimeTool
+from core.tools.adjust_effort import AdjustEffortTool
+from pipeline.steps.effort_utils import get_effort_config
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 from utils.infra.errors import RateLimitExceeded
@@ -126,7 +128,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         conversation_id: str,
         send_func: Optional[Callable[[Any], Awaitable[None]]] = None,
         max_iterations: Optional[int] = None,
-        timeout: Optional[int] = None
+        timeout: Optional[int] = None,
+        initial_effort: str = "low",
     ) -> str:
         cfg = self._get_cfg()
         max_iterations = max_iterations or cfg.agent_max_iterations
@@ -143,7 +146,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
         # 创建任务
         task = asyncio.create_task(
-            self._run_loop(llm_service, messages, tools, conversation_id, max_iterations)
+            self._run_loop(llm_service, messages, tools, conversation_id, max_iterations, initial_effort)
         )
 
         try:
@@ -165,13 +168,24 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
     # ── 核心运行循环 ──────────────────────────────────────────────
 
-    async def _run_loop(self, llm_service, messages, tools, conversation_id, max_iterations):
-        """实际的 Agent 循环，集成了水位检测与自动压缩"""
+    async def _run_loop(self, llm_service, messages, tools, conversation_id, max_iterations, initial_effort="low"):
+        """实际的 Agent 循环，集成了水位检测、自动压缩与 effort 自调节"""
         iteration = 0
         final_answer = None
         cfg = self._get_cfg()
         warm_chars_threshold = cfg.warm_cache_chars_threshold
         plugin_data = {}  # 插件共享状态（跨迭代持久化）
+
+        # ── Effort 自调节状态 ──
+        effort = initial_effort
+        effort_cooldown = getattr(cfg, 'effort_adjust_cooldown', 3)
+        effort_max_level = getattr(cfg, 'effort_adjust_max_level', "high")
+        last_effort_change_iteration = -effort_cooldown  # 首次调整总是允许
+        effort_levels = ["low", "medium", "high"]
+
+        # 注入 AdjustEffortTool
+        adjust_effort_tool = AdjustEffortTool()
+        all_tools = tools + [adjust_effort_tool.to_openai_function()]
 
         while iteration < max_iterations:
             iteration += 1
@@ -183,7 +197,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 plugin_data=plugin_data,
             )
 
-            # P0: 水位检测 + 自动压缩
+            # 水位检测 + 自动压缩
             level, score = self._calc_water_level(cfg)
             logger.debug(f"Agent 水位: {level} (score={score:.2%})")
 
@@ -208,23 +222,37 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 插件钩子：压缩完成后 — 可修正消息结构或重新注入上下文
             await self._trigger_after_compaction(messages, plugin_ctx)
 
-            # P0: 本地 token 估算 — 在调用 LLM 之前估算当前消息序列的 token 数，
-            # 用于水位检测的精确计算。避免依赖 API 返回的延迟数据（含缓存命中部分，
-            # 且不同模型分词器不同）。
+            # 本地 token 估算
             local_estimation = estimate_messages_tokens(messages, cfg.llm_model)
             if local_estimation > 0:
                 self.last_prompt_tokens = local_estimation
 
-            # 插件钩子：LLM 调用前 — 可插入/修改系统提示词、注入记忆等
+            # 插件钩子：LLM 调用前
             await self._trigger_before_llm(messages, plugin_ctx)
 
+            # 注入当前 effort 上下文到消息序列（作为系统级提示）
+            # 让 AI 知道当前资源预算级别
+            effort_context_msg = {
+                "role": "system",
+                "content": f"[当前资源预算: effort={effort}] 你可以调用 _adjust_effort 工具调整下一轮的资源预算。"
+            }
+            messages_with_effort = list(messages)  # 复制以防修改原始列表
+            # 在第一条 system 消息之后、其他消息之前插入 effort 上下文
+            insert_pos = 1 if messages_with_effort and messages_with_effort[0].get("role") == "system" else 0
+            messages_with_effort.insert(insert_pos, effort_context_msg)
+
             try:
-                # 调用 LLM 并允许工具调用
-                message = await llm_service.call_with_tools(
-                    messages=messages,
-                    tools=tools,
-                    temperature=0.7
+                # 使用 effort 对应的模型和参数调用 LLM
+                effort_config = get_effort_config(cfg, effort)
+                call_kwargs = dict(
+                    messages=messages_with_effort,
+                    tools=all_tools,
+                    model=effort_config.model,
+                    temperature=effort_config.temperature,
                 )
+                if effort_config.max_tokens > 0:
+                    call_kwargs["max_tokens"] = effort_config.max_tokens
+                message = await llm_service.call_with_tools(**call_kwargs)
             except RateLimitExceeded as e:
                 logger.warning(f"Agent 限流: {e}")
                 return "系统繁忙，请稍后再试。"
@@ -238,53 +266,94 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
             # 检查是否有工具调用请求
             if message.tool_calls:
-                # 统一转为 dict（LLM 返回的 ChatCompletionMessage pydantic 对象没有 .get() 方法）
+                # 统一转为 dict
                 messages.append(_ensure_dict(message))
 
-                # 执行所有工具调用并收集结果
-                tool_responses = []
-                total_result_chars = 0
+                # 先分离 _adjust_effort 工具调用（不传递给实际工具执行器）
+                actual_calls = []
                 for tool_call in message.tool_calls:
-                    tool_name = tool_call.function.name
-                    arguments = json.loads(tool_call.function.arguments)
-                    logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
+                    if tool_call.function.name == "_adjust_effort":
+                        try:
+                            args = json.loads(tool_call.function.arguments)
+                            new_level = args.get("level", "low")
+                            reason = args.get("reason", "")
 
-                    # 插件钩子：工具执行前 — 可修改参数或记录日志
-                    await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
+                            # 冷却期检查
+                            can_adjust = (iteration - last_effort_change_iteration) >= effort_cooldown
+                            # 上限检查（含非法 level 降级）
+                            try:
+                                level_idx = effort_levels.index(new_level)
+                            except ValueError:
+                                new_level = "low"
+                                level_idx = 0
+                            if level_idx > effort_levels.index(effort_max_level):
+                                new_level = effort_max_level
 
-                    raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+                            if can_adjust and new_level != effort:
+                                old_level = effort
+                                effort = new_level
+                                last_effort_change_iteration = iteration
+                                logger.info(
+                                    f"Agent 自主调整 effort: {old_level} → {effort} "
+                                    f"(迭代#{iteration}, 原因: {reason})"
+                                )
+                        except (json.JSONDecodeError, Exception) as e:
+                            logger.warning(f"Agent 解析 _adjust_effort 参数失败: {e}，忽略本次调整")
 
-                    # 插件钩子：工具执行后 — 可脱敏/润色工具结果
-                    raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
+                        # 添加 effort_adjust 工具结果到消息序列（对 AI 可见）
+                        messages.append({
+                            "tool_call_id": tool_call.id,
+                            "role": "tool",
+                            "content": f"effort 已调整为: {effort} (当前迭代: #{iteration})"
+                        })
+                        continue
+                    actual_calls.append(tool_call)
 
-                    # P1: 工具结果卸载
-                    processed_result = await self._tool_result_for_llm(
-                        raw_result, tool_call.id, conversation_id, cfg
+                if actual_calls:
+                    # 执行实际工具调用
+                    tool_responses = []
+                    total_result_chars = 0
+                    for tool_call in actual_calls:
+                        tool_name = tool_call.function.name
+                        arguments = json.loads(tool_call.function.arguments)
+                        logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
+
+                        # 插件钩子：工具执行前
+                        await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
+
+                        raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+
+                        # 插件钩子：工具执行后
+                        raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
+
+                        # 工具结果卸载
+                        processed_result = await self._tool_result_for_llm(
+                            raw_result, tool_call.id, conversation_id, cfg
+                        )
+
+                        tool_responses.append({
+                            "tool_call_id": tool_call.id,
+                            "role": "tool",
+                            "content": processed_result
+                        })
+                        total_result_chars += len(raw_result)
+
+                    # 累积卸载阈值检测
+                    tool_responses = self._check_cumulative_offload(
+                        tool_responses, total_result_chars, cfg
                     )
 
-                    tool_responses.append({
-                        "tool_call_id": tool_call.id,
-                        "role": "tool",
-                        "content": processed_result
-                    })
-                    total_result_chars += len(raw_result)
+                    messages.extend(tool_responses)
 
-                # P1: 累积卸载阈值检测
-                tool_responses = self._check_cumulative_offload(
-                    tool_responses, total_result_chars, cfg
-                )
-
-                messages.extend(tool_responses)
-
-                # P0: 工具结果注入量大时异步预热缓存
-                if total_result_chars > warm_chars_threshold:
-                    model = cfg.agent_tool_model or cfg.llm_model
-                    asyncio.create_task(self.warm_cache(llm_service, messages.copy(), model))
-
+                    # 工具结果注入量大时异步预热缓存
+                    if total_result_chars > warm_chars_threshold:
+                        model = cfg.agent_tool_model or cfg.llm_model
+                        asyncio.create_task(self.warm_cache(llm_service, messages.copy(), model))
+                # 如果只有 _adjust_effort 调用（actual_calls 为空），则继续循环
             else:
                 final_answer = message.content
 
-                # 插件钩子：最终输出前 — 可检查/整改最终回复
+                # 插件钩子：最终输出前
                 plugin_ctx["final_answer"] = final_answer
                 await self._trigger_before_output(messages, plugin_ctx)
 

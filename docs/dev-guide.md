@@ -220,7 +220,7 @@ dispatcher.register_notice_handler(handle_my_notice,
 
 **私聊名单模式**（`private_chat_list_mode`）的行为详见[命令参考 - 权限机制](commands.md#三权限机制)。
 
-### 3.6 测试新命令
+### 4.6 测试新命令
 
 由于 handler 是纯函数，可以直接 import 测试，无需 mock NoneBot。测试示例参见 [`tests/commands/`](../tests/commands/) 目录下的测试文件。
 
@@ -305,7 +305,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 > 核心模块的综合索引表统一维护在 [`README.md`](README.md#模块速查源码位置文档) 的"模块速查"一节。本节仅列出 dev-guide 各章节涉及的关键源码路径，完整的模块→文件映射请以 README.md 为准。
 
-### 9.1 历史修订的模块要点
+### 10.1 历史修订的模块要点
 
 | 模块 | 文件 | 备注 |
 |------|------|------|
@@ -317,7 +317,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 配置注入 | [`base/configurable.py`](../base/configurable.py) | `Configurable` 混入类，提供统一 `_get_cfg()` |
 | ConfigView 基类 | [`base/config_view_base.py`](../base/config_view_base.py) | `ConfigViewBase` + `_SettingsMeta` 元类
 
-### 9.2 事件处理器（handlers/）
+### 10.2 事件处理器（handlers/）
 
 事件处理器与命令（commands/）的区别：命令**需要用户输入命令前缀**触发，而事件处理器**自动响应**消息/通知事件。注册方式统一在 [`core/event_bindings.py`](../core/event_bindings.py) 中通过 `dispatcher.register_message_handler()` / `register_notice_handler()` 完成。
 

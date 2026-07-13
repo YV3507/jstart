@@ -150,15 +150,6 @@ MEMORY_SEARCH_RECENT_EXCLUDE_SECONDS = 60
 MEMORY_SUMMARY_TASK_PAUSE = 0.5
 """记忆摘要后台任务循环内部休眠时间（秒）。增大可降低 CPU 占用，减少对主流程的影响。"""
 
-RAG_SIMPLE_TOP_K = 2
-"""RAG 简单问题检索数量。路由评估为低复杂度（0）时使用的检索数量。"""
-
-RAG_MEDIUM_TOP_K = 5
-"""RAG 中等问题检索数量。路由评估为中复杂度（1）时使用的检索数量。"""
-
-RAG_DEEP_TOP_K = 10
-"""RAG 复杂问题检索数量。路由评估为高复杂度（2）时使用的检索数量。"""
-
 RAG_ENABLE_MULTI_RECALL = True
 """是否启用多路召回。启用后使用多个不同的 top_k 值同时检索，合并结果以提高召回率。"""
 
@@ -198,13 +189,13 @@ MEMORY_RANK_ROLE_BONUS = 0.1
 FILE_MEMORY_FTS_FETCH_CANDIDATES = 20
 """文件后端 FTS 检索候选集大小。全文搜索先召回 N 条候选结果，再通过排序精选。"""
 
-FILE_MEMORY_QUERY_REWRITE_ENABLE = False
-"""是否启用查询重写。启用后对用户查询进行同义改写，扩展检索覆盖范围。"""
+FILE_MEMORY_QUERY_REWRITE_ENABLE = True
+"""⚠️ 默认启用 — 由 effort 系统在路由层过滤（effort=low 时跳过 rewrite）。"""
 
 FILE_MEMORY_QUERY_REWRITE_MODEL = "deepseek-v4-flash"
 """查询重写所用模型名称。"""
 
-FILE_MEMORY_QUERY_REWRITE_VARIANTS = 3
+FILE_MEMORY_QUERY_REWRITE_VARIANTS = 2
 """查询重写的变体数量。每条查询生成 N 个同义表述分别检索。"""
 
 FILE_MEMORY_QUERY_REWRITE_TEMPERATURE = 0.3
@@ -239,3 +230,38 @@ FILE_MEMORY_RECONCILIATION_INTERVAL = 3600
 
 FILE_MEMORY_RECONCILIATION_MAX_SCAN = 500
 """文件记忆对账任务每次最多扫描的 JSONL 记录数。默认 500 条。"""
+
+# =============================================================================
+# AI 驱动检索（AI-Driven Retrieval Gateway）
+# =============================================================================
+
+ENABLE_AI_RETRIEVAL = True
+"""是否启用 AI 驱动的记忆检索增强。effort=medium/high 时激活。"""
+
+AI_RETRIEVAL_MODEL = "deepseek-v4-flash"
+"""AI 检索分析的模型名称。使用轻量模型即可，不需要推理模型。"""
+
+AI_RETRIEVAL_TEMPERATURE = 0.1
+"""AI 检索分析的 temperature 参数。低温度确保输出稳定。"""
+
+AI_RETRIEVAL_MAX_QUERIES = 3
+"""AI 检索单次生成的最大搜索 query 数量。"""
+
+AI_RETRIEVAL_ENABLE_GAP_DETECTION = True
+"""是否启用记忆缺失检测。启用后 LLM 会判断检索结果是否充分。"""
+
+AI_RETRIEVAL_GAP_MAX_RETRIES = 2
+"""记忆缺失时最大补充检索次数。"""
+
+AI_RETRIEVAL_RELEVANCE_THRESHOLD = 0.3
+"""AI 相关性判断的阈值。低于此值的记忆被过滤。"""
+
+# =============================================================================
+# 迭代检索（Iterative Retrieval）
+# =============================================================================
+
+MEMORY_ITERATIVE_RETRIEVAL_ENABLE = True
+"""是否启用多轮迭代检索。effort=high 时，检索结果不充分时自动补充检索。"""
+
+MEMORY_ITERATIVE_RETRIEVAL_MAX_ROUNDS = 2
+"""迭代检索最大轮数（不含首次检索）。超过此轮数不再补充检索。"""

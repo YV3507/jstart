@@ -87,7 +87,7 @@ def _make_mock_context():
     ctx.process_images = AsyncMock()
     ctx.build_final_text = AsyncMock()
     ctx.audit_input = AsyncMock(return_value=True)
-    ctx.route = AsyncMock(return_value=(0, False))
+    ctx.route = AsyncMock(return_value=(0, "low", False))
     ctx.generate_reply = AsyncMock(return_value=("测试回复", None))
     ctx.audit_output = AsyncMock(return_value=True)
     ctx.send_reply = AsyncMock()
@@ -129,27 +129,35 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         registry.register(Services.LLM, self.mock_llm)
         registry.register(Services.AUDIT, self.mock_audit)
 
-        # 默认 HandlerConfig mock
+        # 默认 HandlerConfig mock（含 HandlerConfig + MessageContextConfig）
         self._cfg_patch = patch(
             "handlers.message.HandlerConfig.from_global",
             return_value=self._make_cfg(),
         )
         self._cfg_patch.start()
+        self._msg_cfg_patch = patch(
+            "handlers.message.MessageContextConfig.from_global",
+            return_value=self._make_msg_cfg(),
+        )
+        self._msg_cfg_patch.start()
 
         # 清理消息去重缓存
-        from handlers.message import _processed_message_ids
-        _processed_message_ids.clear()
+        from handlers.message import _get_processed_message_ids
+        _get_processed_message_ids().clear()
 
     def _make_cfg(self, overrides: dict | None = None):
         cfg = MagicMock()
         cfg.command_start = ["/", "！"]
         cfg.ratelimit_message = "系统繁忙，请稍后再试"
         cfg.enable_agent = True
-        cfg.agent_enable_complexity = 2
         cfg.enable_context_security_scan = False
         cfg.context_security_scan_interval = 300
         cfg.input_audit_reject_message = ""
         cfg.output_audit_fail_message = ""
+        cfg.enable_message_aggregation = False
+        # 消息去重缓存配置（TTLCache 需要真实 int 值）
+        cfg.message_dedup_maxsize = 10000
+        cfg.message_dedup_ttl = 300
         # 安全/黑名单相关配置（下游函数需要真实值）
         cfg.injection_blacklist_threshold = 3
         cfg.injection_response_message = ""
@@ -159,11 +167,18 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
                 setattr(cfg, k, v)
         return cfg
 
+    def _make_msg_cfg(self):
+        """模拟 MessageContextConfig：禁用消息聚集。"""
+        cfg = MagicMock()
+        cfg.enable_message_aggregation = False
+        return cfg
+
     def tearDown(self) -> None:
         from base.service_registry import registry
         registry._services.clear()
         registry._services.update(self._original_services)
         self._cfg_patch.stop()
+        self._msg_cfg_patch.stop()
 
     async def _run(self, event: Any, bot: Any, ctx_override: MagicMock | None = None):
         """
@@ -208,11 +223,11 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
 
     async def test_duplicate_message_skipped(self):
         """重复消息 ID 应被跳过。"""
-        from handlers.message import _processed_message_ids
+        from handlers.message import _get_processed_message_ids
 
         event = _make_mock_event(message_id=9999)
         bot = _make_mock_bot()
-        _processed_message_ids[9999] = True
+        _get_processed_message_ids()[9999] = True
 
         with patch.object(event, "get_plaintext") as mock_get:
             exc, _ = await self._run(event, bot)
@@ -303,7 +318,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
     async def test_route_injection_detected(self):
         """路由返回 is_injection=True 时应触发注入响应。"""
         ctx = _make_mock_context()
-        ctx.route = AsyncMock(return_value=(3, True))
+        ctx.route = AsyncMock(return_value=(0, "low", True))
 
         with patch(
             "handlers.message.trigger_injection_response",

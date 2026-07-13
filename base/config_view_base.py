@@ -12,6 +12,33 @@ from_global() 从全局 Settings 读取对应值构造实例。
 
 支持直接构造：MyConfig(foo="x", bar=42)
 未指定的字段自动从全局 Settings 获取默认值。
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║  重要：禁止在模块级别调用 from_global() / _get_cfg()                      ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║  from_global() 内部通过 config.xxx → get_settings() → _create_settings()  ║
+║  懒加载 Settings 实例。若在模块导入时调用，会导致 Settings 在               ║
+║  Application.bootstrap() 执行 sync_webui_editable_fields() 之前就被创建，  ║
+║  此时 WRITABLE_FIELDS=set()，settings.json 中的值被静默过滤，                ║
+║  所有配置退回到默认值。                                                    ║
+║                                                                             ║
+║  正确做法：始终在函数内部调用 from_global() 或 _get_cfg()，确保              ║
+║  首次访问发生在 bootstrap() 完成之后。                                     ║
+║                                                                             ║
+║  错误示例（模块级）：                                                       ║
+║      _cfg = HandlerConfig.from_global()          # ← 触发过早加载          ║
+║      _cache = TTLCache(maxsize=_cfg.xxx, ...)                               ║
+║                                                                             ║
+║  正确示例（函数级）：                                                       ║
+║      def _get_cfg() -> HandlerConfig:                                      ║
+║          return HandlerConfig.from_global()                                 ║
+║      _cache: TTLCache | None = None                                        ║
+║      def _get_cache() -> TTLCache:                                         ║
+║          global _cache                                                     ║
+║          if _cache is None:                                                ║
+║              _cache = TTLCache(maxsize=_get_cfg().xxx, ...)                ║
+║          return _cache                                                     ║
+╚══════════════════════════════════════════════════════════════════════════════╝
 """
 
 from typing import TypeVar, Any, ClassVar, Optional, List

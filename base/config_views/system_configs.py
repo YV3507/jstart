@@ -50,7 +50,7 @@ class HandlerConfig(ConfigViewBase):
     """
     _FIELD_NAMES = [
         "admin_ids",
-        "enable_agent", "agent_enable_complexity",
+        "enable_agent", "enable_agent_routing",
         "agent_max_iterations", "agent_timeout", "agent_tool_model",
         "message_dedup_maxsize", "message_dedup_ttl", "command_start",
         "ratelimit_message", "input_audit_reject_message",
@@ -80,7 +80,7 @@ class MessageContextConfig(ConfigViewBase):
         "llm_api_key", "llm_api_base", "llm_timeout",
         "llm_model", "deepseek_reasoner_model",
         "system_prompt",
-        "enable_agent", "agent_enable_complexity",
+        "enable_agent", "enable_agent_routing",
         "agent_max_iterations", "agent_timeout", "agent_tool_model",
         "enable_long_term_memory", "long_term_memory_top_k",
         "agent_memory_trunc_single", "agent_memory_trunc_total",
@@ -93,6 +93,33 @@ class MessageContextConfig(ConfigViewBase):
         "enable_vision", "enable_input_audit", "enable_output_audit",
         "enable_mermaid_render", "mermaid_render_service",
         "mermaid_cache_dir", "mermaid_render_timeout",
+        # Effort 级别系统
+        "effort_low_model", "effort_low_max_tokens",
+        "effort_low_temperature", "effort_low_memory_top_k",
+        "effort_low_enable_query_rewrite", "effort_low_enable_ai_retrieval",
+        "effort_medium_model", "effort_medium_max_tokens",
+        "effort_medium_temperature", "effort_medium_memory_top_k",
+        "effort_medium_enable_query_rewrite", "effort_medium_enable_ai_retrieval",
+        "effort_high_model", "effort_high_max_tokens",
+        "effort_high_temperature", "effort_high_memory_top_k",
+        "effort_high_enable_query_rewrite", "effort_high_enable_ai_retrieval",
+        "effort_adjust_cooldown", "effort_adjust_max_level",
+        # 消息语义聚集
+        "enable_message_aggregation",
+        "message_aggregation_timeout",
+        "message_aggregation_max_segments",
+        "message_aggregation_separator",
+        # AI 驱动检索
+        "enable_ai_retrieval",
+        "ai_retrieval_model",
+        "ai_retrieval_temperature",
+        "ai_retrieval_max_queries",
+        "ai_retrieval_enable_gap_detection",
+        "ai_retrieval_gap_max_retries",
+        "ai_retrieval_relevance_threshold",
+        # 迭代检索
+        "memory_iterative_retrieval_enable",
+        "memory_iterative_retrieval_max_rounds",
     ]
 
 
@@ -203,6 +230,14 @@ class ToolConfig(ConfigViewBase):
         "web_search_total_budget", "web_search_max_content_len",
         "long_term_memory_top_k",
         "agent_memory_trunc_single", "agent_memory_trunc_total",
+        # AI 驱动检索（工具使用）
+        "enable_ai_retrieval",
+        "ai_retrieval_model",
+        "ai_retrieval_temperature",
+        "ai_retrieval_max_queries",
+        "ai_retrieval_enable_gap_detection",
+        "ai_retrieval_gap_max_retries",
+        "ai_retrieval_relevance_threshold",
     ]
 
 

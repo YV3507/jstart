@@ -44,12 +44,14 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
         await ctx.build_final_text()
         if not await ctx.audit_input():
             return
-        complexity, is_injection = await ctx.route(send_func=_wechat_send_func)
+        complexity, effort, is_injection = await ctx.route(send_func=_wechat_send_func)
         if is_injection:
             return
+        use_agent = ctx_cfg.enable_agent and ctx_cfg.enable_agent_routing
         llm_reply, agent_history_pending = await ctx.generate_reply(
-            use_agent=complexity >= 2,
+            use_agent=use_agent,
             complexity=complexity,
+            effort=effort,
             send_func=_wechat_send_func,
         )
         if not await ctx.audit_output(llm_reply):

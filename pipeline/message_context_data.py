@@ -99,6 +99,9 @@ class MessageContextData:
     reply_for_memory: str = ""
     """记忆系统应存储的回复版本（如 mermaid 代码文本而非 [mermaid:UUID] 标签）"""
 
+    effort: str = "low"
+    """当前消息的 effort 级别（"low" | "medium" | "high"），由路由步骤设置。"""
+
     @classmethod
     def from_base(
         cls,

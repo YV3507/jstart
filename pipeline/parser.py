@@ -41,14 +41,24 @@ def _get_cfg() -> ContextConfig:
     return ContextConfig.from_global()
 
 
-_cfg = _get_cfg()
-_parsed_cache: TTLCache[tuple, str, float] = TTLCache(maxsize=_cfg.parse_cache_size, ttl=_cfg.parse_cache_ttl)  # type: ignore[type-arg]
+_parsed_cache: TTLCache[tuple, str] | None = None
+"""消息解析缓存，首次使用时通过 _get_parsed_cache() 延迟初始化"""
+
+
+def _get_parsed_cache() -> TTLCache[tuple, str]:
+    """惰性获取消息解析缓存，避免模块导入时触发全局配置加载。"""
+    global _parsed_cache
+    if _parsed_cache is None:
+        cfg = _get_cfg()
+        _parsed_cache = TTLCache[tuple, str](maxsize=cfg.parse_cache_size, ttl=cfg.parse_cache_ttl)
+    return _parsed_cache
 
 
 def _clear_parsed_cache():
     """清理消息解析缓存"""
-    old_count = len(_parsed_cache)
-    _parsed_cache.clear()
+    cache = _get_parsed_cache()
+    old_count = len(cache)
+    cache.clear()
     logger.debug(f"已清理消息解析缓存，清除了 {old_count} 条记录")
 
 register_cache_cleaner(_clear_parsed_cache)
@@ -186,9 +196,10 @@ async def _get_message_text_recursive(
     processed_ids.add(message_id)
 
     cache_key = ("msg", message_id)
-    if cache_key in _parsed_cache:
+    _cache = _get_parsed_cache()
+    if cache_key in _cache:
         logger.debug(f"[递归获取] 命中缓存 message_id={message_id}")
-        return _parsed_cache[cache_key]
+        return _cache[cache_key]
 
     logger.debug(f"[递归获取] 开始获取 message_id={message_id}, depth={depth}")
     try:
@@ -197,7 +208,7 @@ async def _get_message_text_recursive(
             _get_message_text_recursive_impl(bot, message_id, depth, max_depth, processed_ids),
             timeout=overall_timeout,
         )
-        _parsed_cache[cache_key] = result
+        _cache[cache_key] = result
         return result
     except asyncio.TimeoutError:
         logger.error(f"[递归获取] 消息解析整体超时 (message_id={message_id}, depth={depth})")
@@ -335,9 +346,10 @@ async def extract_full_message_context(
         return "（消息引用层数过深，已省略）"
 
     cache_key = _get_cache_key(event)
-    if cache_key in _parsed_cache:
+    _cache = _get_parsed_cache()
+    if cache_key in _cache:
         logger.debug(f"[引用解析] 命中缓存，跳过解析")
-        return _parsed_cache[cache_key]
+        return _cache[cache_key]
 
     # 提取当前消息纯文本（忽略引用部分）
     user_parts = []
@@ -386,7 +398,7 @@ async def extract_full_message_context(
     if len(result) > max_len:
         result = result[:max_len] + "…（上下文过长已截断）"
 
-    _parsed_cache[cache_key] = result
+    _get_parsed_cache()[cache_key] = result
     return result
 
 

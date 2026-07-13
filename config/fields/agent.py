@@ -4,10 +4,11 @@
 # =============================================================================
 
 ENABLE_AGENT = True
-"""是否启用 Agent 模式。启用后，可根据复杂度评估自动切换至带工具调用的 Agent 对话。"""
+"""是否启用 Agent 模式。启用后，可根据 ENABLE_AGENT_ROUTING 决定是否走 Agent 路由。"""
 
-AGENT_ENABLE_COMPLEXITY = 0
-"""触发 Agent 模式的最低复杂度阈值。消息复杂度大于等于此值时启用 Agent；设为 0 则全量启用。"""
+ENABLE_AGENT_ROUTING = True
+"""是否启用 Agent 路由模式。启用后消息走 Agent 工具调用循环（由 effort 决定资源预算）。
+关闭时保持非 Agent 直接回复。"""
 
 AGENT_MAX_ITERATIONS = 10
 """Agent 单次对话的最大迭代次数。限制工具调用链长度，避免无限循环。"""
