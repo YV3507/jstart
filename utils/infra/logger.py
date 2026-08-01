@@ -17,8 +17,9 @@ JSON 格式每条记录包含：
 import json
 import logging
 import sys
-from pathlib import Path
 from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 # 自定义 SUCCESS 级别
 SUCCESS = 25
@@ -47,8 +48,8 @@ logging.setLoggerClass(CustomLogger)
 class MappingFormatter(logging.Formatter):
     """将特定的 logger 名称映射为简洁名称"""
     def format(self, record):
-        if record.name in ('uvicorn.error', 'uvicorn.access'):
-            record.name = 'uvicorn'
+        if record.name in ("uvicorn.error", "uvicorn.access"):
+            record.name = "uvicorn"
         return super().format(record)
 
 
@@ -110,6 +111,10 @@ def configure_root_logger(
 
     for h in root.handlers[:]:
         root.removeHandler(h)
+        try:
+            h.close()
+        except Exception:
+            pass  # 某些 handler（如已关闭的 StreamHandler）close 失败可忽略
 
     is_json = log_format.lower() == "json"
 
@@ -129,7 +134,14 @@ def configure_root_logger(
         log_path = Path(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
-        file_handler = logging.FileHandler(log_file, encoding='utf-8')
+        # 使用 RotatingFileHandler 防止日志文件无限增长拖垮磁盘
+        # （默认 10MB/份 × 5 份备份）
+        file_handler = RotatingFileHandler(
+            log_file,
+            maxBytes=10 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
         file_handler.setLevel(numeric_level)
         if is_json:
             file_handler.setFormatter(JsonFormatter())

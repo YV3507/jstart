@@ -127,6 +127,15 @@ ENABLE_GET_SYSTEM_TIME = True
 ENABLE_FETCH_URL = True
 """是否启用 URL 获取工具。启用后 Agent 可获取指定网页内容并提取可读文本。"""
 
+ENABLE_SKILL_EXECUTION = True
+"""是否启用 Skill 执行工具。启用后 Agent 可执行用户自定义的 Skills。"""
+
+ENABLE_GET_GROUP_MSG_HISTORY = True
+"""是否启用群聊历史消息工具。启用后 Agent 可查询指定群的近期聊天记录。"""
+
+ENABLE_GET_FRIEND_MSG_HISTORY = True
+"""是否启用好友历史消息工具。启用后 Agent 可查询与指定好友的近期聊天记录。"""
+
 WEB_SEARCH_API_TYPE = "aliyun_iqs"
 """联网搜索 API 类型。可选值: "aliyun_iqs" — 阿里云智能开放搜索；"brave" — Brave Search；"tavily" — Tavily Search。"""
 
@@ -171,3 +180,23 @@ TAVILY_EXCLUDE_DOMAINS = []
 
 TAVILY_SEARCH_COUNTRY = ""
 """Tavily 搜索地域偏好（ISO 3166-1 alpha-2 国家代码，如 "CN"）。"""
+
+
+# =============================================================================
+# Skills 沙箱执行
+# =============================================================================
+
+SKILL_ENABLED = True
+"""是否启用 Skills 沙箱执行系统。全局开关，关闭后所有 Skill 相关功能不可用。"""
+
+SKILL_DIR = "data/skills"
+"""Skill 目录（相对于项目根目录）。Agent 从该目录自动发现并注册 Skill。"""
+
+SKILL_MAX_WORKERS = 0
+"""Worker 进程数。0 表示自动：Linux 默认 2，Windows 默认 1。"""
+
+SKILL_WORKER_TIMEOUT = 60
+"""单次 Skill 执行的超时时间（秒）。超过后强制终止 Worker 进程。"""
+
+SKILL_WORKER_MEMORY_MB = 64
+"""每个 Worker 进程的内存限制（MB）。Linux 通过 setrlimit(RLIMIT_AS) 实施，Windows 仅靠超时控制。"""

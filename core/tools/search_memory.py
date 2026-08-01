@@ -17,11 +17,9 @@
   - RTK 裁剪：core/tools/rtk_filter.py
 """
 
-import json
-from typing import Dict, Any, Optional
-from core.tools.base import BaseTool
 from base.service_registry import Services
 from core.config_view import ToolConfig
+from core.tools.base import BaseTool
 from utils.infra.logger import logger
 
 
@@ -70,7 +68,7 @@ class SearchMemoryTool(BaseTool):
     def requires_conversation_id(self) -> bool:  # type: ignore[override]
         return True
 
-    async def execute(self, query: str, conversation_id: str, global_search: bool = False, entity: Optional[str] = None, source_type: Optional[str] = None, **kwargs) -> str:  # type: ignore[override]
+    async def execute(self, query: str, conversation_id: str, global_search: bool = False, entity: str | None = None, source_type: str | None = None, **kwargs) -> str:  # type: ignore[override]
         """
         执行记忆检索，返回格式化的文本结果。
 
@@ -96,8 +94,10 @@ class SearchMemoryTool(BaseTool):
             if entity and memory_service.supports_entity_extraction:  # type: ignore[attr-defined]
                 try:
                     entity_docs = await memory_service.search_by_entity(entity, effective_cid)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 实体检索失败不应阻断语义检索，但需要记录日志便于排查
+                    logger.warning(f"实体检索失败 (entity={entity}): {e}")
+                    entity_docs = []
 
             if source_type:
                 try:
@@ -106,7 +106,7 @@ class SearchMemoryTool(BaseTool):
                     fts_docs = await memory_service.search_adaptive(effective_cid, query, effort="medium")
             else:
                 cfg_tool = _get_cfg()
-                if getattr(cfg_tool, 'enable_ai_retrieval', False):
+                if getattr(cfg_tool, "enable_ai_retrieval", False):
                     # 使用 AI 增强检索
                     from memory.ai_retrieval import AIRetrievalGateway
                     llm_service = Services.llm()
@@ -118,7 +118,7 @@ class SearchMemoryTool(BaseTool):
                             docs = await memory_service.search_adaptive(effective_cid, q, effort="medium")
                             all_docs.update(docs)
                         scored = await gateway.judge_relevance(query, list(all_docs), cfg_tool)
-                        threshold = getattr(cfg_tool, 'ai_retrieval_relevance_threshold', 0.3)
+                        threshold = getattr(cfg_tool, "ai_retrieval_relevance_threshold", 0.3)
                         fts_docs = [doc for doc, score in scored if score >= threshold]
                     else:
                         fts_docs = await memory_service.search_adaptive(effective_cid, query, effort="medium")

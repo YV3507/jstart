@@ -25,19 +25,17 @@
   - 错误处理：utils/network/baidu_error_handler.py
 """
 
-from typing import Optional
 
 import httpx
 
-from core.config_view import AuditServiceConfig
 from base.configurable import Configurable
 from base.interfaces import AuditService
+from core.config_view import AuditServiceConfig
+from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
+from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
-from utils.network.baidu_error_handler import handle_error_response, ErrorCategory
 from utils.throttle import common_retry_with_5xx
-from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
-from utils.infra.errors import CircuitBreakerOpenError
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
 # 百度内容审核 API 使用共享的 "baidu" 熔断器（与 BaiduOCRService、
@@ -65,7 +63,7 @@ class BaiduAuditService(Configurable, AuditService):
     """
     _config_cls = AuditServiceConfig
 
-    def __init__(self, api_key: Optional[str] = None, secret_key: Optional[str] = None, cfg: Optional[AuditServiceConfig] = None):
+    def __init__(self, api_key: str | None = None, secret_key: str | None = None, cfg: AuditServiceConfig | None = None):
         super().__init__(cfg)
         _cfg = cfg or AuditServiceConfig.from_global()
         self.api_key = api_key or _cfg.baidu_audit_api_key
@@ -101,7 +99,7 @@ class BaiduAuditService(Configurable, AuditService):
         cfg = self._get_cfg()
         original = text
         replaced_words = []
-        
+
         for word in cfg.content_blacklist:
             if word in text:
                 replaced_words.append(word)
@@ -120,8 +118,8 @@ class BaiduAuditService(Configurable, AuditService):
 
             async def _do_audit_request():
                 url = f"{cfg.text_censor_url}?access_token={token}"
-                headers = {'Content-Type': 'application/x-www-form-urlencoded'}
-                data = {'text': text}
+                headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                data = {"text": text}
                 async with httpx.AsyncClient(timeout=5) as client:
                     resp = await client.post(url, data=data, headers=headers)
                     return resp.json()
@@ -149,18 +147,16 @@ class BaiduAuditService(Configurable, AuditService):
 
             if conclusion_type == 1:
                 return True, "", result
-            elif conclusion_type == 2:
+            if conclusion_type == 2:
                 reason = data_list[0].get("msg", "内容不合规") if data_list else "内容不合规"
                 return False, reason, result
-            elif conclusion_type == 3:
+            if conclusion_type == 3:
                 if cfg.audit_suspicious_action == "reject":
                     reason = data_list[0].get("msg", "内容疑似违规") if data_list else "内容疑似违规"
                     return False, reason, result
-                else:
-                    logger.warning(f"审核 {audit_type}内容疑似违规，已放行: {data_list}")
-                    return True, "", result
-            else:
+                logger.warning(f"审核 {audit_type}内容疑似违规，已放行: {data_list}")
                 return True, "", result
+            return True, "", result
 
         except Exception as e:
             from utils.infra.errors import NonRetryableError

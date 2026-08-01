@@ -17,20 +17,16 @@
     - 虚拟环境已激活，依赖已安装
 """
 
-import json
-import sys
-import os
 import argparse
 import asyncio
+import json
+import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
-from utils.infra.logger import logger
-
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_LOG_DIR = PROJECT_ROOT / "data" / "raw_logs"
@@ -40,7 +36,7 @@ DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 def load_from_raw_logs(log_dir: Path) -> list:
     records = []
     for f in sorted(log_dir.glob("*.jsonl")):
-        with open(f, "r", encoding="utf-8") as fh:
+        with open(f, encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:

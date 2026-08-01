@@ -12,15 +12,16 @@
 """
 
 import asyncio
-from typing import Any, Optional
+import time
+from typing import Any
+
 from cachetools import TTLCache
 
 from core.config_view import ContextConfig
-from utils.infra.logger import logger
 from utils.infra.cache_registry import register_cache_cleaner
+from utils.infra.logger import logger
 
-
-# ── 并发控制 & 熔断 ──────────────────────────────────────────────
+# ── 常量 ────────────────────────────────────────────────────────
 
 _GET_MSG_TIMEOUT = 5.0
 """单次 bot.get_msg() 超时秒数。WebSocket 默认超时可能更长，这里主动控制快速失败。"""
@@ -28,49 +29,93 @@ _GET_MSG_TIMEOUT = 5.0
 _MAX_CONCURRENT_GET_MSG = 3
 """同时进行的 bot.get_msg() 最大并发数。超过此数量时排队等待，防止压垮 WebSocket。"""
 
-_get_msg_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_GET_MSG)
-"""控制 get_msg 并发的信号量"""
-
-_pending_get_msg: dict[int, asyncio.Future] = {}
-"""请求合并表：message_id -> Future。相同 message_id 的并发调用共享一次实际请求。"""
-
 _MAX_CONSECUTIVE_TIMEOUTS = 3
 """连续超时熔断阈值。超过此值后直接跳过后续消息获取，防止死亡螺旋。"""
 
-_consecutive_timeouts = 0
-"""当前连续超时计数（模块级，所有调用共享）"""
+_BREAKER_COOLDOWN = 60.0
+"""熔断冷却期（秒）。熔断后经过冷却期自动恢复，避免进程内永久熔断。"""
+
+_OVERALL_TIMEOUT = 15.0
+"""extract_full_message_context 整体解析超时秒数。
+
+与 _get_message_text_recursive 的 15s 整体保护保持一致：
+大段转发会遍历每个节点调用 get_forward_msg（每次最多 _GET_MSG_TIMEOUT），
+若无整体上限，N 个节点最坏可阻塞管线 N×5s。
+"""
+
+
+# ── 解析器内部状态 ───────────────────────────────────────────────
+
+
+class _ParserState:
+    """封装消息解析器的可变内部状态，替代模块级全局变量。
+
+    将信号量、请求合并表、熔断计数器、缓存等模块级可变状态集中管理，
+    便于测试隔离和并发安全控制。
+    """
+
+    def __init__(self):
+        self.get_msg_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_GET_MSG)
+        """控制 get_msg 并发的信号量"""
+
+        self.pending_get_msg: dict[int, asyncio.Future] = {}
+        """请求合并表：message_id -> Future。相同 message_id 的并发调用共享一次实际请求。"""
+
+        self.consecutive_timeouts = 0
+        """当前连续超时计数（全局，所有调用共享）"""
+
+        self.breaker_closed_at: float | None = None
+        """熔断关闭时刻。熔断后经过冷却期自动恢复，避免进程内永久熔断。"""
+
+        self.parsed_cache: TTLCache[tuple, str] | None = None
+        """消息解析缓存，首次使用时延迟初始化"""
+
+    def get_cache(self) -> TTLCache[tuple, str]:
+        """惰性获取消息解析缓存，避免模块导入时触发全局配置加载。"""
+        if self.parsed_cache is None:
+            cfg = _get_cfg()
+            self.parsed_cache = TTLCache[tuple, str](maxsize=cfg.parse_cache_size, ttl=cfg.parse_cache_ttl)
+        return self.parsed_cache
+
+    def clear_cache(self):
+        """清理消息解析缓存，并重置熔断状态（供热重载/测试使用）。"""
+        cache = self.get_cache()
+        old_count = len(cache)
+        cache.clear()
+        self.consecutive_timeouts = 0
+        self.breaker_closed_at = None
+        logger.debug(f"已清理消息解析缓存，清除了 {old_count} 条记录，并重置熔断状态")
+
+
+# 模块级单例，所有函数共享此状态实例
+_state = _ParserState()
+register_cache_cleaner(_state.clear_cache)
 
 
 def _get_cfg() -> ContextConfig:
     return ContextConfig.from_global()
 
 
-_parsed_cache: TTLCache[tuple, str] | None = None
-"""消息解析缓存，首次使用时通过 _get_parsed_cache() 延迟初始化"""
+def _dedup_and_truncate(parts: list[str]) -> str:
+    """对文本片段列表去重（保留顺序）并截断到最大上下文长度。
 
+    Args:
+        parts: 文本片段列表
 
-def _get_parsed_cache() -> TTLCache[tuple, str]:
-    """惰性获取消息解析缓存，避免模块导入时触发全局配置加载。"""
-    global _parsed_cache
-    if _parsed_cache is None:
-        cfg = _get_cfg()
-        _parsed_cache = TTLCache[tuple, str](maxsize=cfg.parse_cache_size, ttl=cfg.parse_cache_ttl)
-    return _parsed_cache
-
-
-def _clear_parsed_cache():
-    """清理消息解析缓存"""
-    cache = _get_parsed_cache()
-    old_count = len(cache)
-    cache.clear()
-    logger.debug(f"已清理消息解析缓存，清除了 {old_count} 条记录")
-
-register_cache_cleaner(_clear_parsed_cache)
+    Returns:
+        拼接并截断后的结果字符串
+    """
+    deduped = list(dict.fromkeys(parts))
+    result = " ".join(deduped) if deduped else ""
+    max_len = _get_cfg().max_context_length
+    if len(result) > max_len:
+        result = result[:max_len] + "…（上下文过长已截断）"
+    return result
 
 
 # ── 辅助函数 ─────────────────────────────────────────────────────
 
-def _segment_dict(seg_type: str, data: Optional[dict] = None) -> dict:
+def _segment_dict(seg_type: str, data: dict | None = None) -> dict:
     """构造一个标准化的消息段 dict。"""
     return {"type": seg_type, "data": data or {}}
 
@@ -109,31 +154,41 @@ def _get_cache_key(event: Any) -> tuple:
     msg_id = getattr(event, "message_id", None)
     if group_id is not None:
         return ("group", group_id, msg_id)
-    else:
-        return ("private", user_id, msg_id)
+    return ("private", user_id, msg_id)
 
 
 async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
-    """受信号量控制的 get_msg 调用，带独立超时和请求合并。"""
-    global _consecutive_timeouts
+    """受信号量控制的 get_msg 调用，带独立超时和请求合并。
+
+    使用 _state 封装的可变状态，替代模块级全局变量。
+    """
+    s = _state
 
     # 请求合并：相同 message_id 的并发调用复用同一个 Future
-    if message_id in _pending_get_msg:
+    if message_id in s.pending_get_msg:
         logger.debug(f"[并发控制] message_id={message_id} 已有进行中的请求，等待复用")
-        return await _pending_get_msg[message_id]
+        return await s.pending_get_msg[message_id]
 
-    # 熔断检查
-    if _consecutive_timeouts >= _MAX_CONSECUTIVE_TIMEOUTS:
-        logger.warning(
-            f"[熔断] 连续 {_consecutive_timeouts} 次超时，跳过 message_id={message_id}"
-        )
-        raise TimeoutError("get_msg 连续超时，已熔断")
+    # 熔断检查：熔断后经过冷却期自动恢复，避免进程内永久熔断
+    if s.consecutive_timeouts >= _MAX_CONSECUTIVE_TIMEOUTS:
+        now = time.time()
+        if s.breaker_closed_at is None:
+            s.breaker_closed_at = now
+        if now - s.breaker_closed_at < _BREAKER_COOLDOWN:
+            logger.warning(
+                f"[熔断] 连续 {s.consecutive_timeouts} 次超时，跳过 message_id={message_id}"
+            )
+            raise TimeoutError("get_msg 连续超时，已熔断")
+        # 冷却期结束：复位熔断，允许一次试探性请求
+        logger.info("[熔断] 冷却期结束，自动恢复熔断状态")
+        s.consecutive_timeouts = 0
+        s.breaker_closed_at = None
 
     future: asyncio.Future = asyncio.get_event_loop().create_future()
-    _pending_get_msg[message_id] = future
+    s.pending_get_msg[message_id] = future
 
     try:
-        async with _get_msg_semaphore:
+        async with s.get_msg_semaphore:
             logger.debug(
                 f"[并发控制] 获取信号量成功，开始调用 get_msg message_id={message_id}"
             )
@@ -142,15 +197,16 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
                     bot_adapter.call_api("get_msg", message_id=message_id),
                     timeout=_GET_MSG_TIMEOUT,
                 )
-                # 成功后重置连续超时计数
-                _consecutive_timeouts = 0
+                # 成功后重置连续超时计数与熔断状态
+                s.consecutive_timeouts = 0
+                s.breaker_closed_at = None
                 future.set_result(msg_data)
                 return msg_data
             except asyncio.TimeoutError:
-                _consecutive_timeouts += 1
+                s.consecutive_timeouts += 1
                 logger.warning(
                     f"[超时] get_msg(message_id={message_id}) 超时 "
-                    f"({_GET_MSG_TIMEOUT}s)，连续超时计数={_consecutive_timeouts}"
+                    f"({_GET_MSG_TIMEOUT}s)，连续超时计数={s.consecutive_timeouts}"
                 )
                 exc = TimeoutError(f"get_msg timeout after {_GET_MSG_TIMEOUT}s")
                 future.set_exception(exc)
@@ -160,7 +216,12 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
                 raise
     finally:
         # 清理请求合并表中的条目（只清理当前 Future 对应的，避免并发竞争）
-        _pending_get_msg.pop(message_id, None)
+        s.pending_get_msg.pop(message_id, None)
+        # 若调用方被取消（CancelledError 为 BaseException，不会被 except Exception
+        # 捕获），future 不会由 set_result/set_exception 结束；此时必须主动 resolve，
+        # 否则复用了该 future 的其他等待者会永久挂起。
+        if not future.done():
+            future.set_exception(TimeoutError(f"get_msg cancelled for message_id={message_id}"))
         # 消费未来被其他协程 await 的 Future 异常：
         # 如果 Future 设置了异常但没有任何并发等待者通过 await 检索，
         # 事件循环会发出 "Future exception was never retrieved" 警告。
@@ -181,14 +242,34 @@ async def _extract_text_from_message(
             forward_id = seg["data"].get("id")
             if forward_id:
                 try:
-                    raw = await bot_adapter.call_api("get_forward_msg", message_id=forward_id)
-                    nodes = raw.get("messages", []) if isinstance(raw, dict) else raw
-                    for node in nodes:
-                        node_content = node.get("content") if isinstance(node, dict) else None
+                    # OneBot v11 标准参数名为 id(str)；message_id 不是有效参数。
+                    # 加超时保护，避免转发内容多时挂死管线。
+                    raw = await asyncio.wait_for(
+                        bot_adapter.call_api("get_forward_msg", id=str(forward_id)),
+                        timeout=_GET_MSG_TIMEOUT,
+                    )
+                    raw_list = (
+                        raw.get("message")
+                        or raw.get("messages")
+                        or raw.get("content")
+                        or []
+                    ) if isinstance(raw, dict) else []
+                    for node in raw_list:
+                        if not isinstance(node, dict):
+                            continue
+                        # 标准 OneBot v11 节点 content 嵌套在 data 层
+                        data_field = node.get("data")
+                        inner = data_field if isinstance(data_field, dict) else node
+                        node_content = inner.get("content")
+                        if node_content is None:
+                            node_content = node.get("content")
                         if isinstance(node_content, list):
-                            node_text = await _extract_text_from_message(
-                                node_content, bot_adapter, depth + 1, max_depth
-                            )
+                            if depth >= max_depth:
+                                node_text = "（转发消息层数过深，已省略）"
+                            else:
+                                node_text = await _extract_text_from_message(
+                                    node_content, bot_adapter, depth + 1, max_depth
+                                )
                         elif isinstance(node_content, str):
                             node_text = node_content.strip()
                         elif isinstance(node_content, dict):
@@ -212,7 +293,7 @@ async def _get_message_text_recursive(
     message_id: int,
     depth: int,
     max_depth: int,
-    processed_ids: Optional[set] = None,
+    processed_ids: set | None = None,
     overall_timeout: float = 15.0,
 ) -> str:
     """获取消息文本（递归），带整体超时保护。
@@ -237,10 +318,10 @@ async def _get_message_text_recursive(
     processed_ids.add(message_id)
 
     cache_key = ("msg", message_id)
-    _cache = _get_parsed_cache()
-    if cache_key in _cache:
+    cache = _state.get_cache()
+    if cache_key in cache:
         logger.debug(f"[递归获取] 命中缓存 message_id={message_id}")
-        return _cache[cache_key]
+        return cache[cache_key]
 
     logger.debug(f"[递归获取] 开始获取 message_id={message_id}, depth={depth}")
     try:
@@ -249,7 +330,8 @@ async def _get_message_text_recursive(
             _get_message_text_recursive_impl(bot_adapter, message_id, depth, max_depth, processed_ids),
             timeout=overall_timeout,
         )
-        _cache[cache_key] = result
+        cache = _state.get_cache()
+        cache[cache_key] = result
         return result
     except asyncio.TimeoutError:
         logger.error(f"[递归获取] 消息解析整体超时 (message_id={message_id}, depth={depth})")
@@ -287,12 +369,12 @@ async def _get_message_text_recursive_impl(
     else:
         raw_text = msg_data.get("raw_message")
         if raw_text:
-            logger.debug(f"[递归获取] message 字段为空，使用 raw_message 字段")
+            logger.debug("[递归获取] message 字段为空，使用 raw_message 字段")
             seg_list = [_text_segment(raw_text)]
         else:
             content = msg_data.get("content")
             if content:
-                logger.debug(f"[递归获取] message 字段为空，使用 content 字段")
+                logger.debug("[递归获取] message 字段为空，使用 content 字段")
                 seg_list = [_text_segment(content)]
             else:
                 logger.warning(f"[递归获取] message_id={message_id} 返回的消息内容为空，无法解析")
@@ -307,7 +389,6 @@ async def _get_message_text_recursive_impl(
             after_reply = True
         elif seg["type"] == "text" and after_reply:
             current_parts.append(seg["data"].get("text", ""))
-            break
         elif seg["type"] == "text" and not after_reply:
             current_parts.append(seg["data"].get("text", ""))
     current_text = "".join(current_parts).strip()
@@ -356,13 +437,7 @@ async def _get_message_text_recursive_impl(
     if forward_text:
         parts.append(forward_text)
 
-    deduped = list(dict.fromkeys(parts))
-    result = " ".join(deduped) if deduped else ""
-
-    max_len = _get_cfg().max_context_length
-    if len(result) > max_len:
-        result = result[:max_len] + "…（上下文过长已截断）"
-
+    result = _dedup_and_truncate(parts)
     logger.debug(f"[递归获取] message_id={message_id} 最终解析结果长度={len(result)}，预览: {result[:200] if result else '(空)'}")
     return result
 
@@ -371,9 +446,12 @@ async def extract_full_message_context(
     event: Any,
     bot_adapter: Any,
     depth: int = 0,
-    max_depth: Optional[int] = None,
+    max_depth: int | None = None,
 ) -> str:
     """从事件中提取完整上下文（当前消息 + 引用消息 + 转发消息）。
+
+    顶层带整体超时保护：大段转发会逐节点调用 get_forward_msg，
+    无整体上限时最坏可阻塞管线 N×5s，此处统一限制在 _OVERALL_TIMEOUT 内。
 
     Args:
         event: 原始平台事件对象
@@ -385,13 +463,41 @@ async def extract_full_message_context(
         max_depth = _get_cfg().reply_max_depth
     assert max_depth is not None
     if depth > max_depth:
-        return "（消息引用层数过深，已省略）"
+        # 返回空串而非占位符：让 get_enhanced_user_message 回退到用户原始文本，
+        # 避免"（消息引用层数过深，已省略）"这类占位符整体替换用户消息
+        return ""
 
     cache_key = _get_cache_key(event)
-    _cache = _get_parsed_cache()
-    if cache_key in _cache:
-        logger.debug(f"[引用解析] 命中缓存，跳过解析")
-        return _cache[cache_key]
+    cache = _state.get_cache()
+    if cache_key in cache:
+        logger.debug("[引用解析] 命中缓存，跳过解析")
+        return cache[cache_key]
+
+    try:
+        result = await asyncio.wait_for(
+            _extract_full_message_context_impl(event, bot_adapter, depth, max_depth),
+            timeout=_OVERALL_TIMEOUT,
+        )
+    except asyncio.TimeoutError:
+        logger.error("[引用解析] 整体解析超时，回退用户原始文本")
+        # 返回空串而非占位符：占位符为 truthy，会被 get_enhanced_user_message
+        # 当作增强结果整体替换用户原文（含当前消息自身文本），污染 LLM 输入与记忆
+        result = ""
+    except Exception as e:
+        logger.error(f"[引用解析] 解析异常: {e}")
+        result = ""
+    cache = _state.get_cache()
+    cache[cache_key] = result
+    return result
+
+
+async def _extract_full_message_context_impl(
+    event: Any,
+    bot_adapter: Any,
+    depth: int,
+    max_depth: int,
+) -> str:
+    """extract_full_message_context 的实际实现（无缓存/整体超时包装）。"""
 
     # 将事件消息段统一为 dict 列表
     event_segs = _normalize_segments(getattr(event, "message", []))
@@ -405,7 +511,6 @@ async def extract_full_message_context(
             after_reply = True
         elif seg["type"] == "text" and after_reply:
             user_parts.append(seg["data"].get("text", ""))
-            break
         elif seg["type"] == "text" and not after_reply:
             user_parts.append(seg["data"].get("text", ""))
     current_text = "".join(user_parts).strip()
@@ -439,15 +544,7 @@ async def extract_full_message_context(
     if forward_text:
         parts.append(forward_text)
 
-    deduped = list(dict.fromkeys(parts))
-    result = " ".join(deduped) if deduped else ""
-
-    max_len = _get_cfg().max_context_length
-    if len(result) > max_len:
-        result = result[:max_len] + "…（上下文过长已截断）"
-
-    _get_parsed_cache()[cache_key] = result
-    return result
+    return _dedup_and_truncate(parts)
 
 
 async def get_enhanced_user_message(
@@ -466,10 +563,16 @@ async def get_enhanced_user_message(
     if not (cfg.enable_reply_context or cfg.enable_forward_context):
         return original_user_text
     full_context = await extract_full_message_context(event, bot_adapter)
-    return full_context if full_context else original_user_text
+    return full_context or original_user_text
+
+
+def _get_parsed_cache() -> TTLCache:
+    """返回当前消息解析缓存实例（用于测试）"""
+    return _state.get_cache()
 
 
 __all__ = [
     "extract_full_message_context",
     "get_enhanced_user_message",
+    "_get_parsed_cache",
 ]

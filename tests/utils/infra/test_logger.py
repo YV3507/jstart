@@ -4,12 +4,12 @@
 日志配置测试 — 操作前后恢复全局 logger 状态，不污染其他测试
 """
 
-import sys
 import io
 import logging
+import sys
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -122,9 +122,10 @@ class TestLoggerFileHandler(unittest.TestCase):
 
     def test_file_handler_creates_directory(self):
         """文件 handler 会自动创建日志目录"""
-        from utils.infra.logger import configure_root_logger
-        import tempfile
         import gc
+        import tempfile
+
+        from utils.infra.logger import configure_root_logger
 
         root = logging.getLogger()
         root.handlers = []

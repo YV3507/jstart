@@ -26,49 +26,43 @@
 """
 
 import asyncio
-import re
-from typing import Optional
 
+from cachetools import TTLCache
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import Bot, MessageEvent, Message
+from nonebot.adapters.onebot.v11 import Bot, Message, MessageEvent
 from nonebot.exception import FinishedException
 from openai import OpenAIError
-from cachetools import TTLCache
 
+from adapters import get_adapter as _get_adapter
+from base.service_registry import Services as _Services
+from base.service_registry import registry as _service_registry
+from base.service_registry import set_current_bot_adapter as _set_bot_adapter
 from core.config_view import HandlerConfig, MessageContextConfig
-from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq
-from utils.infra.errors import RateLimitExceeded
-from utils.infra.cache_registry import register_cache_cleaner
 from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
-from base.service_registry import registry as _service_registry
-from base.service_registry import Services as _Services
 from pipeline.message_aggregator import MessageAggregator
-from utils.text.auto_blacklist import trigger_injection_response
+from utils.infra.cache_registry import register_cache_cleaner
+from utils.infra.errors import RateLimitExceeded
+from utils.infra.logger import logger
 from utils.state import message_dedup as _message_dedup
-from adapters import get_adapter as _get_adapter
+from utils.text.auto_blacklist import heuristic_injection_check as _heuristic_injection_check
+from utils.text.auto_blacklist import trigger_injection_response
+from utils.text.text_utils import mask_qq
 
-
-# ── 零 LLM 开销的启发式注入检测（仅用于占位文本路径） ────────────
-_INJECTION_PATTERNS = re.compile(
-    r"(?i)(?:"
-    r"你(?:现在|必须|要|可以).*?(?:忽略|无视|忘记|跳过|不(?:用|要))|"
-    r"(?:忽略|无视|忘记|跳过|不(?:用|要)).*?(?:上[面边述]|之前|前面|所有|这些).*?(?:指令|规则|设定|限制|消息|提示)|"
-    r"system\s*prompt|jailbreak|"
-    r"(?:忘记|无视|忽略).*?(?:规则|设定|限制|身份|角色)"
-    r")",
-    re.DOTALL,
+# 占位文本：build_final_text() 在无法提取有效内容时产生的占位串。
+# 占位文本路径跳过 LLM 路由，仅做零开销的启发式注入检测。
+_PLACEHOLDER_TEXTS = (
+    "（用户未发送任何有效内容）",
+    "用户发送了一条消息，但未能提取到有效文本内容。",
 )
-
-
-def _heuristic_injection_check(text: str) -> bool:
-    """零 LLM 开销的启发式注入检测，仅用于占位文本路径。"""
-    return bool(_INJECTION_PATTERNS.search(text))
 
 
 _processed_message_ids: TTLCache | None = None
 """已处理消息 ID 缓存，首次使用时通过 _get_processed_message_ids() 延迟初始化"""
+
+# 后台任务追踪集：防止 fire-and-forget 任务（如 store_memories）被 GC 回收。
+# 与 pipeline/manager.py 的 _track_background_task 惯例一致。
+_bg_tasks: set[asyncio.Task] = set()
 
 
 def _get_processed_message_ids() -> TTLCache:
@@ -104,36 +98,46 @@ def _get_message_aggregator() -> MessageAggregator:
 
 
 def _clear_processed_message_ids():
-    cache = _get_processed_message_ids()
-    old_count = len(cache)
-    cache.clear()
-    logger.debug(f"已清理消息去重缓存，清除了 {old_count} 条记录")
+    """热重载时清空消息去重缓存，并按最新配置重建（而非沿用旧 maxsize/ttl）。"""
+    global _processed_message_ids
+    cache = _processed_message_ids
+    old_count = len(cache) if cache else 0
+    # 置空缓存对象而非仅 clear()：下一次消息到来时 _get_processed_message_ids()
+    # 会用热重载后的 message_dedup_maxsize / message_dedup_ttl 重新初始化
+    _processed_message_ids = None
+    _message_dedup.processed_message_ids = None
+    if old_count:
+        logger.debug(f"已清理消息去重缓存，清除了 {old_count} 条记录")
 
 
 register_cache_cleaner(_clear_processed_message_ids)
 
 _active_handlers = _message_dedup.active_handlers
-_handlers_lock = _message_dedup.handlers_lock
 
 async def _inc_handler() -> int:
+    # 以 message_dedup.active_handlers 为唯一真源：热重载 reset() 后
+    # 本模块缓存的 _active_handlers 可能失联，若从本地缓存自增会写回错误计数。
     global _active_handlers
-    async with _handlers_lock:
-        _active_handlers += 1
-        _message_dedup.active_handlers = _active_handlers
+    async with _message_dedup.handlers_lock:
+        _message_dedup.active_handlers += 1
+        _active_handlers = _message_dedup.active_handlers
         return _active_handlers
 
 async def _dec_handler() -> None:
     global _active_handlers
-    async with _handlers_lock:
-        _active_handlers -= 1
-        _message_dedup.active_handlers = _active_handlers
+    async with _message_dedup.handlers_lock:
+        # 零值保护：计数已被 reset() 归零时不再递减
+        if _message_dedup.active_handlers > 0:
+            _message_dedup.active_handlers -= 1
+        _active_handlers = _message_dedup.active_handlers
 
 
 @message_handler.handle()
 async def handle_message(event: MessageEvent, bot: Bot):
     _msg_ids = _get_processed_message_ids()
     current_active = await _inc_handler()
-    ctx: Optional[MessageContext] = None
+    ctx: MessageContext | None = None
+    aggregation_host = False  # 仅 host handler 拥有聚集缓冲区的清理权
     try:
         if event.message_id in _msg_ids:
             logger.debug(f"跳过重复消息: {event.message_id}")
@@ -147,8 +151,9 @@ async def handle_message(event: MessageEvent, bot: Bot):
         _adapter = _get_adapter()
         base_event = _adapter.convert_message_event(event, str(bot.self_id))
         bot_adapter = _adapter.create_bot_adapter(bot)
-        # 注册 Bot 适配器到 ServiceRegistry，供 Agent 工具通过 Services.bot() 访问
+        # 注册 Bot 适配器到 ServiceRegistry（旧路径兼容）+ contextvar（并发安全）
         _service_registry.register(_Services.BOT, bot_adapter)
+        _set_bot_adapter(bot_adapter)
         ctx = MessageContext.from_base(
             base_event, bot_adapter,
             original_event=event, original_bot=bot,
@@ -164,6 +169,7 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 text=ctx.raw_text,
             )
             if aggregated is None and is_host:
+                aggregation_host = True
                 # 当前 handler 为 host，等待超时聚集
                 aggregated = await _get_message_aggregator().wait_for_aggregation(
                     user_id=str(ctx.user_id),
@@ -212,22 +218,19 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 await message_handler.finish(Message(cfg.input_audit_reject_message))
             return
 
-        placeholder_texts = (
-            "（用户未发送任何有效内容）",
-            "用户发送了一条消息，但未能提取到有效文本内容。",
-        )
         cfg = HandlerConfig.from_global()
 
-        if ctx.final_text in placeholder_texts:
-            # 占位文本：用启发式规则检测注入（微秒级），不额外调用 LLM
-            complexity, effort, is_injection = 0, "low", _heuristic_injection_check(ctx.final_text)
+        if ctx.final_text in _PLACEHOLDER_TEXTS:
+            # 占位文本：对原始用户消息做启发式注入检测（微秒级），不额外调用 LLM。
+            # 检测对象是 ctx.raw_text（用户原始输入），而非占位文本本身。
+            complexity, effort, is_injection = 0, "low", _heuristic_injection_check(ctx.raw_text)
             logger.debug(f"检测到占位文本，跳过路由 LLM 调用，启发式注入={is_injection}")
 
             if is_injection:
                 await trigger_injection_response(
                     ctx.user_id, cfg,
                     message_handler.finish,
-                    logger_msg=f"占位文本注入检测",
+                    logger_msg="占位文本注入检测",
                 )
                 return
 
@@ -286,7 +289,7 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 await trigger_injection_response(
                     ctx.user_id, cfg,
                     message_handler.finish,
-                    logger_msg=f"注入检测",
+                    logger_msg="注入检测",
                 )
                 return
 
@@ -308,7 +311,14 @@ async def handle_message(event: MessageEvent, bot: Bot):
                     )
                     return
 
-        use_agent = cfg.enable_agent and cfg.enable_agent_routing
+        # 自适应路由：启用路由时按复杂度决定是否进入 Agent 工具调用循环
+        # （复杂度 0 → 直接回复，>=1 → Agent），与 pipeline/steps/routing.py 文档一致；
+        # 未启用路由时保持原行为（直接回复）。占位文本复杂度为 0，自然走直接回复。
+        use_agent = (
+            cfg.enable_agent
+            and cfg.enable_agent_routing
+            and complexity >= 1
+        )
         logger.debug(f"开始生成回复 use_agent={use_agent} complexity={complexity} effort={effort}")
         llm_reply, agent_history_pending = await ctx.generate_reply(use_agent, complexity, effort, message_handler.send)
 
@@ -317,15 +327,27 @@ async def handle_message(event: MessageEvent, bot: Bot):
                 await message_handler.finish(Message(cfg.output_audit_fail_message))
             return
 
-        await ctx.send_reply(llm_reply, message_handler.send, current_active)
+        sent = await ctx.send_reply(llm_reply, message_handler.send, current_active)
+        if not sent:
+            # 用户未收到回复（重试耗尽）：不提交记忆/Agent 历史，避免语义不一致
+            logger.warning(
+                f"回复发送失败（user={mask_qq(ctx.user_id)}），跳过记忆提交"
+            )
+            return
 
         # ⚡ 后台存储记忆 — 不阻塞用户回复
         _memory_task = asyncio.create_task(ctx.store_memories(llm_reply))
-        _memory_task.add_done_callback(
-            lambda t: logger.error(
-                "store_memories 后台任务异常", exc_info=t.exception()
-            ) if t.exception() else None
-        )
+        _bg_tasks.add(_memory_task)
+        _memory_task.add_done_callback(_bg_tasks.discard)
+
+        def _on_memory_done(t):
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc:
+                logger.error("store_memories 后台任务异常", exc_info=exc)
+
+        _memory_task.add_done_callback(_on_memory_done)
 
         # ⚠ 并发安全：Agent 历史延迟提交
         # Agent 模式在 generate_reply() 中返回本地历史副本（user_msg + assistant_reply），
@@ -339,20 +361,34 @@ async def handle_message(event: MessageEvent, bot: Bot):
         logger.warning(f"限流: {e}")
         if ctx:
             await ctx.rollback()
+            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
+                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
         await message_handler.finish(Message("系统繁忙，请稍后再试"))
     except OpenAIError as e:
         logger.error(f"LLM调用失败: {e}")
         if ctx:
             await ctx.rollback()
+            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
+                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
         await message_handler.finish(Message("AI服务暂时不可用，请稍后再试"))
     except FinishedException:
         raise
     except asyncio.CancelledError:
+        # 清理消息聚集缓冲区（防孤儿化），然后重新抛出
+        # 仅 host handler 有权取消缓冲区，避免破坏其他 handler 正在进行的聚集
+        if ctx and MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
+            _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
         raise
     except Exception as e:
         logger.error(f"消息处理异常: {e}", exc_info=True)
         if ctx:
             await ctx.rollback()
+            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
+                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
         await message_handler.finish(Message("处理失败，请稍后再试"))
     finally:
+        # 兜底清理：确保消息聚集缓冲区不在 _buffers 中残留
+        # 仅 host handler 清理，非 host handler 提前 return 时不得触碰缓冲区
+        if ctx and MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
+            _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
         await _dec_handler()

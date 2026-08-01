@@ -9,19 +9,17 @@
   - _adjust_effort 解析失败的降级
 """
 
-import sys
 import json
+import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.services.agent import AgentService
-
 
 # ── 模拟工具调用对象 ─────────────────────────────────────────────
 
@@ -50,7 +48,7 @@ class MockChoice:
 
 class MockMessage:
     """模拟 openai.types.chat.ChatCompletionMessage"""
-    def __init__(self, content: Optional[str] = None, tool_calls: Optional[List[MockToolCall]] = None):
+    def __init__(self, content: str | None = None, tool_calls: list[MockToolCall] | None = None):
         self.content = content
         self.tool_calls = tool_calls
         self.role = "assistant"
@@ -156,22 +154,22 @@ class TestAgentEffortAdjustment(unittest.IsolatedAsyncioTestCase):
         self.mock_llm.call_with_tools = AsyncMock()
 
         # 补丁：mock AgentService 的各种内部方法
-        patcher_cfg = patch.object(self.service, '_get_cfg', return_value=self.mock_cfg)
-        patcher_sync = patch.object(self.service, '_sync_messages', side_effect=lambda msgs, cid: list(msgs))
-        patcher_water = patch.object(self.service, '_calc_water_level', return_value=("green", 0.3))
-        patcher_sanitize = patch.object(self.service, '_sanitize_messages', side_effect=lambda msgs: list(msgs))
-        patcher_plugin = patch.object(self.service, '_build_plugin_ctx', return_value={})
-        patcher_trigger_before = patch.object(self.service, '_trigger_before_llm')
-        patcher_trigger_after = patch.object(self.service, '_trigger_after_compaction')
-        patcher_trigger_before_output = patch.object(self.service, '_trigger_before_output')
-        patcher_trigger_before_tool = patch.object(self.service, '_trigger_before_tool')
-        patcher_trigger_after_tool = patch.object(self.service, '_trigger_after_tool', side_effect=lambda name, result, ctx: result)
-        patcher_execute = patch.object(self.service, 'execute_tool', return_value="工具执行结果")
-        patcher_tool_result = patch.object(self.service, '_tool_result_for_llm', side_effect=lambda result, tid, cid, cfg: result)
-        patcher_offload = patch.object(self.service, '_check_cumulative_offload', side_effect=lambda responses, chars, cfg: responses)
-        patcher_warm = patch.object(self.service, 'warm_cache')
-        patcher_compaction = patch.object(self.service, '_execute_compaction')
-        patcher_recycle = patch.object(self.service, '_recycle_tool_pairs_if_needed')
+        patcher_cfg = patch.object(self.service, "_get_cfg", return_value=self.mock_cfg)
+        patcher_sync = patch.object(self.service, "_sync_messages", side_effect=lambda msgs, cid: list(msgs))
+        patcher_water = patch.object(self.service, "_calc_water_level", return_value=("green", 0.3))
+        patcher_sanitize = patch.object(self.service, "_sanitize_messages", side_effect=lambda msgs: list(msgs))
+        patcher_plugin = patch.object(self.service, "_build_plugin_ctx", return_value={})
+        patcher_trigger_before = patch.object(self.service, "_trigger_before_llm")
+        patcher_trigger_after = patch.object(self.service, "_trigger_after_compaction")
+        patcher_trigger_before_output = patch.object(self.service, "_trigger_before_output")
+        patcher_trigger_before_tool = patch.object(self.service, "_trigger_before_tool")
+        patcher_trigger_after_tool = patch.object(self.service, "_trigger_after_tool", side_effect=lambda name, result, ctx: result)
+        patcher_execute = patch.object(self.service, "execute_tool", return_value="工具执行结果")
+        patcher_tool_result = patch.object(self.service, "_tool_result_for_llm", side_effect=lambda result, tid, cid, cfg: result)
+        patcher_offload = patch.object(self.service, "_check_cumulative_offload", side_effect=lambda responses, chars, cfg: responses)
+        patcher_warm = patch.object(self.service, "warm_cache")
+        patcher_compaction = patch.object(self.service, "_execute_compaction")
+        patcher_recycle = patch.object(self.service, "_recycle_tool_pairs_if_needed")
 
         for p in [patcher_cfg, patcher_sync, patcher_water, patcher_sanitize,
                   patcher_plugin, patcher_trigger_before, patcher_trigger_after,
@@ -182,11 +180,11 @@ class TestAgentEffortAdjustment(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
 
         # 修复 estimate_messages_tokens 的 patch
-        patcher_estimate = patch('core.services.agent.estimate_messages_tokens', return_value=100)
+        patcher_estimate = patch("core.services.agent.estimate_messages_tokens", return_value=100)
         patcher_estimate.start()
         self.addCleanup(patcher_estimate.stop)
 
-    async def _run_with_responses(self, responses: List[MockMessage], initial_effort: str = "low") -> str:
+    async def _run_with_responses(self, responses: list[MockMessage], initial_effort: str = "low") -> str:
         """使用预设的 LLM 响应序列运行 Agent 循环"""
         self.mock_llm.call_with_tools.side_effect = list(responses)
         return await self.service._run_loop(

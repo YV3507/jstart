@@ -15,7 +15,7 @@ AI 驱动的记忆检索网关 (AIRetrievalGateway)。
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, List, Tuple
+from typing import Any
 
 from utils.infra.logger import logger
 
@@ -33,8 +33,8 @@ class RetrievalPlan:
         entities:       从上下文中提取的实体列表
         reasoning:      AI 的分析推理过程
     """
-    search_queries: List[str] = field(default_factory=list)
-    entities: List[str] = field(default_factory=list)
+    search_queries: list[str] = field(default_factory=list)
+    entities: list[str] = field(default_factory=list)
     reasoning: str = ""
 
 
@@ -119,7 +119,7 @@ class AIRetrievalGateway:
 
     async def analyze_context(
         self,
-        conversation_history: List[str],
+        conversation_history: list[str],
         current_query: str,
         cfg: Any,
     ) -> RetrievalPlan:
@@ -166,9 +166,9 @@ class AIRetrievalGateway:
     async def judge_relevance(
         self,
         query: str,
-        retrieved_docs: List[str],
+        retrieved_docs: list[str],
         cfg: Any,
-    ) -> List[Tuple[str, float]]:
+    ) -> list[tuple[str, float]]:
         """对检索结果做 AI 相关性判断，过滤不相关内容。
 
         逐条对检索结果进行 AI 相关性评分，返回带分数的列表。
@@ -186,7 +186,7 @@ class AIRetrievalGateway:
 
         model = getattr(cfg, "ai_retrieval_model", "deepseek-v4-flash")
         temperature = getattr(cfg, "ai_retrieval_temperature", 0.1)
-        results: List[Tuple[str, float]] = []
+        results: list[tuple[str, float]] = []
 
         for doc in retrieved_docs:
             try:
@@ -209,7 +209,7 @@ class AIRetrievalGateway:
     async def detect_gap(
         self,
         query: str,
-        retrieved_docs: List[str],
+        retrieved_docs: list[str],
         cfg: Any,
     ) -> bool:
         """检测当前检索结果是否充分。
@@ -265,17 +265,26 @@ class AIRetrievalGateway:
         try:
             # 尝试提取 JSON（可能被 markdown 代码块包裹）
             if "```json" in raw:
-                raw = raw.split("```json")[1].split("```")[0].strip()
+                raw = raw.split("```json")[1].split("```", maxsplit=1)[0].strip()
             elif "```" in raw:
                 raw = raw.split("```")[1].split("```")[0].strip()
 
             data = json.loads(raw)
-            queries = data.get("search_queries", [])[:max_queries]
+            queries = data.get("search_queries", [])
             entities = data.get("entities", [])
             reasoning = data.get("reasoning", "")
+            # LLM 输出类型不可靠：对非列表/非字符串字段做防御性校验，
+            # 避免 search_queries 为字符串时被切片成字符列表
+            if not isinstance(queries, list):
+                queries = [queries] if isinstance(queries, str) and queries.strip() else []
+            if not isinstance(entities, list):
+                entities = [entities] if isinstance(entities, str) and entities.strip() else []
+            if not isinstance(reasoning, str):
+                reasoning = str(reasoning) if reasoning is not None else ""
+            queries = [q for q in queries if isinstance(q, str)][:max_queries]
             return RetrievalPlan(
-                search_queries=queries if queries else [""],
-                entities=entities,
+                search_queries=queries or [""],
+                entities=[e for e in entities if isinstance(e, str)],
                 reasoning=reasoning,
             )
         except (json.JSONDecodeError, KeyError, IndexError) as e:

@@ -9,7 +9,7 @@ URL 获取与内容提取工具。
 """
 
 import asyncio
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from bs4 import BeautifulSoup
 
@@ -18,13 +18,13 @@ from utils.infra.logger import logger
 
 # ── 尝试导入 curl_cffi（TLS 指纹模拟） ─────────────────────
 if TYPE_CHECKING:
-    from curl_cffi.requests import AsyncSession as CurlSession
-    from curl_cffi import CurlHttpVersion
     import cloudscraper
+    from curl_cffi import CurlHttpVersion
+    from curl_cffi.requests import AsyncSession as CurlSession
 
 try:
-    from curl_cffi.requests import AsyncSession as CurlSession
     from curl_cffi import CurlHttpVersion
+    from curl_cffi.requests import AsyncSession as CurlSession
     HAS_CURL_CFFI = True
 except ImportError:
     HAS_CURL_CFFI = False
@@ -78,7 +78,7 @@ _CURL_IMPERSONATE_FALLBACKS = ["chrome124", "chrome120", "safari17_0"]
 _CURL_WARMUP_TIMEOUT = 5
 
 
-def _get_curl_proxy() -> Optional[str]:
+def _get_curl_proxy() -> str | None:
     """从环境变量读取代理配置（适用于被封 IP 时切换出口）"""
     import os
     return os.environ.get("FETCH_URL_PROXY") or None
@@ -121,7 +121,7 @@ class FetchUrlTool(BaseTool):
     # ── 文本提取 ──────────────────────────────────────────────
 
     @staticmethod
-    def _detect_encoding(raw_bytes: Optional[bytes]) -> str:
+    def _detect_encoding(raw_bytes: bytes | None) -> str:
         """检测 HTML 的真实编码并返回解码后的文本"""
         if raw_bytes is None:
             return "utf-8"
@@ -206,7 +206,7 @@ class FetchUrlTool(BaseTool):
         return "https://www.google.com/"
 
     @staticmethod
-    def _build_headers(user_agent: Optional[str] = None) -> dict:
+    def _build_headers(user_agent: str | None = None) -> dict:
         headers = dict(_BROWSER_HEADERS)
         if user_agent:
             headers["User-Agent"] = user_agent
@@ -215,7 +215,7 @@ class FetchUrlTool(BaseTool):
     # ── curl_cffi 实现（主路径，支持 Cloudflare） ──────────────
 
     @staticmethod
-    def _extract_root_domain(url: str) -> Optional[str]:
+    def _extract_root_domain(url: str) -> str | None:
         """从 URL 中提取根域名（用于 Cloudflare cookie 预热）"""
         try:
             from urllib.parse import urlparse
@@ -227,7 +227,7 @@ class FetchUrlTool(BaseTool):
             return None
 
     async def _fetch_via_curl(self, url: str, headers: dict,
-                              proxy: Optional[str] = None) -> Optional[bytes]:
+                              proxy: str | None = None) -> bytes | None:
         """使用 curl_cffi 获取页面原始字节（模拟 TLS 指纹）。
 
         策略：
@@ -330,25 +330,29 @@ class FetchUrlTool(BaseTool):
 
     # ── cloudscraper 实现（JS 挑战绕过，次降级路径） ──────────
 
-    async def _fetch_via_cloudscraper(self, url: str) -> Optional[bytes]:
+    async def _fetch_via_cloudscraper(self, url: str) -> bytes | None:
         """使用 cloudscraper 获取页面原始字节（绕过 Cloudflare JS 挑战）"""
         if not HAS_CLOUDSCRAPER:
             return None
 
         try:
             scraper = cloudscraper.create_scraper()
-            loop = asyncio.get_running_loop()
-            resp = await loop.run_in_executor(
-                None,
-                lambda: scraper.get(
-                    url,
-                    timeout=self._DEFAULT_TIMEOUT,
-                    headers={
-                        "User-Agent": _BROWSER_HEADERS["User-Agent"],
-                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                    },
-                ),
-            )
+            try:
+                loop = asyncio.get_running_loop()
+                resp = await loop.run_in_executor(
+                    None,
+                    lambda: scraper.get(
+                        url,
+                        timeout=self._DEFAULT_TIMEOUT,
+                        headers={
+                            "User-Agent": _BROWSER_HEADERS["User-Agent"],
+                            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                        },
+                    ),
+                )
+            finally:
+                # 关闭 scraper 连接池，避免每次降级调用泄漏 socket/文件描述符
+                scraper.close()
             if resp.status_code == 200:
                 logger.info(f"[FetchUrlTool] cloudscraper 成功: {url}")
                 return resp.content
@@ -433,7 +437,7 @@ class FetchUrlTool(BaseTool):
         headers = self._build_headers()
         headers["Referer"] = self._get_referer(url)
 
-        raw_bytes: Optional[bytes] = None
+        raw_bytes: bytes | None = None
         method = "curl_cffi"
 
         # 主路径：curl_cffi（TLS 指纹模拟 + HTTP/1.1 兜底）
@@ -511,7 +515,6 @@ class FetchUrlTool(BaseTool):
 
 class _CloudflareBlockError(Exception):
     """标识 Cloudflare 反爬拦截"""
-    pass
 
 
 def _fmt_error(exc: Exception, url: str) -> str:

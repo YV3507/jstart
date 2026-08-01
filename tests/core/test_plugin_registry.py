@@ -21,10 +21,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from typing import Optional
+
 from core.plugins.base import AgentPlugin
 from core.plugins.registry import PluginRegistry
-
 
 # ── 测试用辅助插件 ─────────────────────────────────────────────
 
@@ -171,7 +170,7 @@ class TestPluginRegistryDiscovery(unittest.TestCase):
         from core.plugins.registry import PluginRegistry
         self.registry = PluginRegistry()
 
-    def _create_package_plugin(self, tmpdir: Path, name: str, class_name: Optional[str] = None):
+    def _create_package_plugin(self, tmpdir: Path, name: str, class_name: str | None = None):
         """在 tmpdir 下创建包格式插件：name/__init__.py"""
         pkg_dir = tmpdir / name
         pkg_dir.mkdir(exist_ok=True)
@@ -189,7 +188,7 @@ class {class_name}(AgentPlugin):
 """)
         return pkg_dir
 
-    def _create_file_plugin(self, tmpdir: Path, name: str, class_name: Optional[str] = None):
+    def _create_file_plugin(self, tmpdir: Path, name: str, class_name: str | None = None):
         """在 tmpdir 下创建单文件插件：name.py"""
         py_file = tmpdir / f"{name}.py"
         if class_name is None:

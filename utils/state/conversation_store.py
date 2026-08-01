@@ -15,13 +15,13 @@
 """
 
 import asyncio
-from typing import Dict, Any
+from typing import Any
 
-_context: Dict[str, Dict[str, Any]] = {}
+_context: dict[str, dict[str, Any]] = {}
 _lock: asyncio.Lock = asyncio.Lock()
 
 
-def get_context() -> Dict[str, Dict[str, Any]]:
+def get_context() -> dict[str, dict[str, Any]]:
     """获取会话上下文字典（模块级单例）。"""
     return _context
 
@@ -31,8 +31,18 @@ def get_lock() -> asyncio.Lock:
     return _lock
 
 
-def clear() -> int:
-    """清空所有会话上下文。返回清理前的大小。"""
-    count = len(_context)
-    _context.clear()
-    return count
+def set_context(context: dict[str, dict[str, Any]]) -> None:
+    """替换会话上下文字典（供全局状态域 setter 委托，保持模块级状态一致）。"""
+    global _context
+    _context = context
+
+
+async def clear() -> int:
+    """清空所有会话上下文。返回清理前的大小。
+
+    持锁执行，避免与并发读改写路径（pipeline/manager 的 async with lock 段）交错。
+    """
+    async with _lock:
+        count = len(_context)
+        _context.clear()
+        return count

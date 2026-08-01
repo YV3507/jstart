@@ -449,21 +449,17 @@ class TestHeartbeat(unittest.IsolatedAsyncioTestCase):
             _wechat_heartbeat._last_active["user_1"], time.time(), delta=1)
 
     async def test_mark_no_reply_reaches_threshold(self):
-        import time as _time
         await _wechat_heartbeat.update_last_active("user_2")
-        _wechat_heartbeat._last_active["user_2"] = _time.time() - 7200
         for _ in range(3):
-            await _wechat_heartbeat.get_expired_users(
-                max_no_reply=3, heartbeat_interval=3600,
-            )
+            await _wechat_heartbeat.mark_no_reply("user_2", max_no_reply=3)
         self.assertTrue(_wechat_heartbeat.is_passive("user_2"))
 
     async def test_mark_no_reply_below_threshold(self):
-        await _wechat_heartbeat.mark_no_reply("user_3")
+        await _wechat_heartbeat.mark_no_reply("user_3", max_no_reply=3)
         self.assertFalse(_wechat_heartbeat.is_passive("user_3"))
 
     async def test_update_after_no_reply_resets_counter(self):
-        await _wechat_heartbeat.mark_no_reply("user_4")
+        await _wechat_heartbeat.mark_no_reply("user_4", max_no_reply=3)
         await _wechat_heartbeat.update_last_active("user_4")
         self.assertEqual(_wechat_heartbeat._no_reply_count.get("user_4", 0), 0)
 
@@ -474,7 +470,8 @@ class TestHeartbeat(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result, [])
 
-    async def test_get_expired_users_increments_noreply(self):
+    async def test_get_expired_users_pure_query(self):
+        """get_expired_users 是纯查询：不累加无回复计数，不改变被动状态。"""
         await _wechat_heartbeat.update_last_active("user_timeout")
         import time as _time
         _wechat_heartbeat._last_active["user_timeout"] = _time.time() - 7200
@@ -483,18 +480,34 @@ class TestHeartbeat(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0][0], "user_timeout")
+        # 纯查询不应修改计数
         self.assertEqual(
-            _wechat_heartbeat._no_reply_count.get("user_timeout", 0), 1)
+            _wechat_heartbeat._no_reply_count.get("user_timeout", 0), 0)
+        self.assertFalse(_wechat_heartbeat.is_passive("user_timeout"))
 
-    async def test_get_expired_users_threshold_reached(self):
+    async def test_get_expired_users_skips_passive(self):
+        """被动模式用户不再被返回，等待 mark_no_reply/update_last_active 恢复。"""
         await _wechat_heartbeat.update_last_active("user_passive")
         import time as _time
         _wechat_heartbeat._last_active["user_passive"] = _time.time() - 7200
         for _ in range(3):
-            await _wechat_heartbeat.get_expired_users(
-                max_no_reply=3, heartbeat_interval=3600,
-            )
+            await _wechat_heartbeat.mark_no_reply("user_passive", max_no_reply=3)
         self.assertTrue(_wechat_heartbeat.is_passive("user_passive"))
+        result = await _wechat_heartbeat.get_expired_users(
+            max_no_reply=3, heartbeat_interval=3600,
+        )
+        self.assertNotIn("user_passive", [uid for uid, _ in result])
+
+    async def test_active_recovers_from_passive(self):
+        """用户恢复活跃后应移出被动模式集合，重新获得保活。"""
+        import time as _time
+        await _wechat_heartbeat.update_last_active("user_recover")
+        _wechat_heartbeat._last_active["user_recover"] = _time.time() - 7200
+        for _ in range(3):
+            await _wechat_heartbeat.mark_no_reply("user_recover", max_no_reply=3)
+        self.assertTrue(_wechat_heartbeat.is_passive("user_recover"))
+        await _wechat_heartbeat.update_last_active("user_recover")
+        self.assertFalse(_wechat_heartbeat.is_passive("user_recover"))
 
     def test_is_passive_initially_false(self):
         self.assertFalse(_wechat_heartbeat.is_passive("nonexistent"))

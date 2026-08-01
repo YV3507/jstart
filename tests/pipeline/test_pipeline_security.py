@@ -11,8 +11,8 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -197,7 +197,7 @@ class TestResetClearsAgentHistory(unittest.IsolatedAsyncioTestCase):
     """
 
     def setUp(self):
-        from pipeline.manager import conversation_context, context_lock
+        from pipeline.manager import context_lock, conversation_context
         self.conversation_context = conversation_context
         self.context_lock = context_lock
         self.cfg = MagicMock()
@@ -251,8 +251,8 @@ class TestResetClearsAgentHistory(unittest.IsolatedAsyncioTestCase):
                 "agent_history": [{"role": "user", "content": "test"}],
             }
 
-        from pipeline.security import handle_context_security_breach
         from pipeline.manager import clear_compressed_session as real_clear
+        from pipeline.security import handle_context_security_breach
 
         # 用 mock 包裹 clear_compressed_session 追踪调用
         with patch("pipeline.manager.clear_compressed_session", wraps=real_clear) as mock_clear:
@@ -294,7 +294,6 @@ class TestIsContextSafeConcurrency(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_deletion_before_phase2(self):
         """Phase 1 与 Phase 2 之间 entry 被删除 → 不抛 KeyError"""
         from pipeline.security import is_context_safe
-        import pipeline.security as security_mod
 
         # 让 LLM 调用完成后、Phase 2 写 scan_count 前删除 entry
         original_call = self.llm_service.call
@@ -328,7 +327,6 @@ class TestIsContextSafeConcurrency(unittest.IsolatedAsyncioTestCase):
     async def test_messages_snapshot_not_affected_by_concurrent_append(self):
         """锁外 messages 快照不受并发 append 影响"""
         from pipeline.security import is_context_safe
-        import pipeline.security as security_mod
 
         original_call = self.llm_service.call
 

@@ -14,10 +14,10 @@
 """
 
 import asyncio
-from typing import Optional, Dict
+
 from cachetools import TTLCache
 
-processed_message_ids: Optional[TTLCache] = None
+processed_message_ids: TTLCache | None = None
 """已处理消息 ID 的 TTL 缓存。由 handlers/message.py 在启动时初始化。"""
 
 active_handlers: int = 0
@@ -27,7 +27,7 @@ handlers_lock: asyncio.Lock = asyncio.Lock()
 """活跃处理器计数的并发锁。"""
 
 
-def reset() -> Dict[str, int]:
+def reset() -> dict[str, int]:
     """重置消息去重状态。返回重置前的大小信息。"""
     global processed_message_ids, active_handlers
     sizes = {

@@ -26,17 +26,20 @@
   8. 微信     → 微信桥接
 """
 
-from pathlib import Path
-from typing import Dict, Any, List, Tuple, Callable
 import asyncio
+import gc
+import platform
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
+from base.service_registry import Services, registry
 from core.config_view import (
-    OCRServiceConfig,
     AuditServiceConfig,
     MemoryServiceConfig,
+    OCRServiceConfig,
     WeChatConfig,
 )
-from base.service_registry import registry, Services
 from core.services.agent import agent_service as default_agent_service
 from utils.infra.logger import logger
 
@@ -63,7 +66,7 @@ class MockLLMService:
 
     async def adaptive_router(self, _query, _send_func=None):
         """模拟路由，始终返回简单问题且无注入"""
-        return 0, False
+        return 0, "low", False
 
 
 # ════════════════════════════════════════════════════════════
@@ -111,8 +114,8 @@ def _memory_factory():
 
 def _meme_factory():
     """创建表情包服务实例。"""
-    from core.services.meme import MemeService
     from config.config_loader import config as cfg
+    from core.services.meme import MemeService
     return MemeService(
         db_path=Path(cfg.meme_storage_path).parent / "memes.db",
         storage_path=Path(cfg.meme_storage_path)
@@ -150,7 +153,7 @@ def _wechat_factory():
 # 服务定义表（单一真实来源）
 # ════════════════════════════════════════════════════════════
 
-_SERVICE_TABLE: List[Tuple[str, Callable[[], Any], str]] = [
+_SERVICE_TABLE: list[tuple[str, Callable[[], Any], str]] = [
     # (service_key, factory_func, display_name)
     (Services.OCR, _ocr_factory, "OCR"),
     (Services.AUDIT, _audit_factory, "审核"),
@@ -175,6 +178,15 @@ def init_services():
     for key, factory, desc in _SERVICE_TABLE:
         try:
             svc = factory()
+            # 防御性检测：若工厂返回 awaitable（协程/可等待对象），
+            # 说明工厂实现变更但未同步更新 init_services 调用路径。
+            # 当前所有工厂均为同步，此分支仅用于提示，不会执行 await。
+            if svc is not None and callable(getattr(svc, "__await__", None)):
+                logger.warning(
+                    f"{desc} 服务工厂返回了 awaitable，但 init_services 为同步调用路径，"
+                    f"将跳过该服务注册（请在热重载路径中使用 _try_create_service）"
+                )
+                continue
             if svc is not None:
                 registry.register(key, svc)
                 logger.info(f"{desc} 服务已注册")
@@ -206,7 +218,7 @@ async def _try_create_service(factory, service_name: str) -> Any:
     """
     try:
         result = factory()
-        if callable(getattr(result, '__await__', None)):
+        if callable(getattr(result, "__await__", None)):
             result = await result
         if result is not None:
             logger.debug(f"事务性重载: {service_name} 服务创建成功")
@@ -216,12 +228,12 @@ async def _try_create_service(factory, service_name: str) -> Any:
         return None
 
 
-def _get_init_plan() -> List[Tuple[str, Callable[[], Any]]]:
+def _get_init_plan() -> list[tuple[str, Callable[[], Any]]]:
     """从 _SERVICE_TABLE 派生初始化计划（用于热重载）。"""
     return [(key, factory) for key, factory, _ in _SERVICE_TABLE]
 
 
-async def reload_services_transactional() -> Dict[str, Any]:
+async def reload_services_transactional() -> dict[str, Any]:
     """
     蓝绿模式事务性服务重载。
 
@@ -229,31 +241,56 @@ async def reload_services_transactional() -> Dict[str, Any]:
       1. 重新加载配置 + 清缓存
       2. 预创建"蓝色"新服务（所有并行）
       3. LLM 失败时完整回滚（旧服务原封不动）
-      4. **原子切换**：新 dict 一次性替换 registry._services
-      5. 关闭"绿色"旧服务（重试 + 容错）
-      6. 内存回收（保留 gc.collect/malloc_trim 用于 7×24）
+      4. **原子切换**：swap_services 一次性替换注册表
+      5. 关闭"绿色"旧服务（含被禁用的服务）（重试 + 容错）
+      6. 内存回收（保留 gc.collect/malloc_trim 用于 7×24 Linux）
 
     保证：
     - 切换前旧服务 100% 正常服务
     - 切换后新服务即刻接管，旧服务择机关闭
+    - 被禁用的旧服务自动关闭并从注册表中移除
     - 不存在的旧服务项静默跳过
 
     Returns:
         {"status": "ok"|"rolled_back", "message": str, "services_loaded": [str]}
     """
     import config.config_loader as config_loader_module
-    config_loader_module.reload_settings()
+    try:
+        config_loader_module.reload_settings()
+    except Exception as e:
+        logger.error(f"事务性重载: 配置重载失败: {e}")
+        return {
+            "status": "rolled_back",
+            "message": f"配置重载失败: {e}，已回滚",
+            "services_loaded": [],
+        }
 
     from utils.infra.cache_registry import clear_all_caches
     clear_all_caches()
 
     plan = _get_init_plan()
-    new_services: Dict[str, Any] = {}
+    new_services: dict[str, Any] = {}
+
+    async def _close_services(services: dict[str, Any]) -> None:
+        """关闭一批服务实例（用于回滚时释放已创建但未注册的服务资源）。"""
+        for key, svc in services.items():
+            close_method = getattr(svc, "close", None)
+            if close_method is None:
+                continue
+            try:
+                if asyncio.iscoroutinefunction(close_method):
+                    await close_method()
+                else:
+                    close_method()
+            except Exception as e:
+                logger.warning(f"事务性重载: 关闭 {key} 服务失败: {e}")
 
     for key, factory in plan:
         svc = await _try_create_service(factory, key)
         if key == Services.LLM and svc is None:
             logger.critical("事务性重载: LLM 服务创建失败，执行回滚")
+            # 关闭此前已创建但尚未注册的新服务，避免资源泄漏
+            await _close_services(new_services)
             return {
                 "status": "rolled_back",
                 "message": "LLM 服务创建失败，已回滚到旧服务",
@@ -264,19 +301,20 @@ async def reload_services_transactional() -> Dict[str, Any]:
 
     # ── 蓝绿切换：先记录旧服务引用，再原子替换 ──────────────
     old_services = {}
-    for key in new_services:
+    all_old_service_keys = set(registry.all_services.keys())
+    # 收集需要关闭的旧服务：新服务中仍然存在的 + 被禁用的
+    for key in all_old_service_keys:
         if registry.has(key):
             old_services[key] = registry.typed_get(key, object)
+        # 被禁用的服务（new_services 中没有）也要关闭
 
-    # 原子切换：构建全新 dict 一次性替换，避免 clear+re-register 窗口
-    fresh_registry = dict(registry._services)
-    fresh_registry.update(new_services)
-    registry._services = fresh_registry
+    # 原子切换：使用公共 API 一次性替换注册表
+    registry.swap_services(new_services)
 
     # ── 关闭旧服务（切换后执行，零停机） ────────────────────
     _close_errors = []
     for key, old_svc in old_services.items():
-        close_method = getattr(old_svc, 'close', None)
+        close_method = getattr(old_svc, "close", None)
         if close_method is None:
             continue
         try:
@@ -290,13 +328,13 @@ async def reload_services_transactional() -> Dict[str, Any]:
             _close_errors.append(key)
 
     # ── 内存回收（保留，对 7×24 运行的 Linux 进程有价值） ──
-    import gc
     gc.collect()
-    try:
-        import ctypes
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except Exception:
-        pass
+    if platform.system() == "Linux":
+        try:
+            import ctypes  # noqa: PLC0415
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except OSError:
+            pass
 
     status = "ok"
     message = "配置和服务重载完成"

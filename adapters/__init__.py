@@ -41,7 +41,7 @@ class ProtocolAdapter(Protocol):
 
 # ── 全局适配器注册 ───────────────────────────────────────────────
 
-_current_adapter: Optional[ProtocolAdapter] = None
+_current_adapter: ProtocolAdapter | None = None
 
 
 def set_adapter(adapter: ProtocolAdapter) -> None:

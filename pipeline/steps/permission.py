@@ -60,8 +60,7 @@ async def check_permission(ctx: "MessageContext") -> bool:
 
     if ctx.is_group:
         return await _check_group_permission(ctx)
-    else:
-        return await _check_private_permission(ctx)
+    return await _check_private_permission(ctx)
 
 
 async def _check_private_permission(ctx: "MessageContext") -> bool:

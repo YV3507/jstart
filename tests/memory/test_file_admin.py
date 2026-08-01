@@ -6,8 +6,8 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -175,7 +175,7 @@ class TestDeleteMemory(unittest.IsolatedAsyncioTestCase):
 
     async def test_valid_memory_id_deletes(self):
         conn = _make_conn_mock([("rowid_1",)])
-        conn.execute.return_value.fetchone.return_value = ("rowid_1",)
+        conn.execute.return_value.fetchone.return_value = ("rowid_1", 1000000.0)
         host = _TestAdminHost(conn=conn)
         result = await host.delete_memory("conv_0_1000000_user")
         self.assertTrue(result)

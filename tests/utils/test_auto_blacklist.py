@@ -11,12 +11,12 @@
   5. 边界条件                   — 空文件、损坏文件、已在黑名单中
 """
 
-import sys
 import json
+import sys
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -25,8 +25,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from utils.text.auto_blacklist import (
     _load_counts,
     _save_counts,
-    increment_user_trigger,
     check_and_blacklist,
+    increment_user_trigger,
     reset_user_trigger,
 )
 

@@ -24,15 +24,22 @@
 """
 
 import base64
-from typing import TYPE_CHECKING, List, Tuple, Optional, Dict, Any
+import hashlib
+import json
+from typing import TYPE_CHECKING, Any
 
 from openai import OpenAIError
 
-from utils.infra.logger import logger
-from pipeline.manager import get_context_messages, get_agent_history, get_compressed_session
+from pipeline.manager import (
+    get_agent_history,
+    get_compressed_session,
+    get_context_messages,
+)
 from utils.infra.errors import RateLimitExceeded
+from utils.infra.logger import logger
+from utils.text.mermaid_renderer import mermaid_tags_to_code, process_mermaid_blocks
 from utils.text.text_utils import markdown_to_text
-from utils.text.mermaid_renderer import process_mermaid_blocks, mermaid_tags_to_code
+
 from .memory_steps import retrieve_memories
 
 if TYPE_CHECKING:
@@ -45,7 +52,7 @@ async def generate_reply(
     complexity: int,
     effort: str = "low",
     send_func=None,
-) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+) -> tuple[str, list[dict[str, Any]] | None]:
     """
     生成 LLM 回复。
 
@@ -105,7 +112,7 @@ async def generate_reply(
     return reply, pending_history
 
 
-async def _build_memory_messages(ctx: "MessageContext", long_term_memories: List[str]) -> list:
+async def _build_memory_messages(ctx: "MessageContext", long_term_memories: list[str]) -> list:
     """构建记忆相关的辅助消息，作为 system prompt 后的上下文注入。
 
     构建两类辅助消息：
@@ -182,8 +189,7 @@ def _build_user_message(ctx: "MessageContext") -> dict:
                 }
             })
         return {"role": "user", "name": ctx.user_name, "content": content_parts}
-    else:
-        return {"role": "user", "name": ctx.user_name, "content": ctx.final_text}
+    return {"role": "user", "name": ctx.user_name, "content": ctx.final_text}
 
 
 async def _build_agent_messages(
@@ -222,14 +228,27 @@ async def _build_agent_messages(
     # 4. Agent 历史（不含 system）
     agent_history = await get_agent_history(conversation_id)
     if agent_history:
-        agent_messages.extend(agent_history)
-        # 补充未在历史中的新消息
-        new_msgs = [
-            m for m in context_messages
-            if m.get("role") != "system"
-            and _msg_key(m) not in {_msg_key(h) for h in agent_history}
-        ]
-        agent_messages.extend(new_msgs)
+        # 以 context 的时间正序为基准合并 history，保证消息时间正序。
+        # 不能凭"集合差"推断新旧：普通模式轮次的消息进 context 但不进 history，
+        # 简单把差集整体放 history 之前或之后都会产生时间倒序（此前缺陷）。
+        history_keys = {_msg_key(h, normalize=True) for h in agent_history}
+        history_by_key = {_msg_key(h, normalize=True): h for h in agent_history}
+        consumed: set = set()
+        merged: list = []
+        for m in context_messages:
+            if m.get("role") == "system":
+                continue
+            key = _msg_key(m, normalize=True)
+            if key in history_by_key and key not in consumed:
+                # 命中 history：用原始版本（保证 Provider 前缀缓存一致性）
+                merged.append(history_by_key[key])
+                consumed.add(key)
+            else:
+                merged.append(m)
+        # history 中不在 context 的消息（context 截断窗口更小时的最旧部分）补在最前
+        extra = [h for h in agent_history if _msg_key(h, normalize=True) not in consumed]
+        agent_messages.extend(extra)
+        agent_messages.extend(merged)
     else:
         # 无历史时，从上下文消息中取
         for msg in context_messages:
@@ -242,14 +261,19 @@ async def _build_agent_messages(
     return agent_messages
 
 
-def _msg_key(msg: dict) -> str:
+def _msg_key(msg: dict, *, normalize: bool = False) -> str:
     """生成消息的唯一键，用于在 Agent 历史中去重。
 
-    以 role + name + content 前 100 字符的拼接作为唯一标识，
-    避免同一内容的消息在上下文切换时被重复追加。
+    以 role + name + content 的 SHA-256 摘要作为唯一标识：
+    相比 content 前 100 字符截断，全量哈希可避免两条真实消息
+    因共享长前缀而被误判为重复、导致其中一条被错误丢弃。
 
     Args:
         msg: 消息字典，包含 role / content / name 等字段
+        normalize: 为 True 时对 assistant 消息内容先做 Markdown 规范化。
+            短期上下文中 assistant 消息存的是 markdown_to_text(reply)，
+            而 agent_history 中存的是原始 reply，两者 content 不同导致
+            同一消息无法匹配、被重复注入；规范化后哈希可消除该差异。
 
     Returns:
         去重标识字符串
@@ -257,10 +281,18 @@ def _msg_key(msg: dict) -> str:
     role = msg.get("role", "")
     content = msg.get("content", "")
     name = msg.get("name", "")
-    return f"{role}|{name}|{content[:100]}"
+    if isinstance(content, list):
+        # 多模态消息（text + image_url 数组）：序列化为稳定字符串再哈希
+        content = json.dumps(content, ensure_ascii=False)
+    elif not isinstance(content, str):
+        content = str(content)
+    if normalize and role == "assistant":
+        content = markdown_to_text(content)
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"{role}|{name}|{digest}"
 
 
-async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, effort, send_func) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, user_msg, effort, send_func) -> tuple[str, list[dict[str, Any]] | None]:
     """Agent 模式回复生成。
 
     Agent 运行时在本地维护历史副本，不直接写入全局 agent_history。
@@ -355,7 +387,7 @@ async def _direct_reply(ctx, system_prompt, memory_messages, context_messages, u
             temperature=0.7,
             timeout=ctx._cfg.llm_timeout,
         )
-        return reply if reply else "（模型返回了空内容）"
+        return reply or "（模型返回了空内容）"
     except RateLimitExceeded:
         raise
     except OpenAIError as e:

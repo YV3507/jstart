@@ -21,11 +21,11 @@
 """
 
 import re
-from typing import Optional, Callable
+from collections.abc import Callable
 
-_HASH_PATTERN = re.compile(r'([0-9a-fA-F]{64})')
+_HASH_PATTERN = re.compile(r"([0-9a-fA-F]{64})")
 
-try_resolve_meme_label: Optional[Callable[[str], Optional[str]]] = None
+try_resolve_meme_label: Callable[[str], str | None] | None = None
 """
 外部注入的表情包标签解析回调。
 
@@ -38,7 +38,7 @@ try_resolve_meme_label: Optional[Callable[[str], Optional[str]]] = None
 """
 
 
-def _detect_media_type(msg) -> Optional[str]:
+def _detect_media_type(msg) -> str | None:
     """检测微信消息的媒体类型（影子函数，仅在消息对象有 type 属性时有效）。"""
     try:
         return getattr(msg, "type", None)
@@ -50,7 +50,7 @@ def wechat_to_text(msg) -> str:
     """
     将微信 SDK 消息对象降级为纯文本。
 
-    优先级：text > image_label > voice_label > file_label > video_label
+    优先级：media_label > text（媒体消息的 msg.text 可能含 CDN URL，须降级为标签）
 
     如果消息包含引用（quoted_message / ref_msg），会在文本前追加引用内容，
     格式与主项目 parser 一致：`（回复的消息：...）`
@@ -66,32 +66,32 @@ def wechat_to_text(msg) -> str:
 
     quoted_prefix = _extract_quoted_text(msg)
 
+    media_type = _detect_media_type(msg)
+    # 媒体消息：SDK 会把图片 CDN URL 等非文本内容塞进 msg.text，
+    # 必须优先按类型降级为文本标签，避免 CDN 链接进入 LLM 上下文
+    if media_type in ("image", "voice", "video", "file"):
+        label = None
+        if media_type == "image":
+            label = "[图片]"
+        elif media_type == "voice":
+            label = "[语音]"
+        elif media_type == "video":
+            label = "[视频]"
+        elif media_type == "file":
+            try:
+                file_name = msg.files[0].file_name if msg.files else ""
+                label = f"[文件: {file_name}]" if file_name else "[文件]"
+            except Exception:
+                label = "[文件]"
+        if label:
+            return quoted_prefix + " " + label if quoted_prefix else label
+
     text = getattr(msg, "text", "") or ""
     if text.strip():
         result = text.strip()
         if quoted_prefix:
             result = quoted_prefix + "\n" + result
         return result
-
-    media_type = _detect_media_type(msg)
-    label = None
-    if media_type == "image":
-        label = "[图片]"
-    elif media_type == "voice":
-        label = "[语音]"
-    elif media_type == "video":
-        label = "[视频]"
-    elif media_type == "file":
-        try:
-            file_name = msg.files[0].file_name if msg.files else ""
-            label = f"[文件: {file_name}]" if file_name else "[文件]"
-        except Exception:
-            label = "[文件]"
-
-    if label:
-        if quoted_prefix:
-            return quoted_prefix + " " + label
-        return label
 
     if quoted_prefix:
         return quoted_prefix
@@ -142,7 +142,7 @@ def _extract_quoted_text(msg) -> str:
     return ""
 
 
-def _parse_message_item(msg_item: Optional[dict]) -> str:
+def _parse_message_item(msg_item: dict | None) -> str:
     """
     解析 iLink message_item 为引用消息文本行。
 
@@ -198,7 +198,7 @@ def _parse_message_item(msg_item: Optional[dict]) -> str:
     return ""
 
 
-def _resolve_image_label(file_path: Optional[str]) -> str:
+def _resolve_image_label(file_path: str | None) -> str:
     """
     将 image 消息段的 file 字段解析为微信端可读的文本标签。
 

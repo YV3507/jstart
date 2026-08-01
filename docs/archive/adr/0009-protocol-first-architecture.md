@@ -32,10 +32,11 @@ Jstart 最初绑定于 NoneBot 2 + OneBot V11 协议，所有消息处理流程�
 ```
                      ┌─ 协议前置入口 ──────────────┐
    NoneBot 事件 ───→  handlers/message.py          │
-   (装饰器)          │  └→ message_event_from_onebot()  │
-                     │     └→ OneBotBotAdapter(bot)     │
-                     │        └→ MessageContext.from_base() │
-                     │           └→ 12 步管线（协议无关）    │
+   (装饰器)          │  └→ _adapter = get_adapter()      │
+                     │     ├→ _adapter.convert_message_event() │
+                     │     ├→ _adapter.create_bot_adapter()  │
+                     │     └→ MessageContext.from_base() │
+                     │        └→ 12 步管线（协议无关）    │
                      └────────────────────────────┘
 
                      ┌─ 协议前置入口 ──────────────┐
@@ -47,13 +48,14 @@ Jstart 最初绑定于 NoneBot 2 + OneBot V11 协议，所有消息处理流程�
 
                      ┌─ 协议前置入口 ──────────────┐
    SDK 事件 ───────→  adapter/event.py             │
-                     │  └→ base MessageEvent            │
+                     │  └→ base.MessageEvent            │
                      │     └→ MessageContext.from_base() │
                      │        └→ 12 步管线（协议无关）    │
                      └────────────────────────────┘
 ```
 
 **所有事件入口统一使用 `MessageContext.from_base(event, bot_adapter)` + `BotProtocol` 接口。**
+消息入口 handler 通过 `adapters.get_adapter()` 获取当前协议适配器，调用 `convert_message_event()` 和 `create_bot_adapter()` 完成协议无关化转换。
 NoneBot 装饰器仅保留在入口层做事件接收，handler 内部立即桥接为协议前置模式。
 
 ### 适配器目录结构约定
@@ -124,3 +126,4 @@ adapters/{protocol}/
 |------|--------|
 | 2026-06-22 | 初始采纳 |
 | 2026-07-14 | 精简负向影响：过渡期复杂度条目已消除，移除该条目 |
+| 2026-07-28 | 更新消息入口流程图：使用通用 `get_adapter().convert_message_event()` 替代硬编码 `message_event_from_onebot()` |

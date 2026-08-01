@@ -7,10 +7,8 @@
   MessageContext.from_base 接受可选的 MessageContextConfig 参数，
   测试中直接构造 mock 配置实例注入。
 """
-import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock
-from pathlib import Path
+from unittest.mock import MagicMock
 
 from core.config_view import MessageContextConfig
 
@@ -205,9 +203,9 @@ class TestMessageContextPermission(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
 
     async def test_protocol_mode_at_only_uses_is_mentioned(self):
-        from pipeline.steps.permission import _check_group_permission
         from base.events import MessageEvent
         from base.message import IncomingMessage, IncomingSegment
+        from pipeline.steps.permission import _check_group_permission
 
         cfg = MessageContextConfig(
             allowed_group_ids={123456},

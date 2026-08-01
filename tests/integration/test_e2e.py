@@ -15,11 +15,9 @@
 """
 
 import sys
-import json
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, create_autospec
 from pathlib import Path
-from dataclasses import dataclass
+from unittest.mock import AsyncMock, MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -28,6 +26,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # ---------- 检测 nonebot-adapters-onebot 是否可用 ----------
 # 先清理可能残留的 mock（来自 test_message_sender.py 的模块级注入）
 import types as _t
+
 for _k in list(sys.modules.keys()):
     if _k.startswith("nonebot"):
         _v = sys.modules[_k]
@@ -44,7 +43,7 @@ try:
     else:
         # 方式 2: 尝试直接导入（当 find_spec 被 mock 污染时兜底）
         try:
-            import nonebot.adapters.onebot.v11 as _v11  # noqa: F811
+            import nonebot.adapters.onebot.v11 as _v11
             _HAS_NONEBOT_FULL = True
         except (ImportError, AttributeError):
             pass
@@ -66,17 +65,17 @@ class TestAdapterMessageRoundtrip(unittest.TestCase):
         if _nb is not None and not isinstance(_nb, _t.ModuleType):
             self.skipTest("nonebot 被其他测试 mock 污染")
         from adapters.onebot_v11.message import (
-            segment_from_onebot,
-            segment_to_onebot,
             incoming_from_onebot,
             outgoing_to_onebot,
+            segment_from_onebot,
+            segment_to_onebot,
         )
 
         self.segment_from_onebot = segment_from_onebot
         self.segment_to_onebot = segment_to_onebot
         self.incoming_from_onebot = incoming_from_onebot
         self.outgoing_to_onebot = outgoing_to_onebot
-        from nonebot.adapters.onebot.v11 import MessageSegment, Message
+        from nonebot.adapters.onebot.v11 import Message, MessageSegment
         self.MessageSegment = MessageSegment
         self.Message = Message
 
@@ -156,9 +155,9 @@ class TestAdapterMessageRoundtrip(unittest.TestCase):
         self.assertEqual(targets, ["111", "222"])
 
     def test_forward_nodes_conversion(self):
-        from base.bot_protocol import ForwardNode
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import forward_nodes_to_onebot
+        from base.bot_protocol import ForwardNode
+        from base.message import OutgoingMessage
 
         nodes = [
             ForwardNode(name="User1", uin="111", content=OutgoingMessage.text("Hi")),
@@ -208,7 +207,7 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
     """测试协议前置通路：从 base 事件到完整消息处理流程"""
 
     def setUp(self):
-        from base.service_registry import registry, Services
+        from base.service_registry import Services, registry
 
         self._original_services = dict(registry._services)
 
@@ -267,8 +266,8 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
         self.assertEqual(ctx.conversation_id, "group_88888")
 
     def test_from_base_permission_check(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         cfg = MessageContextConfig(
             allowed_group_ids={88888},
@@ -301,7 +300,6 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
 
     def test_bot_protocol_has_required_interface(self):
         from adapters.onebot_v11.bot import OneBotBotAdapter
-        from base.message import OutgoingMessage
 
         mock_onebot = MagicMock()
         mock_onebot.self_id = "123456"

@@ -14,10 +14,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from commands.actions_base import (
-    parse_poke_targets,
-    _strip_command_prefix,
     _extract_number_targets,
     _has_invalid_token,
+    _strip_command_prefix,
+    parse_poke_targets,
 )
 
 

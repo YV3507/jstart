@@ -4,10 +4,8 @@
 获取页面 Wikitext 转换为纯文本摘要，同时通过 HTML 解析提取信息框中的结构化数据。
 """
 
-import asyncio
 import re
 import urllib.parse
-from typing import Optional, Dict, List, Tuple
 
 import httpx
 from bs4 import BeautifulSoup
@@ -19,7 +17,7 @@ class BWikiAPIError(Exception):
     pass
 
 
-async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> str | None:
     """
     通过 MediaWiki API 获取页面的 Wikitext 原始内容。
 
@@ -78,7 +76,7 @@ async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame
     return None
 
 
-async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> Optional[str]:
+async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligame.com/oni") -> str | None:
     """
     通过 MediaWiki parse API 获取页面渲染后的 HTML。
 
@@ -119,7 +117,7 @@ async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligam
         return None
 
 
-def extract_infobox_from_html(html: Optional[str]) -> Dict[str, str]:
+def extract_infobox_from_html(html: str | None) -> dict[str, str]:
     """
     从页面 HTML 中解析信息框（.infobox table）的结构化数据。
 
@@ -133,32 +131,32 @@ def extract_infobox_from_html(html: Optional[str]) -> Dict[str, str]:
     """
     if not html:
         return {}
-    soup = BeautifulSoup(html, 'html.parser')
-    infobox = soup.find('table', class_='infobox')
+    soup = BeautifulSoup(html, "html.parser")
+    infobox = soup.find("table", class_="infobox")
     if not infobox:
         logger.debug("[BWiki API] 未找到 .infobox 表格")
         return {}
     result = {}
-    for tr in infobox.find_all('tr'):
-        th = tr.find('th', class_='infobox-th')
-        td = tr.find('td', class_='infobox-td')
+    for tr in infobox.find_all("tr"):
+        th = tr.find("th", class_="infobox-th")
+        td = tr.find("td", class_="infobox-td")
         if th and td:
             key = th.get_text(strip=True)
-            key = re.sub(r'\n.*', '', key).strip()
+            key = re.sub(r"\n.*", "", key).strip()
             value = td.get_text(strip=True)
             if key and value:
                 result[key] = value
     grid_rows = infobox.select('div[style*="display:grid"]')
     for row in grid_rows:
-        th = row.find('div', class_='infobox-th')
-        td = row.find('div', class_='infobox-td')
+        th = row.find("div", class_="infobox-th")
+        td = row.find("div", class_="infobox-td")
         if th and td:
             key = th.get_text(strip=True)
-            key = re.sub(r'\n.*', '', key).strip()
+            key = re.sub(r"\n.*", "", key).strip()
             if not key:
                 continue
             value = td.get_text(strip=True)
-            value = re.sub(r'\s+', ' ', value).strip()
+            value = re.sub(r"\s+", " ", value).strip()
             if value:
                 result[key] = value
     logger.info(f"[BWiki API] 从 HTML 提取到 {len(result)} 个信息框属性")
@@ -180,7 +178,7 @@ def extract_title_from_wikitext(wikitext: str, fallback_title: str = "") -> str:
     Returns:
         提取到的标题字符串
     """
-    match = re.search(r'^\s*=\s*([^=]+?)\s*=\s*$', wikitext, re.MULTILINE)
+    match = re.search(r"^\s*=\s*([^=]+?)\s*=\s*$", wikitext, re.MULTILINE)
     if match:
         return match.group(1).strip()
     match = re.search(r"'''(.+?)'''", wikitext)
@@ -203,20 +201,20 @@ def extract_description(wikitext: str, max_length: int = 200) -> str:
     Returns:
         纯文本描述字符串
     """
-    text = re.sub(r'{{[^{}]*}}', '', wikitext)
-    text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
-    text = re.sub(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', r'\1', text)
-    text = re.sub(r"'''(.+?)'''", r'\1', text)
-    text = re.sub(r"''(.+?)''", r'\1', text)
-    text = re.sub(r'\s+', ' ', text).strip()
-    for punct in ('。', '？', '！'):
+    text = re.sub(r"{{[^{}]*}}", "", wikitext)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]", r"\1", text)
+    text = re.sub(r"'''(.+?)'''", r"\1", text)
+    text = re.sub(r"''(.+?)''", r"\1", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    for punct in ("。", "？", "！"):
         idx = text.find(punct)
         if idx != -1:
             text = text[:idx+1]
             break
     if len(text) > max_length:
         text = text[:max_length] + "..."
-    return text if text else "无描述"
+    return text or "无描述"
 
 
 def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
@@ -233,18 +231,18 @@ def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
         转换后的纯文本
     """
     text = wikitext
-    text = re.sub(r'{{[^{}]*}}', '', text)
-    text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
-    text = re.sub(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]', r'\1', text)
-    text = re.sub(r"'''''(.+?)'''''", r'\1', text)
-    text = re.sub(r"'''(.+?)'''", r'\1', text)
-    text = re.sub(r"''(.+?)''", r'\1', text)
-    text = re.sub(r'\n\s*==+\s*(.+?)\s*==+\s*\n', r'\n【\1】\n', text)
-    text = re.sub(r'={2,}', '', text)
-    text = re.sub(r'<[^>]+>', '', text)
-    text = re.sub(r'^\s*\*+\s+', r'\n- ', text, flags=re.MULTILINE)
-    text = re.sub(r'\n\s*\n', '\n', text)
-    text = re.sub(r'[ \t]+', ' ', text)
+    text = re.sub(r"{{[^{}]*}}", "", text)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    text = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]", r"\1", text)
+    text = re.sub(r"'''''(.+?)'''''", r"\1", text)
+    text = re.sub(r"'''(.+?)'''", r"\1", text)
+    text = re.sub(r"''(.+?)''", r"\1", text)
+    text = re.sub(r"\n\s*==+\s*(.+?)\s*==+\s*\n", r"\n【\1】\n", text)
+    text = re.sub(r"={2,}", "", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"^\s*\*+\s+", r"\n- ", text, flags=re.MULTILINE)
+    text = re.sub(r"\n\s*\n", "\n", text)
+    text = re.sub(r"[ \t]+", " ", text)
     text = text.strip()
     if len(text) > max_length:
         text = text[:max_length] + "..."
@@ -282,7 +280,7 @@ async def parse_bwiki_page_by_api(page_title: str, site_url: str = "https://wiki
             infobox_text = "\n" + "-" * 20 + "\n" + "\n".join(lines) + "\n" + "-" * 20 + "\n"
         content = wikitext_to_plain_text(wikitext, max_length=max_length)
         result = f"【{title}】\n{infobox_text}\n{content}"
-        result = re.sub(r'\n{3,}', '\n\n', result).strip()
+        result = re.sub(r"\n{3,}", "\n\n", result).strip()
         logger.info(f"[BWiki API] 解析完成，标题: {title}, 总长度 {len(result)}")
         return result
     except BWikiAPIError as e:
@@ -293,7 +291,7 @@ async def parse_bwiki_page_by_api(page_title: str, site_url: str = "https://wiki
         return f"解析页面时发生未知错误: {e}"
 
 
-async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame.com/oni", limit: int = 5) -> List[Tuple[str, str]]:
+async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame.com/oni", limit: int = 5) -> list[tuple[str, str]]:
     """
     使用 opensearch API 搜索 bwiki 页面。
 
@@ -347,13 +345,13 @@ async def parse_bwiki_page_from_url(url: str, max_length: int = 1500) -> str:
         可读的页面内容字符串
     """
     logger.info(f"[BWiki API] 从 URL 解析: {url}")
-    path = url.split('?')[0].split('#')[0]
-    title_encoded = path.rstrip('/').split('/')[-1]
+    path = url.split("?", maxsplit=1)[0].split("#", maxsplit=1)[0]
+    title_encoded = path.rstrip("/").split("/")[-1]
     page_title = urllib.parse.unquote(title_encoded)
-    parts = url.split('/')
+    parts = url.split("/")
     try:
-        oni_index = parts.index('oni')
-        site_url = '/'.join(parts[:oni_index+1])
+        oni_index = parts.index("oni")
+        site_url = "/".join(parts[:oni_index+1])
     except ValueError:
         site_url = url
     return await parse_bwiki_page_by_api(page_title, site_url, max_length)

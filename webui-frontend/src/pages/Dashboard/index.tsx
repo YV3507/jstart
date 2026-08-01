@@ -149,7 +149,7 @@ const Dashboard: React.FC = () => {
                 <Col xs={24} sm={12} md={5} style={{ textAlign: 'center', borderRight: '1px solid #f0f0f0' }}>
                   <Statistic
                     title="数据库大小"
-                    value={mr.fts5_db_size_mb.toFixed(1)}
+                    value={(mr.fts5_db_size_mb ?? 0).toFixed(1)}
                     suffix="MB"
                     valueStyle={{ fontSize: 24 }}
                   />

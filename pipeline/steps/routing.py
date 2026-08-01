@@ -14,7 +14,7 @@
   - 注入检测 → 拦截并清空上下文
 """
 
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING
 
 from utils.infra.logger import logger
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pipeline.message_context import MessageContext
 
 
-async def route(ctx: "MessageContext", send_func=None) -> Tuple[int, str, bool]:
+async def route(ctx: "MessageContext", send_func=None) -> tuple[int, str, bool]:
     """
     自适应路由 — 消息管线的第 8 步。
 

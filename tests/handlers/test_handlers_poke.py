@@ -8,8 +8,8 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -59,9 +59,8 @@ class TestHandlePoke(unittest.IsolatedAsyncioTestCase):
                 if cfg.private_chat_list_mode == "blacklist":
                     if in_list:
                         return
-                else:
-                    if not in_list:
-                        return
+                elif not in_list:
+                    return
             if not cfg.poke_response_enable:
                 return
             if cfg.poke_response_mode == "poke_back":

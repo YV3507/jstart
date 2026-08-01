@@ -12,12 +12,12 @@ import json
 import sys
 import unittest
 from pathlib import Path
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from memory.ai_retrieval import AIRetrievalGateway, RetrievalPlan
-
 
 # =============================================================================
 # Mock Objects
@@ -54,9 +54,9 @@ class MockLLMService:
         if "相关性判断专家" in prompt:
             if "辣条" in prompt:
                 return "0.9"
-            elif "米饭" in prompt:
+            if "米饭" in prompt:
                 return "0.6"
-            elif "无关" in prompt:
+            if "无关" in prompt:
                 return "0.1"
             return "0.5"
 

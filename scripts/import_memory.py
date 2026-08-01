@@ -18,20 +18,18 @@
     python scripts/import_memory.py <输入文件.jsonl> --backend chromadb --batch-size 30
 """
 
-import json
-import sys
-import os
 import argparse
 import asyncio
+import json
+import os
 import sqlite3
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from utils.infra.logger import logger
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +75,7 @@ def _iso_week() -> str:
     return f"{iso[0]}-W{iso[1]:02d}"
 
 
-def _log_path(log_dir: Path, week_key: Optional[str] = None) -> Path:
+def _log_path(log_dir: Path, week_key: str | None = None) -> Path:
     log_dir.mkdir(parents=True, exist_ok=True)
     return log_dir / f"{week_key or _iso_week()}.jsonl"
 
@@ -98,7 +96,7 @@ def _guess_importance(content: str, role: str) -> float:
 
 def _write_to_file_backend(conn: sqlite3.Connection, conversation_id: str, role: str, content: str,
                             user_id: str = "", user_name: str = "", msg_type: str = "message",
-                            timestamp: Optional[float] = None):
+                            timestamp: float | None = None):
     if timestamp is None:
         timestamp = time.time()
     record = {
@@ -135,7 +133,7 @@ def _write_to_file_backend(conn: sqlite3.Connection, conversation_id: str, role:
 
 async def _write_to_chromadb(service, conversation_id: str, role: str, content: str,
                               user_id: str = "", user_name: str = "", msg_type: str = "message",
-                              timestamp: Optional[float] = None):
+                              timestamp: float | None = None):
     if timestamp is None:
         timestamp = time.time()
     importance = _guess_importance(content, role)
@@ -158,7 +156,7 @@ async def _write_to_chromadb(service, conversation_id: str, role: str, content: 
 
 def load_export_file(file_path: str) -> list:
     sessions = []
-    with open(file_path, "r", encoding="utf-8") as f:
+    with open(file_path, encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -171,7 +169,7 @@ def load_export_file(file_path: str) -> list:
 
             if "_meta" in obj:
                 if obj["_meta"].get("type") == "entity_graph":
-                    print(f"📦 跳过实体图谱元数据行（导入时不处理实体关系）")
+                    print("📦 跳过实体图谱元数据行（导入时不处理实体关系）")
                 continue
 
             if "messages" in obj:

@@ -14,15 +14,14 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.tools.fetch_url import FetchUrlTool, _CloudflareBlockError, HAS_CURL_CFFI
-
+from core.tools.fetch_url import FetchUrlTool
 
 SAMPLE_HTML = """<!DOCTYPE html>
 <html><head><title>Test</title></head><body><h1>OK</h1></body></html>"""

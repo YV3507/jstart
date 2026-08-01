@@ -1,7 +1,7 @@
 # ADR-0016: LLM 交互架构
 
 - **Date**: 2026-07-14
-- **Last reviewed**: 2026-07-14（§一、三、六、七经代码验证修订）
+- **Last reviewed**: 2026-07-28（§一工具计数更新）
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
@@ -52,7 +52,7 @@ use_agent = cfg.enable_agent and cfg.enable_agent_routing
 #### Agent 模式（use_agent=True）
 
 - **行为**：启用 `AgentService.run()` → `_run_loop()`，循环调用工具直到 LLM 生成最终回复
-- **工具注册**：`_tool_registry` 中注册了 **8 个内置工具**（通过 `ToolRegistry` 管理），另有 `AdjustEffortTool` 在 `_run_loop()` 中动态注入。工具启用按 `ToolConfig` 的 `enable_*` 配置逐工具过滤（注：`GetGroupMsgHistoryTool` 和 `GetFriendMsgHistoryTool` 无独立配置开关，默认始终启用）
+- **工具注册**：`_tool_registry` 中注册了 **9 个内置工具**（通过 `ToolRegistry` 管理），另有 `AdjustEffortTool` 在 `_run_loop()` 中动态注入。工具启用按 `ToolConfig` 的 `enable_*` 配置逐工具过滤（注：`GetGroupMsgHistoryTool` 和 `GetFriendMsgHistoryTool` 无独立配置开关，默认始终启用）
 - **模型选择**：每个 effort 级别**可独立配置模型**（通过 `effort_utils.get_effort_config()` 读取 `effort_low_model` / `effort_medium_model` / `effort_high_model`），而非统一使用主对话模型
 - **中间状态保护**（详见 ADR-0012）：
   1. Agent 循环仅操作本地历史副本，不写入全局上下文
@@ -241,7 +241,7 @@ flowchart TD
 
 ## Related
 
-- `core/services/llm.py` — OpenAIService 实现
+- `core/services/llm.py` — OpenAIService 实现、`_direct_reply()`
 - `core/services/agent.py` — AgentService 实现（`_run_loop`、`_tool_registry`）
 - `pipeline/steps/routing.py` — 自适应路由步骤
 - `pipeline/steps/reply_generation.py` — 回复生成模式选择
@@ -259,3 +259,4 @@ flowchart TD
 | Date | Change |
 |------|--------|
 | 2026-07-14 | 初始采纳 |
+| 2026-07-28 | 工具计数 8→9（新增 SkillExecutionTool），ADR 合规性复核通过 |

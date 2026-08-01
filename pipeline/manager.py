@@ -12,20 +12,76 @@
 
 import asyncio
 import time
-from typing import Dict, List, Any, Optional, Union
 from collections import OrderedDict
+from typing import Any
 
 from base.service_registry import Services
 from core.config_view import ContextManagerConfig
-from utils.infra.logger import logger
 from utils.infra.cache_registry import register_cache_cleaner
-from utils.state.conversation_store import get_context, get_lock as _get_global_lock
+from utils.infra.logger import logger
+from utils.state.conversation_store import get_context
+from utils.state.conversation_store import get_lock as _get_global_lock
 
 # ==================== 全局上下文存储（指向统一状态容器） ====================
 conversation_context = get_context()
 context_lock = _get_global_lock()
 
 _summary_semaphore: asyncio.Semaphore | None = None
+
+# ── 后台任务追踪 ──────────────────────────────────────────────
+# 防止 asyncio.create_task 创建的 fire-and-forget 任务被 GC 回收
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _track_background_task(task: asyncio.Task) -> None:
+    """追踪后台任务引用，防止 GC 回收，任务完成时自动清理引用。"""
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+class _LruLockPool:
+    """LRU 淘汰的异步锁池，用于 per-conversation 锁管理。
+
+    惰性创建 asyncio.Lock，超过上限时淘汰最久未使用的锁。
+    不同 key 互不竞争，适合会话级别的锁隔离。
+
+    Args:
+        max_size: 锁池最大容量，超过时淘汰最久未使用的锁
+    """
+
+    def __init__(self, max_size: int = 2000):
+        self._max_size = max_size
+        # 无参 OrderedDict() 构造在运行时合法；
+        # basedpyright 对 collections.OrderedDict 存根误报"需要 1 个位置参数"，
+        # 用类型忽略注释压制（dict 无 move_to_end/popitem(last=False) 语义，不可替代）。
+        self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()  # type: ignore[call-arg]
+
+    def get(self, key: str) -> asyncio.Lock:
+        """获取或惰性创建指定 key 的锁。"""
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            if len(self._locks) >= self._max_size:
+                self._evict_idle()
+            self._locks[key] = lock
+        else:
+            self._locks.move_to_end(key)
+        return lock
+
+    def _evict_idle(self) -> None:
+        """淘汰最久未使用且未被持有的锁；若全部被持有则不淘汰（池可临时扩容）。"""
+        for _ in range(len(self._locks)):
+            key, lock = self._locks.popitem(last=False)
+            if not lock.locked():
+                # 找到空闲锁，完成淘汰
+                return
+            # 正被持有的锁不能淘汰（否则同一会话的两个协程会同时进入临界区），
+            # 放回队尾后继续检查更早的锁
+            self._locks[key] = lock
+
+    def clear(self) -> None:
+        """清空锁池（热重载/缓存清理时调用，释放陈旧锁对象）。"""
+        self._locks.clear()
 
 
 def _get_summary_semaphore() -> asyncio.Semaphore:
@@ -53,7 +109,17 @@ def _prune_conversations():
 
 
 def _clear_conversation_context():
-    """清理短期上下文缓存"""
+    """清理短期上下文缓存
+
+    cache cleaner 为同步契约（clear_all_caches 同步调用），无法直接 await 全局锁。
+    dict.clear() 在 CPython 单线程事件循环中是原子操作（无 yield 点），
+    且所有读写路径均通过锁 + 二次确认防御（见 update_context / get_context_messages），
+    因此直接 clear 是安全的。
+
+    注意：不清理两个 per-conversation 锁池——正在等待/持有旧锁对象的协程
+    （如后台摘要任务）与新协程会拿到不同锁对象，同一会话可并发进入临界区。
+    锁池自身为 LRU 上限 2000，内存有界，无需在此清理。
+    """
     old_count = len(conversation_context)
     conversation_context.clear()
     logger.debug(f"已清理短期上下文缓存，清除了 {old_count} 个会话")
@@ -62,7 +128,7 @@ def _clear_conversation_context():
 register_cache_cleaner(_clear_conversation_context)
 
 
-def get_conversation_id(user_id: Union[int, str], group_id: Optional[Union[int, str]] = None) -> str:
+def get_conversation_id(user_id: int | str, group_id: int | str | None = None) -> str:
     """根据用户 ID 和可选的群组 ID 生成唯一会话 ID。
 
     Args:
@@ -79,8 +145,8 @@ def get_conversation_id(user_id: Union[int, str], group_id: Optional[Union[int, 
 
 async def get_context_messages(
     conversation_id: str,
-    cfg: Optional[ContextManagerConfig] = None,
-) -> List[Dict[str, Any]]:
+    cfg: ContextManagerConfig | None = None,
+) -> list[dict[str, Any]]:
     """获取短期上下文消息列表（已按最大轮数截断）"""
     if cfg is None:
         cfg = ContextManagerConfig.from_global()
@@ -97,13 +163,17 @@ async def get_context_messages(
             return []
 
     # Phase 2: Per-conversation 锁读取消息列表（不同会话不竞争）
-    lock = _get_context_lock(conversation_id)
+    lock = _context_lock_pool.get(conversation_id)
     async with lock:
         # 二次确认：Phase 1 与 Phase 2 之间可能被 clear_conversation_context 删除
         if conversation_id not in conversation_context:
             return []
         context = conversation_context[conversation_id]
-        return context["messages"][-2 * cfg.context_max_turns :]
+        max_msgs = 2 * cfg.context_max_turns
+        if max_msgs <= 0:
+            # context_max_turns=0：不返回任何历史（-0 切片会误返回全部消息）
+            return []
+        return context["messages"][-max_msgs:]
 
 
 def _truncate_content(content: str, max_len: int = 200) -> str:
@@ -140,8 +210,8 @@ async def update_context(
     conversation_id: str,
     role: str,
     content: str,
-    user_name: Optional[str] = None,
-    cfg: Optional[ContextManagerConfig] = None,
+    user_name: str | None = None,
+    cfg: ContextManagerConfig | None = None,
 ) -> None:
     """
     更新短期上下文，若消息过长则后台生成摘要替换原文。
@@ -171,7 +241,7 @@ async def update_context(
             _prune_conversations()
 
     # ── Phase 2: Per-conversation 锁 — 实际读写 ──
-    lock = _get_context_lock(conversation_id)
+    lock = _context_lock_pool.get(conversation_id)
     async with lock:
         # 二次确认：Phase 1 与 Phase 2 之间可能被 clear_conversation_context 删除
         if conversation_id not in conversation_context:
@@ -195,7 +265,7 @@ async def update_context(
                     async with _get_summary_semaphore():
                         summary = await _summarize_content(content, cfg)
                     # 使用 per-conversation 锁而非全局锁，避免与其他会话竞争
-                    bg_lock = _get_context_lock(conversation_id)
+                    bg_lock = _context_lock_pool.get(conversation_id)
                     async with bg_lock:
                         if conversation_id not in conversation_context:
                             logger.debug(
@@ -211,27 +281,39 @@ async def update_context(
                 except Exception as e:
                     logger.error(f"后台摘要任务异常: {e}")
 
-            asyncio.create_task(summarize_and_replace())
+            _track_background_task(asyncio.create_task(summarize_and_replace()))
         else:
             conversation_context[conversation_id]["messages"].append(msg)
             conversation_context[conversation_id]["last_time"] = current_time
 
         max_msgs = 2 * cfg.context_max_turns
-        if len(conversation_context[conversation_id]["messages"]) > max_msgs:
-            evicted = conversation_context[conversation_id]["messages"][:-max_msgs]
-            conversation_context[conversation_id]["messages"] = conversation_context[
-                conversation_id
-            ]["messages"][-max_msgs:]
+        msgs = conversation_context[conversation_id]["messages"]
+        if max_msgs <= 0:
+            # context_max_turns=0：不保留任何历史（-0 切片会误保留全部消息）
+            evicted = msgs
+            conversation_context[conversation_id]["messages"] = []
+        elif len(msgs) > max_msgs:
+            evicted = msgs[:-max_msgs]
+            conversation_context[conversation_id]["messages"] = msgs[-max_msgs:]
+        else:
+            evicted = []
 
-            if evicted and Services.memory() is not None:
+        if evicted:
+            # 消息被截断后重置安全扫描计数，避免 scan_count 超过实际消息数
+            # 导致 security.is_context_safe 的间隔判断永远不成立（永久跳过扫描）
+            conversation_context[conversation_id]["scan_count"] = 0
+
+            if Services.memory() is not None:
                 important_evicted = [m for m in evicted if _is_hot_migratable(m)]
                 if important_evicted:
-                    asyncio.create_task(
-                        _migrate_to_long_term(conversation_id, important_evicted)
+                    _track_background_task(
+                        asyncio.create_task(
+                            _migrate_to_long_term(conversation_id, important_evicted)
+                        )
                     )
 
 
-def _is_hot_migratable(msg: dict, cfg: Optional[ContextManagerConfig] = None) -> bool:
+def _is_hot_migratable(msg: dict, cfg: ContextManagerConfig | None = None) -> bool:
     """判断消息是否值得热迁移到长期记忆。
 
     评分制筛选策略，综合多维度评估消息的信息密度：
@@ -312,7 +394,7 @@ async def clear_conversation_context(conversation_id: str) -> bool:
     # 始终先全局锁 → 后 per-conversation 锁（与 update_context / get_context_messages 一致，防死锁）
     async with context_lock:
         if conversation_id in conversation_context:
-            lock = _get_context_lock(conversation_id)
+            lock = _context_lock_pool.get(conversation_id)
             async with lock:
                 # 二次确认：获取 per-conversation 锁期间可能已被其他路径删除
                 if conversation_id in conversation_context:
@@ -373,11 +455,11 @@ async def get_compressed_session(conversation_id: str) -> list:
         return list(ctx.get("compressed_session", []))
 
 
-async def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
+async def get_agent_history(conversation_id: str) -> list[dict[str, Any]]:
     """
     获取会话的 Agent 消息历史（不含 system prompt）。
 
-    在 _get_history_lock（per-conversation 锁）保护下读取，
+    在 _history_lock_pool.get()（per-conversation 锁）保护下读取，
     与 commit_agent_history() 的写路径使用同一锁，实现双向锁保护。
 
     使用 per-conversation 锁而非全局 context_lock 的原因：
@@ -393,7 +475,7 @@ async def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
     Returns:
         Agent 历史消息列表
     """
-    async with _get_history_lock(conversation_id):
+    async with _history_lock_pool.get(conversation_id):
         ctx = conversation_context.get(conversation_id)
         if ctx is None:
             return []
@@ -401,7 +483,7 @@ async def get_agent_history(conversation_id: str) -> List[Dict[str, Any]]:
         return list(ctx.get("agent_history", []))
 
 
-async def set_agent_history(conversation_id: str, messages: List[Dict[str, Any]]) -> None:
+async def set_agent_history(conversation_id: str, messages: list[dict[str, Any]]) -> None:
     """
     保存会话的 Agent 消息历史。
 
@@ -445,59 +527,24 @@ async def set_agent_history(conversation_id: str, messages: List[Dict[str, Any]]
             conversation_context[conversation_id]["agent_history"] = history
 
 
-# ── Per-Conversation Agent History Lock ────────────────────────────
+# ── Per-Conversation Lock Pools ────────────────────────────────────
 #
-# 为每个会话独立持有 asyncio.Lock，保护 commit_agent_history 的
-# read-append-write 操作不被同一会话的并发 Agent 完成事件破坏。
-# 锁粒度：会话级（不同会话不竞争），持有时间：仅 dict 读写（无 IO）。
-
-_HISTORY_LOCK_MAX = 2000
-_history_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
-
-
-def _get_history_lock(conversation_id: str) -> asyncio.Lock:
-    """惰性创建 per-conversation 锁，超过上限时 LRU 淘汰。"""
-    lock = _history_locks.get(conversation_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        if len(_history_locks) >= _HISTORY_LOCK_MAX:
-            _history_locks.popitem(last=False)  # 移除最久未使用的锁
-        _history_locks[conversation_id] = lock
-    else:
-        _history_locks.move_to_end(conversation_id)
-    return lock
-
-
-# ── Per-Conversation Context Lock ──────────────────────────────────
+# 使用 _LruLockPool 管理两类 per-conversation 锁：
+#   _context_lock_pool : 保护 update_context / get_context_messages / clear_conversation_context
+#   _history_lock_pool  : 保护 commit_agent_history / get_agent_history
 #
-# 保护 update_context / get_context_messages / clear_conversation_context
-# 中单个会话上下文的读写不被同一会话的并发操作破坏。
-# 与 _history_locks 独立，避免 agent_history 操作与上下文操作竞争同一把锁。
+# 两者独立，避免 agent_history 操作与上下文操作竞争同一把锁。
 #
 # 锁获取顺序（所有路径一致，防死锁）：
-#   始终先全局锁 (context_lock) → 后 per-conversation 锁 (_get_context_lock)
+#   始终先全局锁 (context_lock) → 后 per-conversation 锁
 #   clear_conversation_context 在全局锁内部嵌套获取 per-conversation 锁。
-#   update_context / get_context_messages 在全局锁释放后再获取 per-conversation 锁，
-#   但全局锁期间已保证 entry 存在，per-conversation 期间只需二次确认。
+#   update_context / get_context_messages 在全局锁释放后再获取 per-conversation 锁。
 
-_CONTEXT_LOCK_MAX = 2000
-_context_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
-
-
-def _get_context_lock(conversation_id: str) -> asyncio.Lock:
-    """惰性创建 per-conversation 上下文锁，超过上限时 LRU 淘汰。"""
-    lock = _context_locks.get(conversation_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        if len(_context_locks) >= _CONTEXT_LOCK_MAX:
-            _context_locks.popitem(last=False)
-        _context_locks[conversation_id] = lock
-    else:
-        _context_locks.move_to_end(conversation_id)
-    return lock
+_context_lock_pool = _LruLockPool(max_size=2000)
+_history_lock_pool = _LruLockPool(max_size=2000)
 
 
-async def commit_agent_history(conversation_id: str, pending_messages: List[Dict[str, Any]]) -> bool:
+async def commit_agent_history(conversation_id: str, pending_messages: list[dict[str, Any]]) -> bool:
     """
     延迟提交 Agent 本轮对话历史。
 
@@ -532,7 +579,7 @@ async def commit_agent_history(conversation_id: str, pending_messages: List[Dict
         return True
 
     max_msgs = _get_agent_history_max_msgs()
-    async with _get_history_lock(conversation_id):
+    async with _history_lock_pool.get(conversation_id):
         # 使用 .get() 而非下标：clear_conversation_context 可能在 in 检查后删除 entry
         ctx = conversation_context.get(conversation_id)
         if ctx is None:
@@ -549,16 +596,28 @@ async def commit_agent_history(conversation_id: str, pending_messages: List[Dict
         return True
 
 
+def _get_context_lock(conv_id: str) -> asyncio.Lock:
+    """返回指定会话的上下文锁（用于测试）"""
+    return _context_lock_pool.get(conv_id)
+
+
+def _get_history_lock(conv_id: str) -> asyncio.Lock:
+    """返回指定会话的 Agent 历史锁（用于测试和 security 模块）"""
+    return _history_lock_pool.get(conv_id)
+
+
 __all__ = [
-    "conversation_context",
-    "context_lock",
-    "get_conversation_id",
-    "get_context_messages",
-    "update_context",
-    "clear_conversation_context",
     "clear_compressed_session",
+    "clear_conversation_context",
+    "commit_agent_history",
+    "context_lock",
+    "conversation_context",
     "get_agent_history",
     "get_compressed_session",
+    "get_context_messages",
+    "get_conversation_id",
     "set_agent_history",
-    "commit_agent_history",
+    "update_context",
+    "_get_context_lock",
+    "_get_history_lock",
 ]

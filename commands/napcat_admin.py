@@ -11,17 +11,18 @@ NapCat 扩展管理员命令。
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Awaitable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from nonebot.exception import FinishedException
 
-from utils.infra.logger import logger
 from utils.infra.decorators import check_admin
 from utils.infra.errors import is_api_error
+from utils.infra.logger import logger
 
 if TYPE_CHECKING:
-    from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent
 
 
 async def handle_emoji_like(
@@ -111,11 +112,19 @@ async def handle_emoji_like(
                           "  或回复目标消息后发送 /贴表情 + 表情")
         return
 
+    # NapCat set_msg_emoji_like 要求 emoji_id 为 int；消息段 data 中的 id 是 str
+    try:
+        emoji_id_int = int(emoji_id)
+        message_id_int = int(message_id)
+    except (ValueError, TypeError):
+        await finish_func("消息ID或表情ID无效，请输入数字")
+        return
+
     try:
         result = await adapter.call_api(
             "set_msg_emoji_like",
-            message_id=int(message_id),
-            emoji_id=emoji_id,
+            message_id=message_id_int,
+            emoji_id=emoji_id_int,
         )
         if is_api_error(result):
             await finish_func(f"贴表情失败：{result}")
@@ -126,7 +135,7 @@ async def handle_emoji_like(
         raise
     except Exception as e:
         logger.error(f"set_msg_emoji_like 失败: {e}")
-        await finish_func(f"贴表情失败：当前协议不支持此功能")
+        await finish_func("贴表情失败：当前协议不支持此功能")
 
 
 async def handle_group_sign(

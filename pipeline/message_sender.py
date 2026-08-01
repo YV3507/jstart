@@ -12,19 +12,25 @@
   - MessageSender：通用编排器（段解析、转发决策、meme 计数）
 """
 
-import random
-from pathlib import Path
-from typing import Optional, Callable, Awaitable, TYPE_CHECKING, Union, Any, List, Tuple
 import asyncio
+import random
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional
 
 from core.config_view import ContextConfig
-from utils.infra.logger import logger
 from utils.infra.errors import RateLimitExceeded
-from utils.text.text_utils import log_sent_message
-from utils.text.meme_utils import split_meme_segments, resolve_meme_tag, get_container_path
-from utils.text.mermaid_renderer import get_mermaid_image_path, _MERMAID_TAG_RE
+from utils.infra.logger import logger
+from utils.text.meme_utils import (
+    get_container_path,
+    resolve_meme_tag,
+    split_meme_segments,
+)
+from utils.text.mermaid_renderer import _MERMAID_TAG_RE, get_mermaid_image_path
 from utils.throttle.throttle import wait_for_send_capacity
+
+from utils.text.text_utils import log_sent_message
 
 if TYPE_CHECKING:
     from base.bot_protocol import BotProtocol
@@ -53,7 +59,7 @@ def _merge_consecutive_text_segments(resolved: list) -> list:
     return merged
 
 
-def _chunk_text(text: str, max_length: int) -> List[str]:
+def _chunk_text(text: str, max_length: int) -> list[str]:
     """将长文本按最大长度切分。"""
     if len(text) <= max_length:
         return [text]
@@ -101,13 +107,16 @@ class _BaseSendStrategy(ABC):
     # ── 段发送（子类实现） ──────────────────────────────────────
 
     @abstractmethod
-    async def _do_send_segment(self, seg: dict, is_first: bool, send_func: Optional[SendFunc] = None) -> None:
+    async def _do_send_segment(self, seg: dict, is_first: bool, send_func: SendFunc | None = None) -> bool:
         """
         发送一个解析后的段。
 
         子类需处理 text / image / mface / face 四种类型，
         并按平台 API 构造对应的消息对象发送。
         错误处理（含重试）由子类自行决定。
+
+        Returns:
+            True 发送成功；False 重试后仍失败。
         """
         ...
 
@@ -126,9 +135,9 @@ class _BaseSendStrategy(ABC):
     # ── 分段发送模板方法 ──────────────────────────────────────
 
     async def send_segments(
-        self, resolved: list, send_func: Optional[SendFunc], is_parallel: bool,
+        self, resolved: list, send_func: SendFunc | None, is_parallel: bool,
         original_reply: str = "",
-    ) -> None:
+    ) -> bool:
         """
         将解析后的段逐条发送（含段间退避）。
 
@@ -136,39 +145,51 @@ class _BaseSendStrategy(ABC):
           1. 合并连续文本段
           2. 遍历段，段间随机休眠 0.5~3s
           3. 委托 _do_send_segment 发送每个段
+
+        Returns:
+            True 全部段发送成功；False 存在段重试后仍失败。
         """
         if not resolved:
             logger.warning("send_segments: 解析后无有效段，无内容可发送")
-            return
+            return False
         merged = _merge_consecutive_text_segments(resolved)
+        all_ok = True
         for idx, seg in enumerate(merged):
             if idx > 0:
                 await asyncio.sleep(random.uniform(0.5, 3.0))
             is_first = (idx == 0 and is_parallel)
             try:
-                await self._do_send_segment(seg, is_first, send_func)
+                ok = await self._do_send_segment(seg, is_first, send_func)
+                if not ok:
+                    all_ok = False
             except Exception:
+                all_ok = False
                 logger.exception(f"发送段失败 (type={seg.get('type')})")
+        return all_ok
 
     # ── 合并转发模板方法 ──────────────────────────────────────
 
     async def send_as_forward(
-        self, resolved: list, send_func: Optional[SendFunc], is_parallel: bool,
-    ) -> None:
+        self, resolved: list, send_func: SendFunc | None, is_parallel: bool,
+    ) -> bool:
         """
         尝试合并转发，失败时降级为分段发送。
 
         模板方法：
           1. 委托 _do_send_forward 尝试合并转发
           2. 返回 False 或抛异常时降级为分段发送
+
+        Returns:
+            True 发送成功（合并转发或降级分段全部成功）；False 全部失败。
         """
         try:
             success = await self._do_send_forward(resolved, is_parallel)
             if not success:
-                await self.send_segments(resolved, send_func, is_parallel)
+                return await self.send_segments(resolved, send_func, is_parallel)
+            return True
         except Exception:
             logger.warning("合并转发失败，降级为分段发送")
-            await self.send_segments(resolved, send_func, is_parallel)
+            return await self.send_segments(resolved, send_func, is_parallel)
 
 
 # ════════════════════════════════════════════════════════════
@@ -180,7 +201,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 
     def __init__(
         self, bot_adapter: "BotProtocol", is_group: bool,
-        group_id: Optional[int], user_id: int, message_id: int,
+        group_id: int | None, user_id: int, message_id: int,
         bot_nickname: str,
     ):
         self._bot_adapter = bot_adapter
@@ -216,7 +237,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 
     async def _send_with_retry(
         self, msg: "OutgoingMessage", seg_desc: str, is_first: bool,
-    ) -> None:
+    ) -> bool:
         """发送消息段，失败时最多重试 2 次（指数退避）。
 
         两层保护：
@@ -228,6 +249,9 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
           长退避 15s → 30s，等 QQ 限流窗口恢复
         - 网络级异常（超时/断连等）：
           短退避 2s → 4s，瞬态错误恢复快
+
+        Returns:
+            True 发送成功；False 重试 3 次后仍失败。
         """
         last_exception = None
         for attempt in range(3):
@@ -240,7 +264,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                     reply_to=self._message_id if is_first else None,
                 )
                 if result is not None:
-                    return
+                    return True
                 # result 为 None: 适配器层吞了异常但未发出
                 # 已知 OneBot 适配器日志显示为 retcode=1200（QQ 频率限制）
                 raise RateLimitExceeded(
@@ -267,8 +291,9 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                     )
                     await asyncio.sleep(wait)
         logger.error(f"发送段失败（已重试3次）(type={seg_desc}): {last_exception}")
+        return False
 
-    async def _do_send_segment(self, seg: dict, is_first: bool, send_func: Optional[SendFunc] = None) -> None:
+    async def _do_send_segment(self, seg: dict, is_first: bool, send_func: SendFunc | None = None) -> bool:
         from base.message import OutgoingMessage, OutgoingSegment
 
         seg_type = seg["type"]
@@ -279,17 +304,17 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                 segments.append(OutgoingSegment.at(str(self._user_id)))
                 segments.append(OutgoingSegment.text(" "))
             segments.append(OutgoingSegment.text(seg["content"]))
-            await self._send_with_retry(
+            return await self._send_with_retry(
                 OutgoingMessage(segments=segments), seg_desc, is_first,
             )
         elif seg_type == "image":
             seg_desc = f"image:{seg.get('content', '')[:30]}"
-            await self._send_with_retry(
+            return await self._send_with_retry(
                 OutgoingMessage.image(seg["content"]), seg_desc, is_first,
             )
         elif seg_type == "mface":
             seg_desc = f"mface:{seg.get('summary', '')}"
-            await self._send_with_retry(
+            return await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.mface(
                     emoji_package_id=seg.get("emoji_package_id", ""),
                     emoji_id=seg.get("emoji_id", ""),
@@ -300,10 +325,11 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             )
         elif seg_type == "face":
             seg_desc = f"face:{seg.get('id', '')}"
-            await self._send_with_retry(
+            return await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.face(seg["id"])]),
                 seg_desc, is_first,
             )
+        return True
 
     async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
         from base.bot_protocol import ForwardNode
@@ -356,9 +382,15 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
         if not forward_nodes or len(forward_nodes) > MAX_FORWARD_NODES:
             return False
 
-        await self._bot_adapter.send_forward(
+        result = await self._bot_adapter.send_forward(
             self._target, forward_nodes, is_group=self._is_group,
         )
+        # 适配器契约：成功返回消息 ID，失败返回 None。
+        # 忽略返回值会把"用户没收到回复"当作成功，导致既不降级也不记录，
+        # 上层还会据此提交长期记忆（语义不一致）。
+        if result is None or result is False:
+            logger.warning("合并转发发送失败（适配器未返回消息 ID），降级为分段发送")
+            return False
         return True
 
 
@@ -366,7 +398,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 # Mermaid 缓存文件磁盘恢复
 # ════════════════════════════════════════════════════════════
 
-_MERMAID_CACHE_DIR: Optional[Path] = None
+_MERMAID_CACHE_DIR: Path | None = None
 
 
 def _get_mermaid_cache_dir() -> Path:
@@ -378,7 +410,7 @@ def _get_mermaid_cache_dir() -> Path:
     return _MERMAID_CACHE_DIR
 
 
-def _find_mermaid_cache_file(uuid: str) -> Optional[Path]:
+def _find_mermaid_cache_file(uuid: str) -> Path | None:
     """当内存 _cache 未命中时，尝试从磁盘扫描恢复缓存的 PNG 文件。"""
     cache_dir = _get_mermaid_cache_dir()
     png_path = cache_dir / f"{uuid}.png"
@@ -404,11 +436,12 @@ class MessageSender:
     """
 
     def __init__(
-        self, is_group: bool = False, group_id: Optional[int] = None, user_id: int = 0,
+        self, is_group: bool = False, group_id: int | None = None, user_id: int = 0,
         message_id: int = 0, bot_nickname: str = "",
         bot_adapter: Optional["BotProtocol"] = None,
     ):
-        assert bot_adapter is not None
+        if bot_adapter is None:
+            raise ValueError("bot_adapter is required for MessageSender")
         self._strategy = _ProtocolSendStrategy(
             bot_adapter=bot_adapter, is_group=is_group,
             group_id=group_id, user_id=user_id,
@@ -418,7 +451,7 @@ class MessageSender:
     @classmethod
     def from_base(
         cls, target_id: str, is_group: bool, nickname: str,
-        bot_adapter: "BotProtocol", message_id: Optional[int] = None,
+        bot_adapter: "BotProtocol", message_id: int | None = None,
     ) -> "MessageSender":
         """从协议前置模式参数构造 MessageSender。"""
         return cls(
@@ -433,10 +466,10 @@ class MessageSender:
     async def send_reply(
         self,
         reply: str,
-        send_func: Optional[SendFunc] = None,
+        send_func: SendFunc | None = None,
         current_active: int = 1,
-        meme_service: Optional[Any] = None,
-    ) -> None:
+        meme_service: Any | None = None,
+    ) -> bool:
         """
         发送 LLM 回复。
 
@@ -446,22 +479,28 @@ class MessageSender:
           2. 解析每个标签为实际内容（图片/表情/文本）
           3. 根据文本长度决定合并转发或分段发送
           4. 递增使用过的表情包计数
+
+        Returns:
+            True 回复已成功送达用户；False 全部段发送失败（用户未收到回复）。
+            调用方（如 handlers）应据此决定是否提交记忆/Agent 历史，
+            避免"用户没收到回复却已记入长期记忆"的语义不一致。
         """
         # Step 0: 将 [mermaid:UUID] 转为 [表情:mermaid:UUID] 供下游切分
-        reply = _MERMAID_TAG_RE.sub(r'[表情:mermaid:\1]', reply)
+        reply = _MERMAID_TAG_RE.sub(r"[表情:mermaid:\1]", reply)
 
         # 始终按 [表情:XX] 标签切分，使 mermaid 图片标签能被下游识别
         raw_segments = split_meme_segments(reply)
         resolved, meme_paths = await self._resolve_and_filter_segments(raw_segments, meme_service)
 
         if self._should_use_forward(resolved, meme_service):
-            await self._strategy.send_as_forward(resolved, send_func, current_active > 1)
+            sent = await self._strategy.send_as_forward(resolved, send_func, current_active > 1)
         else:
-            await self._strategy.send_segments(resolved, send_func, current_active > 1, reply)
+            sent = await self._strategy.send_segments(resolved, send_func, current_active > 1, reply)
 
         await self._increment_meme_usage(meme_paths, meme_service)
+        return sent
 
-    def _should_use_forward(self, resolved: list, meme_service: Optional[Any]) -> bool:
+    def _should_use_forward(self, resolved: list, meme_service: Any | None) -> bool:
         """判断是否使用合并转发。"""
         cfg = _get_cfg()
         total_text_len = sum(len(s["content"]) for s in resolved if s["type"] == "text")
@@ -470,11 +509,11 @@ class MessageSender:
         return True
 
     async def _resolve_and_filter_segments(
-        self, raw_segments: list, meme_service: Optional[Any],
-    ) -> Tuple[List[dict], List[str]]:
+        self, raw_segments: list, meme_service: Any | None,
+    ) -> tuple[list[dict], list[str]]:
         """将原始段解析为实际内容，过滤无效段。"""
-        resolved: List[dict] = []
-        meme_paths: List[str] = []
+        resolved: list[dict] = []
+        meme_paths: list[str] = []
 
         for seg in raw_segments:
             seg_type = seg.get("type", "text")
@@ -538,7 +577,7 @@ class MessageSender:
 
         return resolved, meme_paths
 
-    async def _increment_meme_usage(self, meme_paths: List[str], meme_service: Optional[Any]) -> None:
+    async def _increment_meme_usage(self, meme_paths: list[str], meme_service: Any | None) -> None:
         """递增使用过的表情包计数。"""
         if not meme_service or not meme_paths:
             return

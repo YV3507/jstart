@@ -15,21 +15,18 @@
     python scripts/export_file_memory.py --dry-run         # 预览，不实际写入
 """
 
-import json
-import sys
-import os
 import argparse
+import json
+import os
 import sqlite3
-import time
+import sys
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config_view import EntryConfig
-from utils.infra.logger import logger
-
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_LOG_DIR = PROJECT_ROOT / "data" / "raw_logs"
@@ -39,7 +36,7 @@ DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 def load_from_raw_logs(log_dir: Path) -> list:
     records = []
     for f in sorted(log_dir.glob("*.jsonl")):
-        with open(f, "r", encoding="utf-8") as fh:
+        with open(f, encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -161,8 +158,7 @@ def export_memory(output_file: str = "file_memory_export.jsonl", with_entities: 
         return
 
     with open(output_file, "w", encoding="utf-8") as f:
-        for line in output_lines:
-            f.write(line + "\n")
+        f.writelines(line + "\n" for line in output_lines)
 
     abs_path = os.path.abspath(output_file)
     print(f"成功导出到 {abs_path}")

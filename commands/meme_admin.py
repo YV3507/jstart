@@ -11,17 +11,18 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Awaitable, Optional
+from typing import TYPE_CHECKING
 
+from base.message import OutgoingMessage
+from utils.infra.decorators import check_admin
 from utils.infra.logger import logger
 from utils.text.meme_utils import get_container_path
-from utils.infra.decorators import check_admin
-from base.message import OutgoingMessage
 
 if TYPE_CHECKING:
-    from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent
     from base.interfaces import MemeService
 
 
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 # ══════════════════════════════════════════════════════════════════
 
 
-def _get_meme_service() -> Optional["MemeService"]:
+def _get_meme_service() -> "MemeService | None":
     """惰性获取 meme 服务。"""
     from base.service_registry import Services
     return Services.meme()
@@ -41,6 +42,15 @@ def _parse_plaintext(event: "MessageEvent") -> tuple[str, list[str]]:
     raw = event.get_plaintext()
     parts = raw.split()
     return raw, parts
+
+
+def _safe_user_id(event: "MessageEvent") -> int | None:
+    """将事件用户 ID 安全转换为 int（兼容 str/int，失败返回 None）。"""
+    try:
+        return int(event.user_id)
+    except (TypeError, ValueError):
+        logger.warning(f"无法解析用户 ID: {event.user_id!r}")
+        return None
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -55,7 +65,11 @@ async def handle_view_tags(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """查看表情包标签。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    user_id = _safe_user_id(event)
+    if user_id is None:
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_admin(user_id, finish_func):
         return
 
     meme_service = _get_meme_service()
@@ -107,7 +121,11 @@ async def handle_update_tags(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """修改表情包标签。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    user_id = _safe_user_id(event)
+    if user_id is None:
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_admin(user_id, finish_func):
         return
 
     meme_service = _get_meme_service()
@@ -150,7 +168,11 @@ async def handle_add_meme(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """添加表情包。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    user_id = _safe_user_id(event)
+    if user_id is None:
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_admin(user_id, finish_func):
         return
 
     meme_service = _get_meme_service()
@@ -183,7 +205,7 @@ async def handle_add_meme(
     meme_id = await meme_service.add_meme_from_url(
         url=img_url,
         source="admin",
-        user_id=int(event.user_id),
+        user_id=user_id,
         tags=tags,
     )
 
@@ -206,7 +228,11 @@ async def handle_list_memes(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """列出表情包。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    user_id = _safe_user_id(event)
+    if user_id is None:
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_admin(user_id, finish_func):
         return
 
     meme_service = _get_meme_service()
@@ -258,7 +284,11 @@ async def handle_delete_meme(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """删除表情包。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    user_id = _safe_user_id(event)
+    if user_id is None:
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_admin(user_id, finish_func):
         return
 
     meme_service = _get_meme_service()
@@ -282,20 +312,11 @@ async def handle_delete_meme(
         await finish_func(f"ID为 {meme_id} 的表情包不存在")
         return
 
-    file_path = info["file_path"]
-    try:
-        if Path(file_path).exists():
-            Path(file_path).unlink()
-    except Exception as e:
-        logger.error(f"删除表情包文件失败 {file_path}: {e}")
-        await finish_func("文件删除失败，请检查权限或手动删除")
-        return
-
-    success = await meme_service.delete_meme(meme_id)
+    # 由服务端事务性处理：先删数据库记录，提交成功后再删文件。
+    # 避免先删文件后数据库删除失败，产生"记录指向缺失文件"的僵尸数据。
+    success = await meme_service.delete_meme(meme_id, delete_file=True)
     if success:
         await finish_func(f"表情包 {meme_id} 已删除")
     else:
-        logger.warning(f"表情包 {meme_id} 文件已删除但数据库删除失败")
-        await finish_func(
-            f"表情包 {meme_id} 文件已删除，但数据库记录删除失败，请联系管理员"
-        )
+        logger.warning(f"表情包 {meme_id} 删除失败（数据库或文件操作失败）")
+        await finish_func(f"表情包 {meme_id} 删除失败，请稍后重试或联系管理员")

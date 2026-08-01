@@ -21,15 +21,17 @@ WebUI 管理面服务 — FastAPI 应用挂载与路径配置。
 
 from pathlib import Path
 from typing import Any, cast
-from fastapi import FastAPI, APIRouter
-from starlette.requests import Request
-from fastapi.staticfiles import StaticFiles
+
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import Request
 
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
+
 from . import get_asgi_app
 
 
@@ -37,10 +39,8 @@ def _get_cfg() -> WebUIConfig:
     return WebUIConfig.from_global()
 
 
-from .api import auth, status, meme, wechat, expression
+from .api import auth, expression, meme, memory, status, test_endpoints, wechat
 from .api import config as config_api
-from .api import test_endpoints
-from .api import memory
 from .api import metrics as metrics_api
 
 # ── 请求体大小限制 ─────────────────────────────────────────────
@@ -70,13 +70,13 @@ async def _http_exception_handler(request: Request[Any], exc: Exception) -> JSON
     - 405 → 伪装为 404（隐藏端点是否存在）
     - 其余 → 对应状态码的泛化消息
     """
-    http_exc = cast(StarletteHTTPException, exc)
+    http_exc = cast("StarletteHTTPException", exc)
     status_code = http_exc.status_code
     if status_code in (401, 403):
         return _generic_response(401)
-    elif status_code == 405:
+    if status_code == 405:
         return _generic_response(404)
-    elif status_code in (404, 429, 500):
+    if status_code in (404, 429, 500):
         return _generic_response(status_code)
     return _generic_response(status_code)
 

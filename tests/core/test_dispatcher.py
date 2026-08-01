@@ -13,14 +13,19 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.dispatcher import EventDispatcher, CommandDef, MessageHandlerDef, NoticeHandlerDef
+from core.dispatcher import (
+    CommandDef,
+    EventDispatcher,
+    MessageHandlerDef,
+    NoticeHandlerDef,
+)
 
 
 class TestEventDispatcher(unittest.TestCase):

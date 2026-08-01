@@ -19,11 +19,11 @@ __init__.py 在构建 CONFIG_PRESETS 时自动将最小化预设的 overrides �
 在 .env 中设置 CONFIG_PRESET=balanced 可在启动时输出预设信息。
 """
 
-from . import minimal as _minimal
 from . import balanced as _balanced
-from . import full as _full
-from . import performance as _performance
 from . import debug as _debug
+from . import full as _full
+from . import minimal as _minimal
+from . import performance as _performance
 
 # 最小化预设作为基底
 _BASE_PRESET = _minimal.PRESET

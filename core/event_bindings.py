@@ -10,30 +10,35 @@ NoneBot 事件绑定层 — 项目中唯一直接导入 nonebot 的地方。
 不产生任何 NoneBot 副作用，可在测试环境中安全导入。
 """
 
+from collections.abc import Awaitable
 from typing import Any
 
-from core.dispatcher import dispatcher
+from nonebot import on_command, on_message, on_notice
+from nonebot.adapters.onebot.v11 import Bot as OneBotBot
+from nonebot.exception import FinishedException
+from nonebot.adapters.onebot.v11 import MessageEvent as OneBotMsgEvent
+from nonebot.adapters.onebot.v11 import NoticeEvent as OneBotNoticeEvent
+from nonebot.adapters.onebot.v11 import PokeNotifyEvent
+
+from adapters.onebot_v11.bot import OneBotBotAdapter
+from adapters.onebot_v11.event import message_event_from_onebot, notice_event_from_onebot
+from adapters.onebot_v11.message import outgoing_to_onebot
 from base.message import OutgoingMessage
+from commands.actions import handle_poke
+from utils.infra.logger import logger
 
 # ══════════════════════════════════════════════════════════════════
 # 导入 handler 函数（纯函数模块，无 nonebot 副作用）
 # ══════════════════════════════════════════════════════════════════
-
 # commands
 from commands.meme_admin import (
-    handle_view_tags,
-    handle_update_tags,
     handle_add_meme,
-    handle_list_memes,
     handle_delete_meme,
+    handle_list_memes,
+    handle_update_tags,
+    handle_view_tags,
 )
 from commands.meme_user import handle_send_meme
-from commands.others_admin import (
-    handle_test,
-    handle_hot_reload,
-    handle_reload_config,
-)
-from commands.actions import handle_poke
 
 # commands — NapCat 管理员
 from commands.napcat_admin import (
@@ -41,6 +46,12 @@ from commands.napcat_admin import (
     handle_group_sign,
     handle_set_online_status,
 )
+from commands.others_admin import (
+    handle_hot_reload,
+    handle_reload_config,
+    handle_test,
+)
+from core.dispatcher import dispatcher
 
 # handlers
 from handlers.collector import handle_collect_meme
@@ -102,7 +113,6 @@ def _make_send_func(matcher: Any) -> Any:
 
     async def send_func(message):
         if isinstance(message, OutgoingMessage):
-            from adapters.onebot_v11.message import outgoing_to_onebot
             onebot_msg = outgoing_to_onebot(message)
             # 只有一个段时，直接发送段让 OneBot 处理更自然
             await matcher.send(onebot_msg)
@@ -111,7 +121,6 @@ def _make_send_func(matcher: Any) -> Any:
 
     async def finish_func(message=""):
         if isinstance(message, OutgoingMessage):
-            from adapters.onebot_v11.message import outgoing_to_onebot
             onebot_msg = outgoing_to_onebot(message)
             await matcher.finish(onebot_msg)
         elif message:
@@ -122,13 +131,27 @@ def _make_send_func(matcher: Any) -> Any:
     return send_func, finish_func
 
 
+async def _safe_dispatch(matcher: Any, tag: str, coro: Awaitable[Any]) -> None:
+    """执行 handler 协程：FinishedException 透传，其余异常记录日志并向用户提示。
+
+    原因：handler 抛异常时 NoneBot 仅写日志，用户无任何反馈（命令静默失败）。
+    捕获后发送提示，避免用户误以为命令未生效；finish() 的 FinishedException
+    是 NoneBot 正常结束信号，必须透传。
+    """
+    try:
+        await coro
+    except FinishedException:
+        raise
+    except Exception as e:
+        logger.error(f"{tag} 处理异常: {type(e).__name__}: {e}", exc_info=True)
+        try:
+            await matcher.send("操作失败，请稍后重试")
+        except Exception:
+            pass
+
+
 def _bind_command(name: str, defn: Any) -> None:
     """将单个命令绑定到 NoneBot on_command。"""
-    from nonebot import on_command
-    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, MessageEvent as OneBotMsgEvent
-    from adapters.onebot_v11.event import message_event_from_onebot
-    from adapters.onebot_v11.bot import OneBotBotAdapter
-
     aliases = set(defn.aliases) if defn.aliases else set()
     cmd = on_command(name, aliases=aliases, priority=defn.priority, block=defn.block)
 
@@ -138,16 +161,11 @@ def _bind_command(name: str, defn: Any) -> None:
     async def _wrapped(bot: OneBotBot, event: OneBotMsgEvent):
         base_event = message_event_from_onebot(event, str(bot.self_id))
         adapter = OneBotBotAdapter(bot)
-        await defn.handler(base_event, adapter, send_func, finish_func)
+        await _safe_dispatch(cmd, f"命令 {name!r}", defn.handler(base_event, adapter, send_func, finish_func))
 
 
 def _bind_message_handler(defn: Any) -> None:
     """将单个消息处理器绑定到 NoneBot on_message。"""
-    from nonebot import on_message
-    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, MessageEvent as OneBotMsgEvent
-    from adapters.onebot_v11.event import message_event_from_onebot
-    from adapters.onebot_v11.bot import OneBotBotAdapter
-
     matcher = on_message(priority=defn.priority, block=defn.block)
     send_func, finish_func = _make_send_func(matcher)
 
@@ -155,24 +173,37 @@ def _bind_message_handler(defn: Any) -> None:
     async def _wrapped(bot: OneBotBot, event: OneBotMsgEvent):
         base_event = message_event_from_onebot(event, str(bot.self_id))
         adapter = OneBotBotAdapter(bot)
-        await defn.handler(base_event, adapter, send_func, finish_func)
+        await _safe_dispatch(matcher, "消息处理器", defn.handler(base_event, adapter, send_func, finish_func))
 
 
 def _bind_notice_handler(defn: Any) -> None:
-    """将单个通知处理器绑定到 NoneBot on_notice。"""
-    from nonebot import on_notice
-    from nonebot.adapters.onebot.v11 import Bot as OneBotBot, PokeNotifyEvent
-    from adapters.onebot_v11.event import notice_event_from_onebot
-    from adapters.onebot_v11.bot import OneBotBotAdapter
+    """将单个通知处理器绑定到 NoneBot on_notice。
 
+    按 defn.notice_type 元数据过滤通知事件，未注册的 notice_type 一律忽略，
+    避免无关通知事件（如群成员变动、文件上传等）误触发处理器。
+    """
     matcher = on_notice()
     send_func, finish_func = _make_send_func(matcher)
+    expected_type = getattr(defn, "notice_type", "") or ""
 
     @matcher.handle()
-    async def _wrapped(event: PokeNotifyEvent, bot: OneBotBot):
-        base_event = notice_event_from_onebot(event, str(bot.self_id))
+    async def _wrapped(event: OneBotNoticeEvent, bot: OneBotBot):
+        if expected_type == "poke":
+            # 戳一戳在 OneBot 协议中为 PokeNotifyEvent；非 poke 通知一律忽略
+            if not isinstance(event, PokeNotifyEvent):
+                return
+            base_event = notice_event_from_onebot(event, str(bot.self_id))
+        else:
+            # 目前 notice_event_from_onebot 仅支持 poke 转换；
+            # 注册其他 notice_type 时事件会被忽略，避免错误标注为 poke
+            if getattr(event, "notice_type", "") != expected_type:
+                return
+            logger.warning(
+                f"暂不支持的通知事件类型，已忽略: notice_type={expected_type!r}"
+            )
+            return
         adapter = OneBotBotAdapter(bot)
-        await defn.handler(base_event, adapter, send_func, finish_func)
+        await _safe_dispatch(matcher, "通知处理器", defn.handler(base_event, adapter, send_func, finish_func))
 
 
 def bind_all() -> None:

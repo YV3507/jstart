@@ -12,21 +12,57 @@ import os
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, List, Dict, Any
+from typing import TYPE_CHECKING, Any
 
 from base.service_registry import Services
 from memory.summary_utils import generate_narrative_summary
 from utils.infra.logger import logger
 
 
+def _extract_json(content: str) -> dict:
+    """从 LLM 输出中提取 JSON 对象。
+
+    兼容常见输出格式：
+      - 纯 JSON：{"entities": [...]}
+      - Markdown 代码块：```json\n{...}\n```
+      - 带语言标记的代码块：```json ... ``` 或 ``` ... ```
+      - 前后夹杂说明文字（取第一个 { 到最后一个 } 之间的内容）
+
+    Raises:
+        json.JSONDecodeError: 无法提取出合法的 JSON 对象
+    """
+    text = content.strip()
+    # 去掉首尾的 ``` 围栏
+    if text.startswith("```"):
+        text = text.strip("`").strip()
+    if text.startswith("json") and not text[4:5].isalnum():
+        text = text[4:].strip()
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise json.JSONDecodeError("JSON 顶层不是对象", text, 0)
+        return data
+    except json.JSONDecodeError:
+        # 退路：截取第一个 { 到最后一个 } 之间的内容再解析
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            data = json.loads(text[start : end + 1])
+            if not isinstance(data, dict):
+                raise json.JSONDecodeError("JSON 顶层不是对象", text, 0)
+            return data
+        raise
+
+
 class FilePersonalityMixin:
     if TYPE_CHECKING:
         _cfg: Any
         _personality_dir: Any
-        _recent_facts: Dict[str, List[str]]
+        _recent_facts: dict[str, list[str]]
+        _facts_lock: Any
         def _get_cfg(self) -> Any: ...
         async def _get_conn(self) -> Any: ...
-    async def _update_personality_file(self, all_records: List[dict], retention_days: int = 90):
+    async def _update_personality_file(self, all_records: list[dict], retention_days: int = 90):
         self._personality_dir.mkdir(parents=True, exist_ok=True)
 
         now = time.time()
@@ -53,7 +89,8 @@ class FilePersonalityMixin:
             user_tmp.write_text(user_facts, encoding="utf-8")
             os.replace(str(user_tmp), str(self._personality_dir / "user_facts.md"))
             recent_count = len(self._recent_facts)
-            self._recent_facts.clear()
+            async with self._facts_lock:
+                self._recent_facts.clear()
             facts_json = self._personality_dir / "recent_facts.json"
             if facts_json.exists():
                 facts_json.unlink()
@@ -69,10 +106,8 @@ class FilePersonalityMixin:
             if uid:
                 stats[conv_id]["user_ids"].add(uid)
             ts = rec.get("timestamp", 0)
-            if ts < stats[conv_id]["time_range"][0]:
-                stats[conv_id]["time_range"][0] = ts
-            if ts > stats[conv_id]["time_range"][1]:
-                stats[conv_id]["time_range"][1] = ts
+            stats[conv_id]["time_range"][0] = min(stats[conv_id]["time_range"][0], ts)
+            stats[conv_id]["time_range"][1] = max(stats[conv_id]["time_range"][1], ts)
 
         max_sample = 20
         sample_messages = []
@@ -136,7 +171,8 @@ class FilePersonalityMixin:
         user_tmp = self._personality_dir / "user_facts.md.tmp"
         user_tmp.write_text(user_facts, encoding="utf-8")
         os.replace(str(user_tmp), str(self._personality_dir / "user_facts.md"))
-        self._recent_facts.clear()
+        async with self._facts_lock:
+            self._recent_facts.clear()
         facts_json = self._personality_dir / "recent_facts.json"
         if facts_json.exists():
             facts_json.unlink()
@@ -151,7 +187,7 @@ class FilePersonalityMixin:
                 users_str = ", ".join(user_names[:5])
                 samples_str = "\n".join(m for m in sample_messages[:10])
                 cfg = self._get_cfg()
-                persona_text = getattr(cfg, 'system_prompt', '') or ''
+                persona_text = getattr(cfg, "system_prompt", "") or ""
                 narrative = await generate_narrative_summary(
                     total=total,
                     conversations=len(stats),
@@ -188,7 +224,7 @@ class FilePersonalityMixin:
             )
             if not content:
                 return
-            data = json.loads(content.strip().strip("`"))
+            data = _extract_json(content)
             conn = await self._get_conn()
             now = time.time()
             for ent in data.get("entities", []):
@@ -254,7 +290,7 @@ class FilePersonalityMixin:
         except Exception as e:
             logger.error(f"实体提取失败: {e}")
 
-    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> List[str]:
+    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
         try:
             conn = await self._get_conn()
             cursor = await conn.execute(
@@ -281,7 +317,7 @@ class FilePersonalityMixin:
             result_lines = []
             for subj, pred, obj, conf in rel_rows:
                 result_lines.append(f"{subj} {pred} {obj}")
-            return result_lines if result_lines else []
+            return result_lines or []
         except Exception as e:
             logger.error(f"实体检索失败: {e}")
             return []

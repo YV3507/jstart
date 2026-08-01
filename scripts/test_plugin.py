@@ -28,11 +28,10 @@ import asyncio
 import importlib
 import importlib.util
 import inspect
-import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 # ── 项目路径 ────────────────────────────────────────────────────
 
@@ -41,7 +40,6 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.plugins.base import AgentPlugin
-
 
 # ═══════════════════════════════════════════════════════════════════
 # 插件加载
@@ -119,7 +117,7 @@ def _import_file(filepath: Path):
     return module
 
 
-def _find_plugin_in_module(module) -> Optional[AgentPlugin]:
+def _find_plugin_in_module(module) -> AgentPlugin | None:
     """在模块中找到第一个 AgentPlugin 实例。"""
     for name in dir(module):
         obj = getattr(module, name)
@@ -139,7 +137,7 @@ def _find_plugin_in_module(module) -> Optional[AgentPlugin]:
 # 模拟输入数据
 # ═══════════════════════════════════════════════════════════════════
 
-def _make_sample_messages(with_history: bool = True) -> List[Dict[str, Any]]:
+def _make_sample_messages(with_history: bool = True) -> list[dict[str, Any]]:
     """构建模拟的消息序列。"""
     msgs = [
         {"role": "system", "content": "你是一个友好的助手。"},
@@ -151,7 +149,7 @@ def _make_sample_messages(with_history: bool = True) -> List[Dict[str, Any]]:
     return msgs
 
 
-def _make_sample_ctx(**extra) -> Dict[str, Any]:
+def _make_sample_ctx(**extra) -> dict[str, Any]:
     """构建模拟的 ctx 上下文。"""
     ctx = {
         "conversation_id": "test_conv",
@@ -173,7 +171,7 @@ class HookResult:
         self.hook_name = hook_name
         self.passed = False
         self.duration: float = 0.0
-        self.error: Optional[str] = None
+        self.error: str | None = None
         self.detail: str = ""
 
 
@@ -330,7 +328,7 @@ async def test_before_output(plugin: AgentPlugin, timeout: float) -> HookResult:
 
 def print_report(
     plugin: AgentPlugin,
-    results: List[HookResult],
+    results: list[HookResult],
     verbose: bool,
 ):
     """打印测试报告。"""
@@ -399,7 +397,7 @@ HOOK_TESTS = {
 }
 
 
-def parse_args(argv: List[str]) -> argparse.Namespace:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Agent 插件行为验证工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -451,7 +449,7 @@ async def main_async(args: argparse.Namespace) -> int:
     hook_names = [args.hook] if args.hook else list(HOOK_TESTS.keys())
 
     # 执行测试
-    results: List[HookResult] = []
+    results: list[HookResult] = []
     for hook_name in hook_names:
         test_func = HOOK_TESTS[hook_name]
         result = await test_func(plugin, args.timeout)

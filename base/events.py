@@ -25,9 +25,8 @@
 """
 
 from dataclasses import dataclass, field
-from typing import Optional, List
 
-from .message import IncomingMessage, IncomingSegment, UserId, GroupId, MessageId
+from .message import GroupId, IncomingMessage, MessageId, UserId
 
 
 @dataclass
@@ -53,7 +52,7 @@ class MessageEvent:
     self_id: UserId
     is_group: bool
     message: IncomingMessage = field(default_factory=IncomingMessage)
-    group_id: Optional[GroupId] = None
+    group_id: GroupId | None = None
     raw_text: str = ""
     user_name: str = ""
     extra: dict = field(default_factory=dict)
@@ -96,6 +95,6 @@ class NoticeEvent:
     notice_type: str
     user_id: UserId
     self_id: UserId
-    group_id: Optional[GroupId] = None
-    target_id: Optional[UserId] = None
+    group_id: GroupId | None = None
+    target_id: UserId | None = None
     extra: dict = field(default_factory=dict)

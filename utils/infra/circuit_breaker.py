@@ -18,13 +18,14 @@
         ...
 """
 
-import time
 import asyncio
 import functools
-from enum import Enum
+import time
 from collections import deque
-from utils.infra.logger import logger
+from enum import Enum
+
 from utils.infra.cache_registry import register_cache_cleaner
+from utils.infra.logger import logger
 
 
 class State(Enum):
@@ -55,6 +56,13 @@ class CircuitBreaker:
         self._opened_at = 0.0
         self._total_failures = 0
         self._total_successes = 0
+        # 半开探测是否在进行中：HALF_OPEN 仅放行一个探测调用，
+        # 其余并发请求在探测结果明确前继续快速失败，避免探测风暴。
+        self._probe_in_flight = False
+        # 探测开始时间与超时：防止探测调用无超时兜底永久挂起，
+        # 导致 _probe_in_flight 恒为 True、熔断器卡死半开状态。
+        self._probe_started_at: float | None = None
+        self._probe_timeout = max(self.cooldown, 60.0)
 
     @property
     def is_open(self) -> bool:
@@ -70,6 +78,18 @@ class CircuitBreaker:
         self._failures.append(now)
         self._total_failures += 1
         self._prune_old_failures()
+        if self.state == State.OPEN:
+            # 已在打开状态：不重复重置 _opened_at，避免无谓延长冷却时间
+            return
+        if self.state == State.HALF_OPEN:
+            # 半开探测失败必须立即重开（不受 threshold/window 约束，
+            # 否则当 cooldown >= window 时旧失败已过期，探测失败无法再次触发打开）
+            self.state = State.OPEN
+            self._opened_at = now
+            self._probe_in_flight = False
+            self._probe_started_at = None
+            logger.warning(f"[{self.name}] 熔断器重新打开 — 半开探测失败")
+            return
         if len(self._failures) >= self.threshold:
             self.state = State.OPEN
             self._opened_at = now
@@ -83,6 +103,8 @@ class CircuitBreaker:
         if self.state == State.HALF_OPEN:
             self.state = State.CLOSED
             self._failures.clear()
+            self._probe_in_flight = False
+            self._probe_started_at = None
             logger.info(f"[{self.name}] 熔断器恢复 — 探测调用成功")
 
     def _try_enter(self):
@@ -92,10 +114,28 @@ class CircuitBreaker:
         if self.state == State.OPEN:
             if time.time() - self._opened_at >= self.cooldown:
                 self.state = State.HALF_OPEN
+                self._probe_in_flight = True
+                self._probe_started_at = time.time()
                 logger.info(f"[{self.name}] 熔断器进入半开状态，放行一次探测调用")
                 return True
             return False
         if self.state == State.HALF_OPEN:
+            # 仅放行一个探测调用，其余并发请求快速失败
+            if self._probe_in_flight:
+                # 探测长时间未返回（包装的调用无超时兜底），强制释放探测槽位
+                if (
+                    self._probe_started_at is not None
+                    and time.time() - self._probe_started_at >= self._probe_timeout
+                ):
+                    logger.warning(
+                        f"[{self.name}] 半开探测超时({self._probe_timeout}s)，"
+                        f"释放探测槽位"
+                    )
+                    self._probe_in_flight = False
+                else:
+                    return False
+            self._probe_in_flight = True
+            self._probe_started_at = time.time()
             return True
         return False
 
@@ -127,6 +167,10 @@ class CircuitBreaker:
                 result = func(*args, **kwargs)
                 self._record_success()
                 return result
+            except CircuitBreakerOpenError:
+                # 同步包装内部嵌套调用同一熔断器抛出的拒绝异常不算失败，
+                # 否则失败计数虚增、加速熔断（与 async_call 保持一致）。
+                raise
             except Exception:
                 self._record_failure()
                 raise
@@ -144,7 +188,7 @@ class CircuitBreaker:
                 f"[{self.name}] 服务熔断中，请稍后重试"
             )
         try:
-            result = await coro_factory()
+            result = await coro_factory(*args, **kwargs)
             self._record_success()
             return result
         except CircuitBreakerOpenError:
@@ -155,7 +199,6 @@ class CircuitBreaker:
 
 
 from utils.infra.errors import CircuitBreakerOpenError
-
 
 # ==================== 全局熔断器注册表（模块级状态） ====================
 
@@ -195,6 +238,12 @@ def register_cb(name: str, cb: CircuitBreaker) -> None:
 def get_breakers() -> dict:
     """返回熔断器字典引用（供旧版兼容 / 测试用）。"""
     return _breakers
+
+
+def set_breakers(value: dict) -> None:
+    """替换熔断器注册表（供全局状态域 setter 委托，保持模块级状态一致）。"""
+    global _breakers
+    _breakers = value
 
 
 def get_cb_lock() -> asyncio.Lock:

@@ -10,11 +10,11 @@ OneBot 适配器集成测试
   - 协议版本兼容性
 """
 
-import sys
 import json
+import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -165,8 +165,13 @@ class TestOneBotBotAdapter(unittest.IsolatedAsyncioTestCase):
 
         nodes = [ForwardNode(name="User", uin="123", content=OutgoingMessage(segments=[]))]
         result = await adapter.send_forward("789", nodes, is_group=False)
-        self.assertEqual(result, 888)
-        mock_bot.send_private_forward_msg.assert_called_once()
+        # OneBot v11 标准：私聊合并转发通过 send_forward_msg(user_id=...) 实现，
+        # 而非 NapCat 私有扩展 send_private_forward_msg。
+        self.assertEqual(result, 999)
+        mock_bot.send_forward_msg.assert_called_once()
+        call_kwargs = mock_bot.send_forward_msg.call_args.kwargs
+        self.assertEqual(call_kwargs["user_id"], 789)
+        self.assertIn("messages", call_kwargs)
 
     async def test_send_message_with_reply(self):
         mock_bot = self._create_mock_bot()
@@ -204,15 +209,15 @@ class TestOneBotMessageConversion(unittest.TestCase):
 
     def setUp(self):
         try:
-            from nonebot.adapters.onebot.v11 import MessageSegment, Message
+            from nonebot.adapters.onebot.v11 import Message, MessageSegment
         except ImportError:
             raise unittest.SkipTest("需要 nonebot-adapters-onebot 包")
         self.MSG_SEG = MessageSegment
         self.MSG = Message
 
     def test_outgoing_to_onebot_text(self):
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[OutgoingSegment(type="text", data={"text": "Hello"})])
         result = outgoing_to_onebot(msg)
@@ -223,8 +228,8 @@ class TestOneBotMessageConversion(unittest.TestCase):
         self.assertEqual(seg.data["text"], "Hello")
 
     def test_outgoing_to_onebot_image(self):
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[OutgoingSegment(type="image", data={"file": "test.jpg"})])
         result = outgoing_to_onebot(msg)
@@ -235,8 +240,8 @@ class TestOneBotMessageConversion(unittest.TestCase):
         self.assertIn("test.jpg", seg.data.get("file", ""))
 
     def test_outgoing_to_onebot_empty(self):
-        from base.message import OutgoingMessage
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage
 
         msg = OutgoingMessage(segments=[])
         result = outgoing_to_onebot(msg)
@@ -244,8 +249,8 @@ class TestOneBotMessageConversion(unittest.TestCase):
 
     def test_outgoing_to_onebot_music_custom_with_content(self):
         """自定义音乐 with content（标准 OneBot v11 字段名）"""
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[OutgoingSegment(
             type="music",
@@ -260,8 +265,8 @@ class TestOneBotMessageConversion(unittest.TestCase):
 
     def test_outgoing_to_onebot_music_custom_with_singer(self):
         """自定义音乐 with singer（NapCat 规范字段名）"""
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[OutgoingSegment(
             type="music",
@@ -277,8 +282,8 @@ class TestOneBotMessageConversion(unittest.TestCase):
 
     def test_outgoing_to_onebot_music_custom_content_preferred_over_singer(self):
         """content 优先于 singer"""
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[OutgoingSegment(
             type="music",
@@ -305,7 +310,7 @@ class TestNapCatCompat(unittest.TestCase):
 
     def setUp(self):
         try:
-            from nonebot.adapters.onebot.v11 import MessageSegment, Message
+            from nonebot.adapters.onebot.v11 import Message, MessageSegment
         except ImportError:
             raise unittest.SkipTest("需要 nonebot-adapters-onebot 包")
         self.MSG_SEG = MessageSegment
@@ -325,8 +330,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_share_replaced_in_napcat_mode(self):
         """NapCat 模式下 share 段被替换为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"})
         result = apply_napcat_segment_fallback(seg)
@@ -339,8 +344,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_location_replaced_in_napcat_mode(self):
         """NapCat 模式下 location 段被替换为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="location", data={"lat": "39.9", "lon": "116.4", "title": "北京"})
         result = apply_napcat_segment_fallback(seg)
@@ -353,8 +358,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_markdown_replaced_in_napcat_mode(self):
         """NapCat 模式下 markdown 段被替换为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="markdown", data={"data": "# Hello"})
         result = apply_napcat_segment_fallback(seg)
@@ -367,8 +372,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_text_unaffected_in_napcat_mode(self):
         """NapCat 模式下 text 段不受影响"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="text", data={"text": "Hello"})
         result = apply_napcat_segment_fallback(seg)
@@ -378,8 +383,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_image_unaffected_in_napcat_mode(self):
         """NapCat 模式下 image 段不受影响"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="image", data={"file": "test.jpg"})
         result = apply_napcat_segment_fallback(seg)
@@ -391,8 +396,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_share_not_replaced_in_standard_mode(self):
         """标准模式下 share 段不被替换"""
         self._mock_napcat_mode(False)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"})
         result = apply_napcat_segment_fallback(seg)
@@ -402,8 +407,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_location_not_replaced_in_standard_mode(self):
         """标准模式下 location 段不被替换"""
         self._mock_napcat_mode(False)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="location", data={"lat": "39.9", "lon": "116.4"})
         result = apply_napcat_segment_fallback(seg)
@@ -415,8 +420,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_shake_replaced_in_napcat_mode(self):
         """NapCat 模式下 shake 段被替换为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="shake", data={})
         result = apply_napcat_segment_fallback(seg)
@@ -430,8 +435,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_lightapp_replaced_in_napcat_mode(self):
         """NapCat 模式下 lightapp 段被替换为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="lightapp", data={"title": "每日新闻"})
         result = apply_napcat_segment_fallback(seg)
@@ -444,8 +449,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_lightapp_without_title_in_napcat_mode(self):
         """NapCat 模式下 lightapp 段（无标题）被替换为通用文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingSegment
         from adapters.onebot_v11.napcat_compat import apply_napcat_segment_fallback
+        from base.message import OutgoingSegment
 
         seg = OutgoingSegment(type="lightapp", data={})
         result = apply_napcat_segment_fallback(seg)
@@ -459,8 +464,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_integration_share_replaced_via_segment_to_onebot(self):
         """集成测试：NapCat 模式下 outgoing_to_onebot 将 share 转为文本"""
         self._mock_napcat_mode(True)
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[
             OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"}),
@@ -476,8 +481,8 @@ class TestNapCatCompat(unittest.TestCase):
     def test_integration_share_kept_in_standard_mode(self):
         """集成测试：标准模式下 outgoing_to_onebot 保持 share 原样"""
         self._mock_napcat_mode(False)
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[
             OutgoingSegment(type="share", data={"url": "https://example.com", "title": "测试"}),

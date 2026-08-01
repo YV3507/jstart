@@ -12,7 +12,6 @@ LLM 缓存用量追踪 — 记录请求与缓存命中率
 """
 
 from collections import deque
-from typing import Dict
 
 
 class _CacheUsageTracker:
@@ -35,7 +34,7 @@ class _CacheUsageTracker:
             return 0.0
         return self.cache_read_tokens / total * 100
 
-    def reset(self) -> Dict[str, int]:
+    def reset(self) -> dict[str, int]:
         sizes = {
             "total_requests": self.total_requests,
             "cache_read_tokens": self.cache_read_tokens,

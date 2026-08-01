@@ -6,8 +6,8 @@
 
 import sys
 import unittest
-from unittest.mock import ANY, AsyncMock, patch
 from pathlib import Path
+from unittest.mock import ANY, AsyncMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -39,13 +39,13 @@ class TestGenerateSummary(unittest.IsolatedAsyncioTestCase):
         mock_llm.call.return_value = return_value
         return mock_llm
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_empty_texts_returns_empty(self, _mock_llm):  # type: ignore[unused-argument]
         from memory.summary_utils import generate_summary
         result = await generate_summary([], cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(result, "")
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_successful_summary(self, mock_require_llm):
         mock_llm = self._mock_llm_service("这是一个摘要")
         mock_require_llm.return_value = mock_llm
@@ -55,7 +55,7 @@ class TestGenerateSummary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "这是一个摘要")
         mock_llm.call.assert_awaited_once()
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_llm_error_returns_empty(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.side_effect = Exception("API error")
@@ -65,7 +65,7 @@ class TestGenerateSummary(unittest.IsolatedAsyncioTestCase):
         result = await generate_summary(["测试消息"], cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(result, "")
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_rate_limit_raised(self, mock_require_llm):
         from utils.infra.errors import RateLimitExceeded
         mock_llm = AsyncMock()
@@ -76,7 +76,7 @@ class TestGenerateSummary(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RateLimitExceeded):
             await generate_summary(["测试"], cfg=_MOCK_SUMMARY_CFG)
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_uses_correct_model_and_params(self, mock_require_llm):
         mock_llm = self._mock_llm_service("摘要")
         mock_require_llm.return_value = mock_llm
@@ -93,7 +93,7 @@ class TestGenerateSummary(unittest.IsolatedAsyncioTestCase):
 
 class TestGenerateNarrativeSummary(unittest.IsolatedAsyncioTestCase):
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_disabled_returns_empty(self, _mock_llm):  # type: ignore[unused-argument]
         cfg = MemoryServiceConfig(memory_narrative_summary_enable=False)
 
@@ -104,7 +104,7 @@ class TestGenerateNarrativeSummary(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result, "")
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_successful_narrative(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.return_value = "叙事摘要内容"
@@ -118,7 +118,7 @@ class TestGenerateNarrativeSummary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "叙事摘要内容")
         mock_llm.call.assert_awaited_once()
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_rate_limit_returns_empty(self, mock_require_llm):
         from utils.infra.errors import RateLimitExceeded
         mock_llm = AsyncMock()
@@ -132,7 +132,7 @@ class TestGenerateNarrativeSummary(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result, "")
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_persona_default_when_empty(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.return_value = "叙事摘要"
@@ -150,19 +150,19 @@ class TestGenerateNarrativeSummary(unittest.IsolatedAsyncioTestCase):
 
 class TestRewriteQuery(unittest.IsolatedAsyncioTestCase):
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_empty_query_returns_original(self, _mock_llm):  # type: ignore[unused-argument]
         from memory.summary_utils import rewrite_query
         result = await rewrite_query("", cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(result, [""])
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_whitespace_query_returns_original(self, _mock_llm):  # type: ignore[unused-argument]
         from memory.summary_utils import rewrite_query
         result = await rewrite_query("   ", cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(result, ["   "])
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_successful_rewrite(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.return_value = "如何做番茄炒蛋\n番茄炒蛋的做法"
@@ -174,7 +174,7 @@ class TestRewriteQuery(unittest.IsolatedAsyncioTestCase):
         self.assertIn("如何做番茄炒蛋", result)
         self.assertIn("番茄炒蛋的做法", result)
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_no_duplicates(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.return_value = "番茄炒蛋怎么做\n番茄炒蛋怎么做"
@@ -184,7 +184,7 @@ class TestRewriteQuery(unittest.IsolatedAsyncioTestCase):
         result = await rewrite_query("番茄炒蛋怎么做", cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(len(result), 1)
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_llm_error_falls_back_to_original(self, mock_require_llm):
         mock_llm = AsyncMock()
         mock_llm.call.side_effect = Exception("API error")
@@ -194,7 +194,7 @@ class TestRewriteQuery(unittest.IsolatedAsyncioTestCase):
         result = await rewrite_query("测试查询", cfg=_MOCK_SUMMARY_CFG)
         self.assertEqual(result, ["测试查询"])
 
-    @patch('base.service_registry.Services.require_llm')
+    @patch("base.service_registry.Services.require_llm")
     async def test_rate_limit_falls_back(self, mock_require_llm):
         from utils.infra.errors import RateLimitExceeded
         mock_llm = AsyncMock()

@@ -13,8 +13,8 @@
 
 import sys
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -34,12 +34,12 @@ _MOCK_NET_CFG = NetworkConfig(
 )
 
 from utils.media.media import (
+    _get_download_semaphore,
+    _get_ocr_semaphore,
+    _reset_media_semaphores,
     download_image,
     process_images,
     store_images_as_memory,
-    _reset_media_semaphores,
-    _get_download_semaphore,
-    _get_ocr_semaphore,
 )
 
 
@@ -78,8 +78,9 @@ class TestDownloadImage(unittest.IsolatedAsyncioTestCase):
         mock_client.__aenter__.return_value.get = AsyncMock(side_effect=Exception("connection error"))
         mock_client_class.return_value = mock_client
 
-        result = await download_image("http://example.com/error.jpg")
-        self.assertIsNone(result)
+        # 修复后 download_image 会重抛异常使 @common_retry 生效
+        with self.assertRaises(Exception):
+            await download_image("http://example.com/error.jpg")
 
 
 

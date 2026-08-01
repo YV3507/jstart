@@ -13,10 +13,8 @@
 """
 
 import sqlite3
-from typing import TYPE_CHECKING, List, Dict, Any, Optional
-
-import aiosqlite
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from utils.infra.logger import logger
 
@@ -27,10 +25,11 @@ class FileAdminMixin:
         _log_dir: Path
         _db_path: Path
         _personality_dir: Path
-        _recent_facts: Dict[str, List[str]]
+        _recent_facts: dict[str, list[str]]
         def _get_cfg(self) -> Any: ...
         async def _get_conn(self) -> Any: ...
-    async def get_conversation_ids(self) -> List[Dict[str, Any]]:
+        async def _remove_from_jsonl_many(self, records: list[tuple[str, float, str]]) -> None: ...
+    async def get_conversation_ids(self) -> list[dict[str, Any]]:
         try:
             conn = await self._get_conn()
             cursor = await conn.execute(
@@ -44,8 +43,7 @@ class FileAdminMixin:
                 if cid not in conv_map:
                     conv_map[cid] = {"conversation_id": cid, "count": 0, "latest_ts": 0}
                 conv_map[cid]["count"] += 1
-                if ts > conv_map[cid]["latest_ts"]:
-                    conv_map[cid]["latest_ts"] = ts
+                conv_map[cid]["latest_ts"] = max(conv_map[cid]["latest_ts"], ts)
             result = sorted(conv_map.values(), key=lambda x: x["latest_ts"], reverse=True)
             return result
         except Exception as e:
@@ -54,11 +52,11 @@ class FileAdminMixin:
 
     async def list_memories(
         self,
-        conversation_id: Optional[str] = None,
+        conversation_id: str | None = None,
         page: int = 1,
         page_size: int = 20,
-        keyword: Optional[str] = None,
-        role: Optional[str] = None,
+        keyword: str | None = None,
+        role: str | None = None,
         sort_order: str = "desc",
     ) -> dict:
         conn = await self._get_conn()
@@ -77,11 +75,13 @@ class FileAdminMixin:
 
         try:
             if keyword:
-                safe_keyword = keyword.replace("'", "''").replace("%", "\\%").replace("_", "\\_")
+                # keyword 通过 ? 参数绑定，无需转义单引号；
+                # % 和 _ 是 LIKE 通配符，需转义并显式声明 ESCAPE 子句（否则转义无效）
+                safe_keyword = keyword.replace("%", "\\%").replace("_", "\\_")
                 cursor = await conn.execute(
                     f"SELECT rowid, conversation_id, role, source_type, timestamp, content "
                     f"FROM memory_fts "
-                    f"WHERE {where_clause} AND content LIKE ? "
+                    f"WHERE {where_clause} AND content LIKE ? ESCAPE '\\' "
                     f"ORDER BY timestamp {sql_order}",
                     params + [f"%{safe_keyword}%"],
                 )
@@ -132,15 +132,24 @@ class FileAdminMixin:
             conv_part = memory_id[:-(len(ts_part) + len(role_part) + 2)]
             ts_sec = int(ts_part) / 1000.0 if ts_part.isdigit() else 0
             cursor = await conn.execute(
-                "SELECT rowid FROM memory_fts WHERE conversation_id = ? "
+                "SELECT rowid, timestamp FROM memory_fts WHERE conversation_id = ? "
                 "AND abs(timestamp - ?) < 0.001 AND role = ? LIMIT 1",
                 (conv_part, ts_sec, role_part),
             )
             row = await cursor.fetchone()
             if row is None:
                 return False
-            await conn.execute("DELETE FROM memory_fts WHERE rowid = ?", (row[0],))
+            fts_rowid, row_ts = row
+            await conn.execute("DELETE FROM memory_fts WHERE rowid = ?", (fts_rowid,))
+            # 同步清理 memory_meta 中对应的元数据行，避免孤立数据
+            doc_id = f"{conv_part}_{int(row_ts * 1000)}_{role_part}"
+            await conn.execute("DELETE FROM memory_meta WHERE doc_id = ?", (doc_id,))
             await conn.commit()
+            # 同步从 JSONL 移除：否则对账循环会把删除的记忆从日志中复活
+            try:
+                await self._remove_from_jsonl_many([(conv_part, row_ts, role_part)])
+            except Exception as e:
+                logger.warning(f"删除记忆: 移除 JSONL 记录失败: {e}")
             return True
         except Exception as e:
             logger.error(f"删除记忆失败 {memory_id}: {e}")
@@ -175,9 +184,13 @@ class FileAdminMixin:
             logger.error(f"更新记忆失败 {memory_id}: {e}")
             return False
 
-    def export_all(self) -> List[Dict[str, Any]]:
+    def export_all(self) -> list[dict[str, Any]]:
         try:
-            conn_sync = sqlite3.connect(str(self._db_path))
+            # 以只读模式 + busy_timeout 打开，避免与 aiosqlite 写路径竞争导致
+            # "database is locked" 错误；只读模式不会产生锁升级，互斥风险更低。
+            conn_sync = sqlite3.connect(
+                f"file:{self._db_path}?mode=ro", uri=True, timeout=5.0
+            )
             cursor = conn_sync.execute(
                 "SELECT rowid, conversation_id, role, source_type, timestamp, content "
                 "FROM memory_fts ORDER BY timestamp"

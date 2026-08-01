@@ -10,17 +10,15 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 # 确保被测试模块在 import 路径中
-import core.services.ocr  # noqa: E402
-import core.services.audit  # noqa: E402
-from core.config_view import OCRServiceConfig, AuditServiceConfig
+from core.config_view import AuditServiceConfig, OCRServiceConfig
 
 # ═══════════════════════════════════════════════════════════════════
 # 第一部分：共享熔断器测试
@@ -57,7 +55,11 @@ class TestSharedBaiduBreaker(unittest.TestCase):
 
     def test_ocr_uses_baidu_cb_name(self):
         """OCR 服务使用 BAIDU_CB_NAME 创建熔断器。"""
-        from core.services.ocr import _CB_BAIDU_THRESHOLD, _CB_BAIDU_WINDOW, _CB_BAIDU_COOLDOWN
+        from core.services.ocr import (
+            _CB_BAIDU_COOLDOWN,
+            _CB_BAIDU_THRESHOLD,
+            _CB_BAIDU_WINDOW,
+        )
         self.assertEqual(_CB_BAIDU_THRESHOLD, 5)
         self.assertEqual(_CB_BAIDU_WINDOW, 60.0)
         self.assertEqual(_CB_BAIDU_COOLDOWN, 60.0)
@@ -70,7 +72,8 @@ class TestSharedBaiduBreaker(unittest.TestCase):
     def test_all_baidu_services_share_same_breaker_instance(self):
         """多次 get_or_create_cb("baidu", ...) 返回同一实例。"""
         import asyncio
-        from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
+
+        from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
 
         async def _test():
             cb1 = await get_or_create_cb(BAIDU_CB_NAME)
@@ -85,7 +88,8 @@ class TestSharedBaiduBreaker(unittest.TestCase):
         OCR 触发熔断后，审核/图像描述也应被阻断。
         """
         import asyncio
-        from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
+
+        from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
 
         async def _test():
             cb = await get_or_create_cb(BAIDU_CB_NAME)
@@ -146,8 +150,11 @@ class TestMetricsModule(unittest.TestCase):
 
     def test_cb_metrics_reflect_registry_state(self):
         """注册熔断器后，指标应反映其状态。"""
-        import asyncio
-        from utils.infra.circuit_breaker import (register_cb, get_breakers, CircuitBreaker)
+        from utils.infra.circuit_breaker import (
+            CircuitBreaker,
+            get_breakers,
+            register_cb,
+        )
         from utils.infra.metrics import generate_metrics
 
         get_breakers().clear()
@@ -166,7 +173,7 @@ class TestMetricsModule(unittest.TestCase):
     def test_pipeline_duration_histogram_has_correct_buckets(self):
         """管线延迟直方图的 buckets 应覆盖常见范围。"""
         from prometheus_client import REGISTRY
-        from utils.infra.metrics import jstart_pipeline_duration_seconds
+
 
         # 确认直方图已在 REGISTRY 中注册
         found = False
@@ -201,11 +208,19 @@ class TestMetricsEndpoint(unittest.IsolatedAsyncioTestCase):
         fastapi.testclient 内部已弃用的 starlette.testclient 依赖。
         """
         import httpx
+
+        from webui.api.auth import verify_admin
         from webui.server import create_webui_app
 
         app = create_webui_app()
+        # 绕过 verify_admin 认证（FastAPI 依赖注入覆盖）
+        app.dependency_overrides[verify_admin] = lambda: 123456789
+
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            resp = await client.get("/api/metrics")
+            resp = await client.get(
+                "/api/metrics",
+                headers={"Authorization": "Bearer test-token"},
+            )
         self.assertEqual(resp.status_code, 200)
         self.assertIn("text/plain", resp.headers.get("content-type", ""))
         self.assertIn("jstart_cb_info", resp.text)

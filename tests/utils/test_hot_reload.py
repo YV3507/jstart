@@ -12,14 +12,14 @@
 
 import sys
 import unittest
-from unittest.mock import patch, MagicMock
 from pathlib import Path
+from unittest.mock import MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from utils.infra.cache_registry import register_cache_cleaner, clear_all_caches
+from utils.infra.cache_registry import clear_all_caches, register_cache_cleaner
 from utils.state.domains import GlobalState
 
 _global_state = GlobalState()
@@ -102,7 +102,7 @@ class TestServiceReinitialization(unittest.TestCase):
         _global_state.cache_cleaners.clear()
 
     def test_registry_clear_and_re_register(self):
-        from base.service_registry import registry, Services
+        from base.service_registry import registry
 
         original_keys = set(registry._services.keys())
 
@@ -127,7 +127,7 @@ class TestServiceReinitialization(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_has_service_check(self):
-        from base.service_registry import registry, Services
+        from base.service_registry import registry
         registry.register("_test_has_svc", object())
         self.assertTrue(registry.has("_test_has_svc"))
         self.assertFalse(registry.has("_nonexistent_svc"))
@@ -145,7 +145,7 @@ class TestConfigReload(unittest.TestCase):
 
     def test_json_override_whitelist_filtering(self):
         from config.config_loader import _load_json_overrides
-        from config.constants import sync_webui_editable_fields, WRITABLE_FIELDS
+        from config.constants import WRITABLE_FIELDS, sync_webui_editable_fields
 
         sync_webui_editable_fields()
         overrides = _load_json_overrides()

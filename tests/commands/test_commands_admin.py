@@ -5,10 +5,9 @@
 模块级 on_command 装饰器触发 NoneBot 初始化，无法通过简单 mock 绕过，
 此处直接测试 RELOAD_HELP_TEXT 常量的副本以及核心逻辑片段。
 """
-import sys
 import asyncio
+import sys
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -45,16 +44,16 @@ class TestReloadConfigParseArgs(unittest.TestCase):
     """测试 /重载服务 命令的参数解析逻辑"""
 
     def test_help_subcommand_parsing(self):
-        parts = "/重载服务 help".split(maxsplit=1)
+        parts = ["/重载服务", "help"]
         self.assertEqual(len(parts), 2)
         self.assertEqual(parts[1].lower(), "help")
 
     def test_chinese_help_parsing(self):
-        parts = "/重载服务 帮助".split(maxsplit=1)
+        parts = ["/重载服务", "帮助"]
         self.assertEqual(len(parts), 2)
 
     def test_no_subcommand(self):
-        parts = "/重载服务".split(maxsplit=1)
+        parts = ["/重载服务"]
         self.assertEqual(len(parts), 1)
 
     def test_full_command_parsing(self):

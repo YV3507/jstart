@@ -5,13 +5,15 @@
 """
 
 import pytest
+import pytest_asyncio
+
 from utils.state import conversation_store
 
 
-@pytest.fixture(autouse=True)
-def reset_store():
+@pytest_asyncio.fixture(autouse=True)
+async def reset_store():
     """每个测试前清理上下文"""
-    conversation_store.clear()
+    await conversation_store.clear()
     yield
 
 
@@ -31,11 +33,12 @@ class TestConversationStore:
         import asyncio
         assert isinstance(lock, asyncio.Lock)
 
-    def test_clear_returns_count(self):
+    @pytest.mark.asyncio
+    async def test_clear_returns_count(self):
         ctx = conversation_store.get_context()
         ctx["conv_1"] = {}
         ctx["conv_2"] = {}
-        count = conversation_store.clear()
+        count = await conversation_store.clear()
         assert count == 2
         assert len(conversation_store.get_context()) == 0
 

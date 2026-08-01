@@ -58,6 +58,10 @@ class AliyunImageCaptionService(ImageCaptionService):
                 resp = await client.post(self.api_url, json=payload, headers=headers)
                 if resp.status_code != 200:
                     logger.error(f"阿里云图像描述 API 错误: {resp.status_code} - {resp.text}")
+                    # 5xx 抛 HTTPStatusError 交由 common_retry_with_5xx 重试；
+                    # 4xx 等终态错误保持降级返回 None
+                    if 500 <= resp.status_code < 600:
+                        resp.raise_for_status()
                     return None
                 result = resp.json()
                 output = result.get("output", {})
@@ -70,8 +74,12 @@ class AliyunImageCaptionService(ImageCaptionService):
                 logger.warning(f"阿里云图像描述返回格式异常: {result}")
                 return None
         except httpx.TimeoutException:
+            # 超时属于可重试错误，重抛以触发 common_retry_with_5xx
             logger.error("阿里云图像描述 API 超时")
-            return None
+            raise
+        except httpx.HTTPStatusError:
+            # 5xx 由重试装饰器处理；重试耗尽后最终抛出
+            raise
         except Exception as e:
             logger.error(f"阿里云图像描述调用异常: {e}")
             return None

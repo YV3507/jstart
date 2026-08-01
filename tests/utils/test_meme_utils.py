@@ -12,8 +12,8 @@
 这些函数大多是纯函数，适合单元测试，不依赖网络或外部服务。
 """
 
-import sys
 import hashlib
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,14 +24,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.config_view import NetworkConfig
-
 from utils.text.meme_utils import (
-    extract_meme_tags,
+    calculate_file_hash,
     extract_meme_tag,
+    extract_meme_tags,
+    get_container_path,
     split_meme_segments,
     tag_to_emoji,
-    calculate_file_hash,
-    get_container_path,
 )
 
 
@@ -331,7 +330,11 @@ class TestMfaceMapManagement(unittest.TestCase):
         self.assertEqual(mappings["_test_tag"]["emoji_id"], "999")
 
     def test_delete_mface_mapping_existing(self):
-        from utils.text.meme_utils import set_mface_mapping, delete_mface_mapping, get_mface_map
+        from utils.text.meme_utils import (
+            delete_mface_mapping,
+            get_mface_map,
+            set_mface_mapping,
+        )
         set_mface_mapping("_test_del", {"emoji_package_id": "1", "emoji_id": "1"})
         self.assertIn("_test_del", get_mface_map())
         result = delete_mface_mapping("_test_del")
@@ -364,7 +367,11 @@ class TestFaceMapManagement(unittest.TestCase):
         self.assertEqual(mappings["_test_face"], 99)
 
     def test_delete_face_mapping(self):
-        from utils.text.meme_utils import set_face_mapping, delete_face_mapping, get_face_id_map
+        from utils.text.meme_utils import (
+            delete_face_mapping,
+            get_face_id_map,
+            set_face_mapping,
+        )
         set_face_mapping("_test_del", 50)
         self.assertIn("_test_del", get_face_id_map())
         result = delete_face_mapping("_test_del")
@@ -396,7 +403,11 @@ class TestEmojiMapManagement(unittest.TestCase):
         self.assertEqual(mappings["_test_emoji"], "😊")
 
     def test_delete_emoji_mapping(self):
-        from utils.text.meme_utils import set_emoji_mapping, delete_emoji_mapping, get_emoji_map
+        from utils.text.meme_utils import (
+            delete_emoji_mapping,
+            get_emoji_map,
+            set_emoji_mapping,
+        )
         set_emoji_mapping("_test_del", "😢")
         self.assertIn("_test_del", get_emoji_map())
         result = delete_emoji_mapping("_test_del")

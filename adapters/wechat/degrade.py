@@ -18,10 +18,10 @@
 import re
 
 # ── CQ 码正则（用于 text_only 降级模式） ─────────────────────────
-_CQ_IMAGE_PATTERN = re.compile(r'\[CQ:image,[^\]]*\]')
-_CQ_RECORD_PATTERN = re.compile(r'\[CQ:record,[^\]]*\]')
-_CQ_VIDEO_PATTERN = re.compile(r'\[CQ:video,[^\]]*\]')
-_CQ_FACE_PATTERN = re.compile(r'\[CQ:face,[^\]]*\]')
+_CQ_IMAGE_PATTERN = re.compile(r"\[CQ:image,[^\]]*\]")
+_CQ_RECORD_PATTERN = re.compile(r"\[CQ:record,[^\]]*\]")
+_CQ_VIDEO_PATTERN = re.compile(r"\[CQ:video,[^\]]*\]")
+_CQ_FACE_PATTERN = re.compile(r"\[CQ:face,[^\]]*\]")
 
 # 按替换优先级排序（先长匹配后短匹配，实际无冲突）
 _CQ_REPLACEMENTS = [

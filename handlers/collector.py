@@ -10,14 +10,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Awaitable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 
 if TYPE_CHECKING:
-    from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent
 
 
 def _get_meme_service():
@@ -54,13 +55,16 @@ async def handle_collect_meme(
             if not img_url:
                 continue
 
-            meme_id = await meme_service.add_meme_from_url(
-                url=img_url,
-                source="group",
-                group_id=int(event.group_id) if event.group_id else None,
-                user_id=int(event.user_id),
-                tags=[],
-            )
-            if meme_id != -1:
-                group_str = str(event.group_id) if event.group_id else "unknown"
-                logger.info(f"已收集群 {mask_qq(group_str)} 的图片，ID: {meme_id}")
+            try:
+                meme_id = await meme_service.add_meme_from_url(
+                    url=img_url,
+                    source="group",
+                    group_id=int(event.group_id) if event.group_id else None,
+                    user_id=int(event.user_id) if event.user_id else None,
+                    tags=[],
+                )
+                if meme_id != -1:
+                    group_str = str(event.group_id) if event.group_id else "unknown"
+                    logger.info(f"已收集群 {mask_qq(group_str)} 的图片，ID: {meme_id}")
+            except Exception as e:
+                logger.error(f"收集图片失败: {e}", exc_info=True)

@@ -13,12 +13,12 @@
     tokens = estimate_messages_tokens(messages, model="gpt-4o")
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 from utils.infra.logger import logger
 
 # 支持的模型与编码映射
-_MODEL_ENCODING_MAP: Dict[str, str] = {
+_MODEL_ENCODING_MAP: dict[str, str] = {
     # OpenAI
     "gpt-4o": "o200k_base",
     "gpt-4o-mini": "o200k_base",
@@ -36,7 +36,7 @@ _MODEL_ENCODING_MAP: Dict[str, str] = {
 _DEFAULT_ENCODING = "cl100k_base"
 
 # 缓存已加载的编码器实例
-_encoding_cache: Dict[str, Any] = {}
+_encoding_cache: dict[str, Any] = {}
 
 _AVAILABLE = False
 
@@ -84,8 +84,8 @@ def _count_tokens_in_content(content: Any, enc) -> int:
 
 
 def estimate_messages_tokens(
-    messages: List[Dict[str, Any]],
-    model: Optional[str] = None,
+    messages: list[dict[str, Any]],
+    model: str | None = None,
 ) -> int:
     """估算一组消息的 token 总数。
 

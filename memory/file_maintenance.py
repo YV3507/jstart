@@ -34,6 +34,7 @@ class FileMaintenanceMixin:
         async def _update_personality_file(self, all_records: list, retention_days: int) -> None: ...
         async def _backup_database(self) -> None: ...
         async def _maintain_database(self, conn=None) -> None: ...
+        async def _remove_from_jsonl_many(self, records: list[tuple[str, float, str]]) -> None: ...
     async def _reconciliation_loop(self):
         """JSONL ↔ FTS5 数据一致性对账循环。
 
@@ -62,7 +63,7 @@ class FileMaintenanceMixin:
                     if reindexed >= max_scan:
                         break
                     try:
-                        async with aiofiles.open(jsonl_path, "r", encoding="utf-8") as f:
+                        async with aiofiles.open(jsonl_path, encoding="utf-8") as f:
                             lines = await f.readlines()
                     except Exception as e:
                         logger.warning(f"对账: 读取 {jsonl_path.name} 失败: {e}")
@@ -95,11 +96,20 @@ class FileMaintenanceMixin:
                             if not content:
                                 continue
                             source_type = record.get("type", role)
-                            await conn.execute(
-                                "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
-                                "VALUES (?, ?, ?, ?, ?)",
-                                (conv_id, role, content, ts, source_type),
+                            # 同时检查 FTS5 是否已存在（meta 缺失但 FTS 已写入的场景），
+                            # 避免对账时向 FTS 重复插入相同记录。
+                            cursor = await conn.execute(
+                                "SELECT 1 FROM memory_fts WHERE conversation_id = ? "
+                                "AND abs(timestamp - ?) < 0.001 AND role = ? LIMIT 1",
+                                (conv_id, ts, role),
                             )
+                            fts_exists = await cursor.fetchone()
+                            if not fts_exists:
+                                await conn.execute(
+                                    "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
+                                    "VALUES (?, ?, ?, ?, ?)",
+                                    (conv_id, role, content, ts, source_type),
+                                )
                             importance_val = guess_importance(content, role)
                             await conn.execute(
                                 "INSERT OR IGNORE INTO memory_meta(doc_id, conversation_id, role, source_type, timestamp, user_id, user_name, importance) "
@@ -128,37 +138,86 @@ class FileMaintenanceMixin:
                 await asyncio.sleep(cfg.memory_summary_interval)
                 conn = await self._get_conn()
                 cutoff = time.time() - cfg.memory_summary_max_age
+                # 选取时记录 rowid/role/timestamp，摘要成功后据此精确删除原始消息；
+                # 排除 source_type='summary' 的行，避免旧摘要被再次摘要（摘要的摘要雪球）
                 cursor = await conn.execute(
-                    "SELECT conversation_id, content FROM memory_fts WHERE timestamp < ? ORDER BY timestamp LIMIT ?",
+                    "SELECT rowid, conversation_id, role, content, timestamp FROM memory_fts "
+                    "WHERE timestamp < ? AND source_type != 'summary' "
+                    "ORDER BY timestamp LIMIT ?",
                     (cutoff, cfg.memory_summary_batch_size),
                 )
                 rows = await cursor.fetchall()
                 if rows:
-                    batch_texts = [row[1] for row in rows]
-                    summary = await generate_summary(batch_texts, cfg)
-                    if summary:
-                        conv_ids = list(set(row[0] for row in rows))
-                        now = time.time()
-                        for conv_id in conv_ids:
+                    # 按会话分组：每个会话的旧消息单独生成摘要，避免跨会话数据串扰
+                    groups: dict[str, list] = {}
+                    for row in rows:
+                        groups.setdefault(row[1], []).append(row)
+
+                    summarized_msgs = 0
+                    summarized_convs = 0
+                    for conv_id, conv_rows in groups.items():
+                        try:
+                            batch_texts = [row[3] for row in conv_rows]
+                            summary = await generate_summary(batch_texts, cfg)
+                            if not summary:
+                                continue
+                            now = time.time()
                             await conn.execute(
                                 "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
                                 "VALUES (?, 'assistant', ?, ?, 'summary')",
                                 (conv_id, summary, now),
                             )
-                        await conn.commit()
+                            # 删除本批次已摘要的原始消息（FTS 按 rowid、meta 按 doc_id），
+                            # 防止同一批消息被重复摘要导致数据库无界膨胀、旧摘要被再次摘要
+                            rowids = [row[0] for row in conv_rows]
+                            rowid_placeholders = ",".join("?" for _ in rowids)
+                            # 防御性限定 source_type != 'summary'：仅删除原始消息行
+                            await conn.execute(
+                                f"DELETE FROM memory_fts WHERE rowid IN ({rowid_placeholders}) "
+                                "AND source_type != 'summary'",
+                                rowids,
+                            )
+                            doc_ids = [
+                                f"{conv_id}_{int(row[4] * 1000)}_{row[2]}"
+                                for row in conv_rows
+                            ]
+                            doc_id_placeholders = ",".join("?" for _ in doc_ids)
+                            await conn.execute(
+                                f"DELETE FROM memory_meta WHERE doc_id IN ({doc_id_placeholders})",
+                                doc_ids,
+                            )
+                            await conn.commit()
+                            summarized_msgs += len(conv_rows)
+                            summarized_convs += 1
 
+                            # 同步从 JSONL 移除本批次原始消息：否则对账循环
+                            # 会把已摘要的记录重新写回索引（摘要→删除→重建→
+                            # 再摘要无限循环，重复消耗 LLM 调用）
+                            try:
+                                await self._remove_from_jsonl_many(
+                                    [(row[1], row[4], row[2]) for row in conv_rows]
+                                )
+                            except Exception as e:
+                                logger.warning(f"记忆摘要: 移除 JSONL 原始记录失败: {e}")
+
+                            await self._extract_entities_from_summary(summary, conv_id)
+                        except Exception as e:
+                            # 单会话摘要失败：回滚并保留其原始消息（下个周期重试），不影响其他会话
+                            await conn.rollback()
+                            logger.warning(f"记忆摘要: 会话 {conv_id} 处理失败，保留原始消息: {e}")
+
+                    if summarized_msgs:
+                        # 统计口径与选取一致：排除 summary 行，剩余数只含待摘要的原始消息
                         cursor = await conn.execute(
-                            "SELECT COUNT(*) FROM memory_fts WHERE timestamp < ?",
+                            "SELECT COUNT(*) FROM memory_fts WHERE timestamp < ? "
+                            "AND source_type != 'summary'",
                             (cutoff,),
                         )
                         remaining = (await cursor.fetchone())[0]
                         logger.info(
-                            f"记忆摘要完成: 合并 {len(rows)} 条消息 → 1 条摘要, "
+                            f"记忆摘要完成: 合并 {summarized_msgs} 条消息 → {summarized_convs} 个会话摘要, "
                             f"剩余 {remaining} 条待处理"
                         )
-
-                        for conv_id in conv_ids:
-                            await self._extract_entities_from_summary(summary, conv_id)
 
                 all_records = await self._load_all_records(conn)
                 retention_days = cfg.file_memory_personality_retention_days
@@ -187,15 +246,57 @@ class FileMaintenanceMixin:
                 await asyncio.sleep(60)
 
     async def _backup_database(self):
-        import shutil
+        """使用 SQLite 在线备份 API（backup）备份数据库，避免裸复制不一致。
+
+        裸复制（shutil.copy2）在并发写入时可能得到损坏的数据库副本；
+        sqlite3 的 backup API 生成一致的快照，且不依赖 WAL checkpoint。
+        打开源库失败（如文件不存在/损坏）时回退到裸复制。
+        """
         cfg = self._get_cfg()
         backup_dir = self._db_path.parent / "backups"
         backup_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_path = backup_dir / f"memory_index_{ts}.db"
-        await asyncio.to_thread(shutil.copy2, self._db_path, backup_path)
+
+        def _backup_db_via_sqlite(src: Any, dst: Any) -> None:
+            import os
+            import re
+            import sqlite3
+
+            def _file_uri(path: Any) -> str:
+                # Windows 绝对路径需转为 file:///C:/... 形式，
+                # 否则盘符冒号会被 SQLite 误解析为 URI host（如 file:C:\...）
+                raw = os.path.abspath(str(path)).replace("\\", "/")
+                if re.match(r"^[A-Za-z]:/", raw):
+                    return f"file:///{raw}"
+                return f"file:{raw}"
+
+            try:
+                # 只读连接：避免备份操作对源库产生任何写入
+                src_conn = sqlite3.connect(
+                    _file_uri(src) + "?mode=ro", uri=True, timeout=5.0
+                )
+            except sqlite3.Error as e:
+                logger.warning(f"备份: 打开源数据库失败，回退到裸复制: {e}")
+                import shutil
+                shutil.copy2(src, dst)
+                return
+            try:
+                dst_conn = sqlite3.connect(str(dst))
+                try:
+                    src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+            finally:
+                src_conn.close()
+
+        await asyncio.to_thread(_backup_db_via_sqlite, self._db_path, backup_path)
         backups = sorted(backup_dir.glob("memory_index_*.db"))
-        for old in backups[:-cfg.file_memory_backup_count]:
+        backup_count = cfg.file_memory_backup_count
+        # backups[:-0] 为空列表会导致 backup_count=0 时永不清理旧备份；
+        # backup_count<=0 视为不保留历史备份，删除全部
+        old_backups = backups[:-backup_count] if backup_count > 0 else backups
+        for old in old_backups:
             old.unlink()
         logger.debug(f"数据库已备份: {backup_path.name} ({len(backups)} 个备份)")
 

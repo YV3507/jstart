@@ -70,15 +70,17 @@ config/fields/wechat.py
   表情包映射           — wechat_meme_db_path
 """
 
-from config.fields.core import *
 from config.fields.access import *
-from config.fields.llm import *
-from config.fields.message import *
-from config.fields.vision import *
-from config.fields.security import *
-from config.fields.memory import *
-from config.fields.interaction import *
-from config.fields.ratelimit import *
 from config.fields.agent import *
+from config.fields.core import *
+from config.fields.interaction import *
+from config.fields.llm import *
+from config.fields.memory import *
+from config.fields.message import *
+from config.fields.ratelimit import *
+from config.fields.security import *
+from config.fields.vision import *
 from config.fields.webui import *
 from config.fields.wechat import *
+
+from config.presets import CONFIG_PRESETS  # noqa: F401 — 配置预设，供 WebUI 和测试使用

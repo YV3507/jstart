@@ -22,7 +22,7 @@ Agent 插件钩子混入。
 """
 
 import asyncio
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from core.plugins import PluginRegistry
 from utils.infra.logger import logger
@@ -53,35 +53,47 @@ class AgentHookMixin:
 
     # ── 钩子注册表（惰性初始化） ──────────────────────────────
 
-    _hook_registry: Optional[PluginRegistry] = None
+    _hook_registry: PluginRegistry | None = None
     """插件注册表实例，首次触发钩子时初始化。"""
+
+    _hook_registry_lock: asyncio.Lock | None = None
+    """守护 _hook_registry 初始化的锁（惰性创建，防跨 await 竞态）。"""
 
     async def _ensure_hook_registry(self) -> None:
         """确保插件注册表已初始化（惰性加载）。
 
         只在首次触发钩子时执行一次，后续复用。
+        并发调用时由锁 + 双重检查保证只初始化一次。
         """
         if self._hook_registry is not None:
             return
 
-        cfg = self._get_cfg()
-        if not getattr(cfg, "enable_plugin_system", True):
-            self._hook_registry = PluginRegistry()
-            return
+        if self._hook_registry_lock is None:
+            self._hook_registry_lock = asyncio.Lock()
 
-        registry = PluginRegistry(
-            enable_list=getattr(cfg, "plugin_enable_list", None),
-            disable_list=getattr(cfg, "plugin_disable_list", None),
-        )
+        async with self._hook_registry_lock:
+            # 双重检查：等待锁期间可能已被其他协程初始化
+            if self._hook_registry is not None:
+                return
 
-        external_dir = getattr(cfg, "plugin_external_dir", "data/plugins")
-        await registry.discover_from_directory(external_dir)
+            cfg = self._get_cfg()
+            if not getattr(cfg, "enable_plugin_system", True):
+                self._hook_registry = PluginRegistry()
+                return
 
-        self._hook_registry = registry
-        enabled = registry.get_enabled()
-        if enabled:
-            names = ", ".join(p.name for p in enabled)
-            logger.info(f"Agent 插件系统已初始化: {names}")
+            registry = PluginRegistry(
+                enable_list=getattr(cfg, "plugin_enable_list", None),
+                disable_list=getattr(cfg, "plugin_disable_list", None),
+            )
+
+            external_dir = getattr(cfg, "plugin_external_dir", "data/plugins")
+            await registry.discover_from_directory(external_dir)
+
+            self._hook_registry = registry
+            enabled = registry.get_enabled()
+            if enabled:
+                names = ", ".join(p.name for p in enabled)
+                logger.info(f"Agent 插件系统已初始化: {names}")
 
     # ── 上下文构建 ────────────────────────────────────────────
 
@@ -90,7 +102,7 @@ class AgentHookMixin:
         conversation_id: str = "",
         iteration: int = 0,
         **extra: Any,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """构建传递给插件钩子的上下文。
 
         插件可通过 ctx["plugin_data"] 在各钩子间共享状态。
@@ -166,12 +178,13 @@ class AgentHookMixin:
 
     async def _trigger_after_compaction(
         self,
-        messages: List[Dict[str, Any]],
-        ctx: Dict[str, Any],
+        messages: list[dict[str, Any]],
+        ctx: dict[str, Any],
     ) -> None:
         """触发 on_after_compaction 钩子（压缩完成后）。"""
         await self._ensure_hook_registry()
-        assert self._hook_registry is not None
+        if self._hook_registry is None:  # pragma: no cover
+            return
         timeout = getattr(self._get_cfg(), "plugin_hook_timeout", 5.0)
         for plugin in self._hook_registry.get_enabled():
             await self._safe_trigger_void(
@@ -182,15 +195,16 @@ class AgentHookMixin:
 
     async def _trigger_before_llm(
         self,
-        messages: List[Dict[str, Any]],
-        ctx: Dict[str, Any],
+        messages: list[dict[str, Any]],
+        ctx: dict[str, Any],
     ) -> None:
         """触发 on_before_llm 钩子（LLM 调用前）。
 
         插件可在此修改 messages 列表（插入/删除/修改消息）。
         """
         await self._ensure_hook_registry()
-        assert self._hook_registry is not None
+        if self._hook_registry is None:  # pragma: no cover
+            return
         timeout = getattr(self._get_cfg(), "plugin_hook_timeout", 5.0)
         for plugin in self._hook_registry.get_enabled():
             await self._safe_trigger_void(
@@ -202,15 +216,16 @@ class AgentHookMixin:
     async def _trigger_before_tool(
         self,
         tool_name: str,
-        arguments: Dict[str, Any],
-        ctx: Dict[str, Any],
+        arguments: dict[str, Any],
+        ctx: dict[str, Any],
     ) -> None:
         """触发 on_before_tool 钩子（工具执行前）。
 
         插件可修改 arguments 字典来调整工具参数。
         """
         await self._ensure_hook_registry()
-        assert self._hook_registry is not None
+        if self._hook_registry is None:  # pragma: no cover
+            return
         timeout = getattr(self._get_cfg(), "plugin_hook_timeout", 5.0)
         for plugin in self._hook_registry.get_enabled():
             await self._safe_trigger_void(
@@ -223,7 +238,7 @@ class AgentHookMixin:
         self,
         tool_name: str,
         result: str,
-        ctx: Dict[str, Any],
+        ctx: dict[str, Any],
     ) -> str:
         """触发 on_after_tool 钩子（工具执行后）。
 
@@ -234,7 +249,8 @@ class AgentHookMixin:
             最终的工具结果（经过所有插件处理）
         """
         await self._ensure_hook_registry()
-        assert self._hook_registry is not None
+        if self._hook_registry is None:  # pragma: no cover
+            return result
         timeout = getattr(self._get_cfg(), "plugin_hook_timeout", 5.0)
         current = result
         for plugin in self._hook_registry.get_enabled():
@@ -257,15 +273,16 @@ class AgentHookMixin:
 
     async def _trigger_before_output(
         self,
-        messages: List[Dict[str, Any]],
-        ctx: Dict[str, Any],
+        messages: list[dict[str, Any]],
+        ctx: dict[str, Any],
     ) -> None:
         """触发 on_before_output 钩子（最终输出前）。
 
         插件可在此修改最终回复或给 messages 追加额外内容。
         """
         await self._ensure_hook_registry()
-        assert self._hook_registry is not None
+        if self._hook_registry is None:  # pragma: no cover
+            return
         timeout = getattr(self._get_cfg(), "plugin_hook_timeout", 5.0)
         for plugin in self._hook_registry.get_enabled():
             await self._safe_trigger_void(

@@ -19,9 +19,9 @@
 """
 
 import gc
-from typing import Callable, List
+from collections.abc import Callable
 
-_cleaners: List[Callable[[], None]] = []
+_cleaners: list[Callable[[], None]] = []
 
 
 def register(cleaner: Callable[[], None]) -> None:
@@ -50,6 +50,6 @@ def reset() -> int:
     return count
 
 
-def get_cleaners() -> List[Callable[[], None]]:
+def get_cleaners() -> list[Callable[[], None]]:
     """获取清理器列表（用于向后兼容的直接列表访问）。"""
     return _cleaners

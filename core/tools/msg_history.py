@@ -7,8 +7,8 @@ QQ 消息历史查询工具。
 
 from typing import Any
 
-from core.tools.base import BaseTool
 from base.service_registry import Services
+from core.tools.base import BaseTool
 from utils.infra.errors import is_api_error
 from utils.infra.logger import logger
 
@@ -119,7 +119,7 @@ class GetFriendMsgHistoryTool(BaseTool):
                     parts = []
                     for seg in text:
                         if seg.get("type") == "text":
-                            parts.append(seg.get("data", {}).get("text", ""))
+                            parts.append((seg.get("data") or {}).get("text", ""))
                     text = " ".join(parts) if parts else "[非文本消息]"
                 lines.append(f"- {text}")
             return "\n".join(lines)

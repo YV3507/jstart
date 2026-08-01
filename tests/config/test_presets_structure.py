@@ -72,7 +72,7 @@ class TestConfigPresetNotification(unittest.TestCase):
 
     def test_balanced_preset_info(self):
         os.environ["CONFIG_PRESET"] = "balanced"
-        from config.config_loader import validate_config, config
+        from config.config_loader import config, validate_config
         issues = validate_config(config)
         preset_issues = [i for i in issues if i.field == "CONFIG_PRESET"]
         self.assertEqual(len(preset_issues), 1)
@@ -81,7 +81,7 @@ class TestConfigPresetNotification(unittest.TestCase):
     def test_no_preset_no_issue(self):
         if "CONFIG_PRESET" in os.environ:
             del os.environ["CONFIG_PRESET"]
-        from config.config_loader import validate_config, config
+        from config.config_loader import config, validate_config
         issues = validate_config(config)
         preset_issues = [i for i in issues if i.field == "CONFIG_PRESET"]
         self.assertEqual(len(preset_issues), 0)
@@ -90,9 +90,10 @@ class TestConfigPresetNotification(unittest.TestCase):
         os.environ["CONFIG_PRESET"] = "nonexistent"
         try:
             import importlib
+
             import config.config_loader as cl
             importlib.reload(cl)
-            from config.config_loader import validate_config, config
+            from config.config_loader import config, validate_config
             issues = validate_config(config)
             preset_issues = [i for i in issues if i.field == "CONFIG_PRESET"]
             self.assertEqual(len(preset_issues), 1)

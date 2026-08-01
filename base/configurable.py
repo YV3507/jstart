@@ -32,7 +32,7 @@ Configurable 混入类。
   - 配置架构文档：docs/architecture.md#24-配置管理与热重载
 """
 
-from typing import Any, ClassVar, Optional, Type
+from typing import Any, ClassVar
 
 
 class Configurable:
@@ -45,10 +45,10 @@ class Configurable:
         _config_cls: 对应的 ConfigView 类，子类必须设置
     """
 
-    _config_cls: ClassVar[Optional[type]] = None
+    _config_cls: ClassVar[type | None] = None
     """对应的 ConfigView 类。子类需覆盖为此值。"""
 
-    def __init__(self, cfg: Optional[object] = None):
+    def __init__(self, cfg: object | None = None):
         """初始化配置注入。
 
         Args:
@@ -67,5 +67,6 @@ class Configurable:
         """
         if self._cfg is not None:
             return self._cfg
-        assert self._config_cls is not None
+        if self._config_cls is None:
+            raise RuntimeError("Configurable._config_cls is None — not properly configured")
         return self._config_cls.from_global()

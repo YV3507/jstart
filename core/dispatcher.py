@@ -17,15 +17,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import (
-    Callable,
-    Awaitable,
-    Optional,
-    List,
-    Dict,
-)
 
+from utils.infra.logger import logger
 
 # ── 类型别名 ──────────────────────────────────────────────────────
 SendFunc = Callable[..., Awaitable[None]]
@@ -73,9 +68,9 @@ class EventDispatcher:
     """
 
     def __init__(self) -> None:
-        self._commands: Dict[str, CommandDef] = {}
-        self._message_handlers: List[MessageHandlerDef] = []
-        self._notice_handlers: List[NoticeHandlerDef] = []
+        self._commands: dict[str, CommandDef] = {}
+        self._message_handlers: list[MessageHandlerDef] = []
+        self._notice_handlers: list[NoticeHandlerDef] = []
 
     # ── 注册接口 ──────────────────────────────────────────────────
 
@@ -83,7 +78,7 @@ class EventDispatcher:
         self,
         name: str,
         handler: Callable[..., Awaitable[None]],
-        aliases: Optional[set[str]] = None,
+        aliases: set[str] | None = None,
         priority: int = 10,
         block: bool = True,
     ) -> CommandDef:
@@ -95,6 +90,12 @@ class EventDispatcher:
             priority=priority,
             block=block,
         )
+        if name in self._commands:
+            # 同名重复注册会静默覆盖旧处理器，属于配置错误，记录告警便于排查
+            logger.warning(
+                f"命令 '{name}' 重复注册，将覆盖已有处理器 "
+                f"({self._commands[name].handler.__name__} → {handler.__name__})"
+            )
         self._commands[name] = defn
         return defn
 
@@ -129,18 +130,18 @@ class EventDispatcher:
     # ── 查询接口 ──────────────────────────────────────────────────
 
     @property
-    def commands(self) -> Dict[str, CommandDef]:
+    def commands(self) -> dict[str, CommandDef]:
         return dict(self._commands)
 
     @property
-    def message_handlers(self) -> List[MessageHandlerDef]:
+    def message_handlers(self) -> list[MessageHandlerDef]:
         return list(self._message_handlers)
 
     @property
-    def notice_handlers(self) -> List[NoticeHandlerDef]:
+    def notice_handlers(self) -> list[NoticeHandlerDef]:
         return list(self._notice_handlers)
 
-    def get_command(self, name: str) -> Optional[CommandDef]:
+    def get_command(self, name: str) -> CommandDef | None:
         return self._commands.get(name)
 
     def clear(self) -> None:

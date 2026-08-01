@@ -12,7 +12,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from core.config_view import AgentServiceConfig
 
-
 _MOCK_COMPACTION_CFG = AgentServiceConfig(
     context_window_size=10000,
     auto_compact_pct=80,
@@ -147,6 +146,39 @@ class TestFindRecyclablePairs(unittest.TestCase):
         ]
         pairs = self.host._find_recyclable_pairs(messages)
         self.assertEqual(len(pairs), 0)
+
+    def test_stateful_tool_result_exempt(self):
+        """状态性工具结果（_adjust_effort）所在对不可回收"""
+        messages = [
+            {"role": "assistant", "tool_calls": [{"id": "call_1", "function": {"name": "adjust_effort"}}]},
+            {"role": "tool", "content": "effort 已调整为: high", "tool_call_id": "call_1"},
+            {"role": "assistant", "content": "好的"},
+        ]
+        pairs = self.host._find_recyclable_pairs(messages)
+        self.assertEqual(pairs, [])
+
+    def test_plugin_meta_pair_exempt(self):
+        """带 _plugin_meta 标记的助手消息所在对不可回收"""
+        messages = [
+            {"role": "assistant", "_plugin_meta": {"name": "x"}, "tool_calls": [{"id": "call_1"}]},
+            {"role": "tool", "content": "result", "tool_call_id": "call_1"},
+            {"role": "assistant", "content": "好的"},
+        ]
+        pairs = self.host._find_recyclable_pairs(messages)
+        self.assertEqual(pairs, [])
+
+    def test_stateful_pair_skipped_but_other_pair_found(self):
+        """状态性对跳过时不影响后续普通对的回收"""
+        messages = [
+            {"role": "assistant", "tool_calls": [{"id": "eff_1", "function": {"name": "adjust_effort"}}]},
+            {"role": "tool", "content": "effort 已调整为: high", "tool_call_id": "eff_1"},
+            {"role": "assistant", "tool_calls": [{"id": "call_2", "function": {"name": "search"}}]},
+            {"role": "tool", "content": "result", "tool_call_id": "call_2"},
+            {"role": "assistant", "content": "done"},
+        ]
+        pairs = self.host._find_recyclable_pairs(messages)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0]["indices"], [2, 3])
 
 
 class TestSanitizeMessages(unittest.TestCase):

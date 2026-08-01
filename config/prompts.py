@@ -14,8 +14,7 @@ PromptRegistry — 分层系统提示词注册表
   prompt = registry.assemble()
 """
 
-import functools
-from typing import Callable, Dict, List, Optional
+from collections.abc import Callable
 
 _DYNAMIC_BOUNDARY = "─── DYNAMIC BOUNDARY ───"
 _STATIC_BOUNDARY_ORDER = 1000
@@ -58,9 +57,9 @@ class PromptRegistry:
     """分层提示词注册表"""
 
     def __init__(self):
-        self._sections: Dict[str, PromptSection] = {}
-        self._order: List[str] = []
-        self._cached_static: Optional[str] = None
+        self._sections: dict[str, PromptSection] = {}
+        self._order: list[str] = []
+        self._cached_static: str | None = None
 
     def register(self, section: PromptSection) -> None:
         """
@@ -85,7 +84,7 @@ class PromptRegistry:
             if section.is_static:
                 self._cached_static = None
 
-    def get_section(self, name: str) -> Optional[PromptSection]:
+    def get_section(self, name: str) -> PromptSection | None:
         """获取已注册的章节"""
         return self._sections.get(name)
 
@@ -146,15 +145,15 @@ class PromptRegistry:
         return len(self._sections)
 
     @property
-    def static_sections(self) -> List[str]:
+    def static_sections(self) -> list[str]:
         return [n for n in self._order if self._sections[n].is_static]
 
     @property
-    def dynamic_sections(self) -> List[str]:
+    def dynamic_sections(self) -> list[str]:
         return [n for n in self._order if not self._sections[n].is_static]
 
 
-_global_registry: Optional[PromptRegistry] = None
+_global_registry: PromptRegistry | None = None
 
 
 def get_prompt_registry() -> PromptRegistry:

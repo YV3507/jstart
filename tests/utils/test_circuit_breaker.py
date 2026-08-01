@@ -24,8 +24,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils.infra.circuit_breaker import (
-    CircuitBreaker, CircuitBreakerOpenError, State,
-    register_cb, get_all_cb_stats, get_breakers,
+    CircuitBreaker,
+    CircuitBreakerOpenError,
+    State,
+    get_all_cb_stats,
+    get_breakers,
+    register_cb,
 )
 
 

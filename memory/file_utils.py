@@ -13,7 +13,7 @@ import re
 import warnings
 from typing import TYPE_CHECKING
 
-_CJK_RE = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]')
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
 
 _HAS_JEBA = False
 _HAS_JEBA_IMPORT: bool
@@ -27,7 +27,6 @@ with warnings.catch_warnings():
         _HAS_JEBA_IMPORT = True
     except ImportError:
         _HAS_JEBA_IMPORT = False
-        pass
 
 if TYPE_CHECKING:
     import jieba
@@ -61,7 +60,7 @@ def expand_query(query: str, enabled: bool) -> str:
     return " ".join(result_parts)
 
 
-_cjk_regex = re.compile(r'[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]')
+_cjk_regex = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
 
 _NEGATION_WORDS = {"不", "没", "别", "不要", "不喜欢"}
 

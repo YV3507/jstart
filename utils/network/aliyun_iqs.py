@@ -4,12 +4,14 @@
 提供统一的异步搜索接口，支持详细的请求/响应日志，便于调试。
 """
 
+from typing import Any
+
 import httpx
-from typing import List, Dict, Optional, Any
+
 from core.config_view import NetworkConfig
-from utils.infra.logger import logger
 from utils.infra.circuit_breaker import get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
+from utils.infra.logger import logger
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
 # 阿里云 IQS 搜索 API 的熔断保护。阈值 3 次，冷却 30s 较短（相比其他
@@ -24,7 +26,7 @@ def _get_cfg() -> NetworkConfig:
     return NetworkConfig.from_global()
 
 
-async def search_aliyun_iqs(query: str) -> Optional[List[Dict[str, str]]]:
+async def search_aliyun_iqs(query: str) -> list[dict[str, str]] | None:
     """
     调用阿里云 IQS 统一搜索 API。
 
@@ -40,7 +42,7 @@ async def search_aliyun_iqs(query: str) -> Optional[List[Dict[str, str]]]:
         return None
 
     # 从配置读取 endpoint（必须是不带路径的 host，例如 https://cloud-iqs.aliyuncs.com）
-    host = cfg.aliyun_iqs_endpoint.rstrip('/')
+    host = cfg.aliyun_iqs_endpoint.rstrip("/")
     # 注意：官方正确路径是 /search/unified
     path = "/search/unified"
     url = f"{host}{path}"
@@ -62,18 +64,31 @@ async def search_aliyun_iqs(query: str) -> Optional[List[Dict[str, str]]]:
         "Content-Type": "application/json"
     }
 
-    # 打印详细的请求信息（调试用）
+    # 打印详细的请求信息（调试用）；Authorization 头必须掩码，避免密钥泄漏到日志
+    safe_headers = {
+        k: ("***" if k.lower() == "authorization" else v)
+        for k, v in headers.items()
+    }
     logger.debug(f"阿里云 IQS 请求 URL: {url}")
-    logger.debug(f"阿里云 IQS 请求头: {headers}")
+    logger.debug(f"阿里云 IQS 请求头: {safe_headers}")
     logger.debug(f"阿里云 IQS 请求体: {payload}")
 
     try:
         cb = await get_or_create_cb("aliyun_iqs", threshold=_CB_IQS_THRESHOLD, window=_CB_IQS_WINDOW, cooldown=_CB_IQS_COOLDOWN)
 
         async def _do_search():
-            transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
-            async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout, transport=transport) as client:
+            # 使用默认 transport；此前 local_address="0.0.0.0" 会把源地址
+            # 绑定到通配地址，在 Windows 等平台 connect 前 bind 失败导致 IQS 整体不可用
+            async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout) as client:
                 response = await client.post(url, json=payload, headers=headers)
+            if response.status_code != 200:
+                # 非 200 在熔断器内部抛出，使熔断器正确记录失败；
+                # 否则 5xx/4xx 只 return None 会被记为成功，熔断形同虚设
+                raise httpx.HTTPStatusError(
+                    f"阿里云 IQS API 错误: {response.status_code}",
+                    request=response.request,
+                    response=response,
+                )
             return response
 
         try:
@@ -81,26 +96,26 @@ async def search_aliyun_iqs(query: str) -> Optional[List[Dict[str, str]]]:
         except CircuitBreakerOpenError:
             logger.warning("阿里云 IQS 熔断打开，跳过搜索")
             return None
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status == 429:
+                logger.warning("阿里云 IQS 请求频率超限（QPS 5），请稍后再试")
+            elif status == 403:
+                logger.error("阿里云 IQS 鉴权失败或余额不足，请检查 API Key 和服务状态")
+            else:
+                logger.error(f"阿里云 IQS API 错误: {status} - {e.response.text[:200]}")
+            return None
 
         # 打印响应状态和内容（调试用，内容可能较长，仅打印前500字符）
         logger.debug(f"阿里云 IQS 响应状态: {response.status_code}")
-        if response.status_code != 200:
-            logger.error(f"阿里云 IQS 响应内容: {response.text[:500]}")
-        else:
-            logger.debug(f"阿里云 IQS 响应内容: {response.text[:500]}...")
+        logger.debug(f"阿里云 IQS 响应内容: {response.text[:500]}...")
 
-        if response.status_code == 200:
+        try:
             data = response.json()
-            return _parse_response(data)
-        elif response.status_code == 429:
-            logger.warning("阿里云 IQS 请求频率超限（QPS 5），请稍后再试")
+        except ValueError as e:
+            logger.error(f"阿里云 IQS 响应解析失败: {e}")
             return None
-        elif response.status_code == 403:
-            logger.error("阿里云 IQS 鉴权失败或余额不足，请检查 API Key 和服务状态")
-            return None
-        else:
-            logger.error(f"阿里云 IQS API 错误: {response.status_code} - {response.text[:200]}")
-            return None
+        return _parse_response(data)
     except httpx.TimeoutException:
         logger.error("阿里云 IQS 请求超时")
         return None
@@ -109,7 +124,7 @@ async def search_aliyun_iqs(query: str) -> Optional[List[Dict[str, str]]]:
         return None
 
 
-def _parse_response(data: Dict[str, Any]) -> List[Dict[str, str]]:
+def _parse_response(data: dict[str, Any]) -> list[dict[str, str]]:
     """解析阿里云 IQS 返回的 JSON 数据，提取 title, url, snippet, main_text 等"""
     results = []
     page_items = data.get("pageItems", [])

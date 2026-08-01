@@ -14,21 +14,19 @@ RTK (Real-Time Tokenization Filter)
 """
 
 import re
-from typing import Tuple
-
 
 _REDUNDANCY_PATTERNS = [
-    (re.compile(r'\n{3,}'), '\n\n'),
-    (re.compile(r'[ \t]{2,}'), ' '),
-    (re.compile(r'…{2,}'), '…'),
-    (re.compile(r'\.{4,}'), '...'),
-    (re.compile(r'^[ \t]+\n', re.MULTILINE), ''),
-    (re.compile(r'\n[ \t]+$', re.MULTILINE), ''),
-    (re.compile(r'^\s*[-–—]+\s*$', re.MULTILINE), ''),
+    (re.compile(r"\n{3,}"), "\n\n"),
+    (re.compile(r"[ \t]{2,}"), " "),
+    (re.compile(r"…{2,}"), "…"),
+    (re.compile(r"\.{4,}"), "..."),
+    (re.compile(r"^[ \t]+\n", re.MULTILINE), ""),
+    (re.compile(r"\n[ \t]+$", re.MULTILINE), ""),
+    (re.compile(r"^\s*[-–—]+\s*$", re.MULTILINE), ""),
 ]
 
 
-def rtk_filter(text: str) -> Tuple[str, int]:
+def rtk_filter(text: str) -> tuple[str, int]:
     """
     对工具输出进行实时冗余裁剪。
 

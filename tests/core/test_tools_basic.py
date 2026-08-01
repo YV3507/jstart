@@ -492,7 +492,7 @@ class TestOniWikiCache(unittest.TestCase):
             section="", content="", file_path="",
         )
         score = self.tool._score_chunk(chunk, "金属")
-        # 标题部分匹配 2.0（"金属"在"标题"中没出现，但含在query的单个word中? 
+        # 标题部分匹配 2.0（"金属"在"标题"中没出现，但含在query的单个word中?
         # 不对，query_lower = "金属"，title_lower = "标题"，所以 title 部分匹配不会触发
         # 只有 tag 匹配: tag "金属" == query "金属" → 3.0
         self.assertEqual(score, 3.0)

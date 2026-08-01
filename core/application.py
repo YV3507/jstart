@@ -25,13 +25,13 @@ import asyncio
 import os
 import time
 
-from core.config_view import EntryConfig
-from core.init_modules import init_all
-from core.runtime import NoneBotRuntime
-from config.logging_config import setup_root_logger
-from config.config_loader import validate_current_config
 from config.config_loader import config as _raw_config
+from config.config_loader import validate_current_config
 from config.constants import sync_webui_editable_fields, validate_field_visibility
+from config.logging_config import setup_root_logger
+from core.config_view import EntryConfig
+from base.runtime import RuntimeProtocol
+from core.init_modules import init_all
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 
@@ -45,10 +45,15 @@ class Application:
     - 按需执行（如不挂载 WebUI）
     - 一致的异常处理模式
     - 可测试性（各阶段可单独调用）
+    - 运行时可注入（接受 RuntimeProtocol 实现，便于测试和替换框架）
     """
 
-    def __init__(self):
-        self.runtime = NoneBotRuntime()
+    def __init__(self, rt: RuntimeProtocol | None = None):
+        if rt is not None:
+            self.runtime = rt
+        else:
+            from core.runtime import NoneBotRuntime
+            self.runtime = NoneBotRuntime()
         self._bot_connect_last_time: dict = {}
 
     # ════════════════════════════════════════════════════════════
@@ -135,8 +140,8 @@ class Application:
 
     def bind_handlers(self) -> None:
         """导入事件处理器并绑定到框架。"""
-        # 主消息处理器（handlers.message 使用 NoneBot 装饰器）
-        import handlers.message  # noqa: F401
+        # 主消息处理器（handlers.message 使用 NoneBot 装饰器，副作用导入）
+        import handlers.message  # noqa: F401  # type: ignore[reportUnusedImport]
 
         # 通过 dispatcher 注册的命令/处理器绑定到 NoneBot
         from core.event_bindings import bind_all
@@ -192,25 +197,72 @@ class Application:
 
     def run(self) -> None:
         """执行完整启动流程，阻塞至框架停止。"""
-        cfg = self.bootstrap()
-        self.init_framework(cfg)
-        self.init_services()
-        self.validate_config()
-        self.bind_handlers()
-        self.mount_webui()
-        self.mount_wechat()
+        try:
+            cfg = self.bootstrap()
+            self.init_framework(cfg)
+            self.init_services()
+            self.validate_config()
+            self.bind_handlers()
+            self.mount_webui()
+            self.mount_wechat()
 
-        # 全局异常处理器
-        loop = asyncio.get_event_loop()
+            # 全局异常处理器（通过 on_startup 在正确的事件循环上注册）
+            async def _setup_exception_handler():
+                loop = asyncio.get_running_loop()
+                def _handle_global_exception(_event_loop, context):
+                    msg = context.get("exception") or context.get("message", str(context))
+                    if isinstance(context.get("exception"), asyncio.CancelledError):
+                        logger.warning(f"任务被取消: {msg}")
+                    else:
+                        logger.error(f"全局异常: {msg}")
+                loop.set_exception_handler(_handle_global_exception)
 
-        def _handle_global_exception(event_loop, context):
-            msg = context.get("exception", context["message"])
-            if isinstance(context.get("exception"), asyncio.CancelledError):
-                logger.warning(f"任务被取消: {msg}")
-            else:
-                logger.error(f"全局异常: {msg}")
+            self.runtime.on_startup(_setup_exception_handler)
 
-        loop.set_exception_handler(_handle_global_exception)
+            # 启动事件循环
+            self.runtime.run()
+        finally:
+            # run() 返回（框架停止）或任何启动阶段异常时执行统一清理，
+            # 避免"半初始化"状态退出（已注册服务/子进程/日志 sink 残留）
+            try:
+                asyncio.run(self.shutdown())
+            except Exception as e:
+                logger.error(f"关闭流程异常: {e}")
 
-        # 启动事件循环
-        self.runtime.run()
+    async def shutdown(self) -> None:
+        """优雅关闭：释放资源、关闭后台任务。
+
+        顺序：
+          1. 关闭 Skill 进程池（Worker 子进程）
+          2. 关闭所有注册服务（记忆服务会持久化 recent_facts，LLM 等如有 close 方法）
+
+        幂等：可多次调用，重复关闭不报错。
+        """
+        from base.service_registry import registry
+
+        # 1. Skill 进程池（全局单例，由 core/tools/skill_execution.py 维护）
+        try:
+            from core.tools.skill_execution import skill_process_pool
+            if skill_process_pool._workers:
+                await skill_process_pool.shutdown()
+        except Exception as e:
+            logger.warning(f"关闭 Skill 进程池失败: {e}")
+
+        # 2. 关闭所有注册服务（关闭所有带 close 方法的服务）
+        close_errors = []
+        for key in list(registry.all_services.keys()):
+            try:
+                svc = registry.typed_get_or_none(key, object)
+                close_method = getattr(svc, "close", None)
+                if close_method is None:
+                    continue
+                if asyncio.iscoroutinefunction(close_method):
+                    await close_method()
+                else:
+                    close_method()
+            except Exception as e:
+                close_errors.append((key, e))
+        if close_errors:
+            for key, e in close_errors:
+                logger.warning(f"关闭服务 {key} 失败: {e}")
+        logger.info("应用已优雅关闭")

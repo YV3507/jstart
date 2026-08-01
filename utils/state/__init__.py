@@ -13,16 +13,12 @@
     md.processed_message_ids
 """
 
-from . import conversation_store
-from . import cache_cleaners
-from . import cache_usage
-from . import compaction
-from . import message_dedup
+from . import cache_cleaners, cache_usage, compaction, conversation_store, message_dedup
 
 __all__ = [
-    "conversation_store",
     "cache_cleaners",
     "cache_usage",
     "compaction",
+    "conversation_store",
     "message_dedup",
 ]

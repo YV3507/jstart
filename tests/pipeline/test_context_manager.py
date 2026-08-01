@@ -11,10 +11,10 @@
   可选的 cfg 参数），测试中直接构造 mock ContextManagerConfig 实例。
 """
 
-import sys
-import unittest
-import time
 import asyncio
+import sys
+import time
+import unittest
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -23,17 +23,17 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from core.config_view import ContextManagerConfig
 from pipeline.manager import (
-    get_conversation_id,
-    get_context_messages,
-    update_context,
-    conversation_context,
-    context_lock,
-    commit_agent_history,
-    get_agent_history,
-    set_agent_history,
     _is_hot_migratable,
-    clear_conversation_context,
     clear_compressed_session,
+    clear_conversation_context,
+    commit_agent_history,
+    context_lock,
+    conversation_context,
+    get_agent_history,
+    get_context_messages,
+    get_conversation_id,
+    set_agent_history,
+    update_context,
 )
 
 _UNLIMITED_CFG = ContextManagerConfig(
@@ -659,13 +659,13 @@ class TestCommitAgentHistorySafety(unittest.IsolatedAsyncioTestCase):
     """
 
     async def asyncSetUp(self):
-        from pipeline.manager import conversation_context, context_lock
+        from pipeline.manager import context_lock, conversation_context
         async with context_lock:
             conversation_context.clear()
 
     async def test_commit_with_deleted_entry_no_keyerror(self):
         """entry 在 commit 中被 clear_conversation_context 删除 → 不抛 KeyError"""
-        from pipeline.manager import commit_agent_history, clear_conversation_context
+        from pipeline.manager import clear_conversation_context, commit_agent_history
         conv_id = "group_keyerror_test"
 
         # 先建立 context entry

@@ -2,15 +2,16 @@
 # tests/memory/test_file_utils.py
 """
 文件记忆通用工具函数测试
-"""  
+"""
 
 import pytest
+
 from memory.file_utils import (
-    has_cjk,
-    expand_query,
     cjk_relevance_boost,
-    guess_importance,
+    expand_query,
     extract_facts,
+    guess_importance,
+    has_cjk,
 )
 
 

@@ -11,27 +11,34 @@ utils/global_state/ 保留为向后兼容的 re-export 层。
 import asyncio
 import gc
 from collections import defaultdict, deque
-from typing import Dict, List, Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from cachetools import TTLCache
 
-from utils.state import conversation_store as _conversation_store
+from utils.infra.circuit_breaker import get_breakers, get_cb_lock, set_breakers
 from utils.state import cache_cleaners as _cache_cleaners
-from utils.state import message_dedup as _message_dedup
-from utils.state import compaction as _compaction
 from utils.state import cache_usage as _cache_usage
-from utils.throttle.throttle import (
-    get_global_requests, get_user_limits, get_user_locks, get_global_lock,
-)
-from utils.infra.circuit_breaker import get_breakers, get_cb_lock
+from utils.state import compaction as _compaction
+from utils.state import conversation_store as _conversation_store
+from utils.state import message_dedup as _message_dedup
 from utils.state.compaction import CompactionHistoryEntry
+from utils.throttle.throttle import (
+    get_global_lock,
+    get_global_requests,
+    get_user_limits,
+    get_user_locks,
+    set_global_requests,
+    set_user_limits,
+    set_user_locks,
+)
 
 
 class _CacheCleanerDomain:
     """缓存清理器注册表域（委托到 utils.cache_cleaners）"""
 
     def __init__(self):
-        self.cleaners: List[Callable[[], None]] = _cache_cleaners.get_cleaners()
+        self.cleaners: list[Callable[[], None]] = _cache_cleaners.get_cleaners()
 
     def register(self, cleaner: Callable[[], None]) -> None:
         _cache_cleaners.register(cleaner)
@@ -44,64 +51,104 @@ class _CacheCleanerDomain:
 
 
 class _MessageDedupDomain:
-    """消息去重域"""
+    """消息去重域（代理到 utils.state.message_dedup 模块级状态）"""
 
-    def __init__(self):
-        self.processed_message_ids: Optional[TTLCache] = None
-        self.active_handlers: int = 0
-        self.handlers_lock: asyncio.Lock = _message_dedup.handlers_lock
+    _PROXIED_ATTRS = {"processed_message_ids", "active_handlers", "handlers_lock"}
 
-    def reset(self) -> Dict[str, int]:
-        sizes = {
-            "processed_message_ids": len(self.processed_message_ids) if self.processed_message_ids else 0,
-            "active_handlers": self.active_handlers,
-        }
-        self.processed_message_ids = None
-        self.active_handlers = 0
-        return sizes
+    def __getattribute__(self, name):
+        if name in type(self)._PROXIED_ATTRS:
+            return getattr(_message_dedup, name)
+        return super().__getattribute__(name)
+
+    def __setattr__(self, name, value):
+        if name in type(self)._PROXIED_ATTRS:
+            setattr(_message_dedup, name, value)
+        else:
+            super().__setattr__(name, value)
+
+    def reset(self) -> dict[str, int]:
+        return _message_dedup.reset()
 
 
 class _ConversationDomain:
-    """短期上下文域（委托到 utils.conversation_store）"""
+    """短期上下文域（代理到 utils.conversation_store 模块级状态）"""
 
-    def __init__(self):
-        self.context: Dict[str, Dict[str, Any]] = _conversation_store.get_context()
-        self.lock: asyncio.Lock = _conversation_store.get_lock()
+    @property
+    def context(self) -> dict[str, dict[str, Any]]:
+        return _conversation_store.get_context()
 
-    def reset(self) -> int:
-        return _conversation_store.clear()
+    @context.setter
+    def context(self, value: dict[str, dict[str, Any]]) -> None:
+        _conversation_store.set_context(value)
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        return _conversation_store.get_lock()
+
+    async def reset(self) -> int:
+        return await _conversation_store.clear()
 
 
 class _RateLimitDomain:
-    """限流域（委托到 utils.throttle.throttle）"""
+    """限流域（代理到 utils.throttle.throttle 模块级状态）"""
 
-    def __init__(self):
-        self.global_requests = get_global_requests()
-        self.global_lock = get_global_lock()
-        self.user_limits = get_user_limits()
-        self.user_locks = get_user_locks()
+    @property
+    def global_requests(self) -> deque:
+        return get_global_requests()
 
-    def reset(self) -> Dict[str, int]:
+    @global_requests.setter
+    def global_requests(self, value: deque) -> None:
+        set_global_requests(value)
+
+    @property
+    def global_lock(self) -> asyncio.Lock:
+        return get_global_lock()
+
+    @property
+    def user_limits(self) -> defaultdict:
+        return get_user_limits()
+
+    @user_limits.setter
+    def user_limits(self, value: defaultdict) -> None:
+        set_user_limits(value)
+
+    @property
+    def user_locks(self) -> defaultdict:
+        return get_user_locks()
+
+    @user_locks.setter
+    def user_locks(self, value: defaultdict) -> None:
+        set_user_locks(value)
+
+    def reset(self) -> dict[str, int]:
         sizes = {
-            "global_requests": len(self.global_requests),
-            "user_limits": len(self.user_limits),
+            "global_requests": len(get_global_requests()),
+            "user_limits": len(get_user_limits()),
         }
-        self.global_requests.clear()
-        self.user_limits.clear()
-        self.user_locks.clear()
+        get_global_requests().clear()
+        get_user_limits().clear()
+        get_user_locks().clear()
         return sizes
 
 
 class _CircuitBreakerDomain:
-    """熔断器注册表域（委托到 utils.infra.circuit_breaker）"""
+    """熔断器注册表域（代理到 utils.infra.circuit_breaker 模块级状态）"""
 
-    def __init__(self):
-        self.breakers = get_breakers()
-        self.lock = get_cb_lock()
+    @property
+    def breakers(self) -> dict:
+        return get_breakers()
+
+    @breakers.setter
+    def breakers(self, value: dict) -> None:
+        set_breakers(value)
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        return get_cb_lock()
 
     def reset(self) -> int:
-        count = len(self.breakers)
-        self.breakers.clear()
+        count = len(get_breakers())
+        get_breakers().clear()
         return count
 
 
@@ -125,7 +172,7 @@ class _CacheUsageDomain:
         else:
             super().__setattr__(name, value)
 
-    def reset(self) -> Dict[str, int]:
+    def reset(self) -> dict[str, int]:
         return _cache_usage.tracker.reset()
 
     @property
@@ -168,7 +215,7 @@ class _CompactionDomain:
     def get_backoff_count(self) -> int:
         return _compaction.get_backoff_count()
 
-    def get_latest(self) -> Optional[CompactionHistoryEntry]:
+    def get_latest(self) -> CompactionHistoryEntry | None:
         return _compaction.get_latest()
 
     def reset(self) -> int:
@@ -199,7 +246,7 @@ class GlobalState:
     # ── 向后兼容属性委托 ──────────────────────────────────────────
 
     @property
-    def cache_cleaners(self) -> List[Callable[[], None]]:
+    def cache_cleaners(self) -> list[Callable[[], None]]:
         return self.cache_cleaners_domain.cleaners
 
     @cache_cleaners.setter
@@ -207,7 +254,7 @@ class GlobalState:
         self.cache_cleaners_domain.cleaners = value
 
     @property
-    def processed_message_ids(self) -> Optional[TTLCache]:
+    def processed_message_ids(self) -> TTLCache | None:
         return self.message_dedup_domain.processed_message_ids
 
     @processed_message_ids.setter
@@ -227,7 +274,7 @@ class GlobalState:
         return self.message_dedup_domain.handlers_lock
 
     @property
-    def conversation_context(self) -> Dict[str, Dict[str, Any]]:
+    def conversation_context(self) -> dict[str, dict[str, Any]]:
         return self.conversation_domain.context
 
     @conversation_context.setter
@@ -293,11 +340,11 @@ class GlobalState:
     def cache_usage(self) -> _CacheUsageDomain:
         return self.cache_usage_domain
 
-    def reset(self) -> Dict[str, Any]:
+    async def reset(self) -> dict[str, Any]:
         sizes = self.stats()
         self.cache_cleaners_domain.reset()
         self.message_dedup_domain.reset()
-        self.conversation_domain.reset()
+        await self.conversation_domain.reset()
         self.rate_limit_domain.reset()
         self.circuit_breaker_domain.reset()
         self.cache_usage_domain.reset()
@@ -305,13 +352,13 @@ class GlobalState:
         gc.collect()
         return sizes
 
-    def reset_conversations(self) -> int:
-        return self.conversation_domain.reset()
+    async def reset_conversations(self) -> int:
+        return await self.conversation_domain.reset()
 
-    def reset_rate_limits(self) -> Dict[str, int]:
+    def reset_rate_limits(self) -> dict[str, int]:
         return self.rate_limit_domain.reset()
 
-    def reset_message_dedup(self) -> Dict[str, int]:
+    def reset_message_dedup(self) -> dict[str, int]:
         return self.message_dedup_domain.reset()
 
     def reset_circuit_breakers(self) -> int:
@@ -321,7 +368,7 @@ class GlobalState:
     def collect_garbage() -> int:
         return gc.collect()
 
-    def stats(self) -> Dict[str, int | float]:
+    def stats(self) -> dict[str, int | float]:
         return {
             "cache_cleaners": len(self.cache_cleaners_domain.cleaners),
             "processed_message_ids": len(self.message_dedup_domain.processed_message_ids) if self.message_dedup_domain.processed_message_ids else 0,

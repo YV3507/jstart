@@ -5,8 +5,9 @@
 """
 
 import pytest
-from utils.state import message_dedup
 from cachetools import TTLCache
+
+from utils.state import message_dedup
 
 
 @pytest.fixture(autouse=True)

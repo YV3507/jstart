@@ -278,13 +278,7 @@ sequenceDiagram
 2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`。此外，handler 早期返回路径（权限/限流）中通过 `ctx._cancel_enhance_task()` 显式取消引用/转发解析后台任务。
 3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位
 
-```python
-# 管线步骤中的使用示例
-async def some_step(ctx: MessageContext):
-    temp_file = create_temp_resource()
-    ctx.track_resource(lambda: cleanup_temp(temp_file))
-    ...
-```
+管线步骤中的使用示例见源码 [`pipeline/message_context.py`](../pipeline/message_context.py#L265-L270) 中的 `track_resource()` 方法签名及调用处。
 
 设计保证：
 - **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空
@@ -367,6 +361,10 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 - 5 个核心服务类（LLM / Memory / Agent / OCR / Audit）通过 `Configurable` 混入类获得统一 `_get_cfg()` 并支持测试注入。
 - 新增 ConfigView 时仅需声明字段列表，无需编写任何映射代码。
 
+> **Pydantic 版本升级风险**：项目强制依赖 `pydantic>=2.12.0`（见 [`pyproject.toml`](../pyproject.toml#L12-L13)）。`_SettingsMeta` 元类（[`config/config_loader.py`](../config/config_loader.py#L113-L132)）使用了 Pydantic V2 独有的 `model_fields` 属性和 `default_factory` lambda 热重载捕获机制；`ConfigViewBase`（[`base/config_view_base.py#L75-L80`](../base/config_view_base.py#L75-L80)）通过 `__getattr__` 惰性代理到 `_values` 字典。升级 Pydantic 主版本时需重点审查以上三处对 V2 特有 API 的依赖。
+>
+> **依赖版本锁定概况**（详见 [`pyproject.toml`](../pyproject.toml#L1-L70)）：全部 23 个主依赖均仅声明 `>=` 下界约束，**无一设置上界**。唯一例外是 `onnxruntime<1.24`（`test`/`chromadb` 可选组）。关键依赖 openai、httpx、fastapi、nonebot2 均无上界。[`uv.lock`](../uv.lock) 存在提供实际锁定能力，但宽松约束意味着 `uv sync --upgrade` 可能一次拉入多个大版本变更。项目未配置 Dependabot 或 Renovate 自动化依赖更新。
+
 ```
 [config_loader.py]
     │
@@ -422,17 +420,7 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 
 **缓存注册表** (`utils/infra/cache_registry.py`) 要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
 
-**全局状态容器** (`utils/state/domains.py`) 集中管理所有跨模块的全局可变状态，各域类委托到独立状态模块：
-
-```python
-from utils.state.domains import GlobalState
-state = GlobalState()  # 全局单例
-# 容器属性：state.cache_cleaners / state.conversation_context / state.circuit_breakers
-#           state.global_requests / state.user_limits / state.processed_message_ids
-#           state.cache_usage (cache_read_tokens, cache_miss_tokens, hit_rate)
-state.reset()          # 一键清理所有状态（测试用）
-state.stats()          # 返回各容器大小统计
-```
+**全局状态容器** ([`utils/state/domains.py`](../utils/state/domains.py)) 集中管理所有跨模块的全局可变状态，各域类委托到独立状态模块。`GlobalState` 单例的容器属性、`reset()` 和 `stats()` 方法详见源码。
 
 设计原则：
 - **集中不耦合**：状态集中声明，各模块仍自行管理业务逻辑。
@@ -452,6 +440,8 @@ state.stats()          # 返回各容器大小统计
 | 注入检测 | adaptive_router | 轻量 LLM 判断指令注入 |
 | 上下文扫描 | `security.py` | 多轮渐进式攻击检测 |
 | 自动黑名单 | `auto_blacklist.py` | 累计触发阈值后自动拉黑并热重载 |
+
+> **外部服务错误码参考**：各第三方 API 的错误码分类与异常定义集中在 [`utils/infra/errors.py`](../utils/infra/errors.py)（如 `BaiduAuditError` 对应 282107 审核失败、`BaiduImageError` 对应 216200-216202 图片格式错误），具体判定逻辑在 [`utils/network/baidu_error_handler.py`](../utils/network/baidu_error_handler.py#L69-L114)。外部服务升级 API 版本时，维护者需同步更新上述文件中的错误码映射。
 
 ### 2.6 Agent 工具调用
 
@@ -698,6 +688,10 @@ sequenceDiagram
 
 所有模板均嵌入在项目源文件中（`bot.py`、`adapters/wechat/bot.py`、`scripts/mask_log.py` 末尾注释）。详细运维指南见 [快速开始 → 运维文件速查](quick-start.md#8-运维文件速查)。
 
+**第三方适配降级行为**：微信桥接在 iLink SDK 异常时自动切换至降级模式，逻辑见 [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py)；NapCat 私有 API（如贴表情）不可用时对应处理见 [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py)。两处均可通过配置项（`WeChatConfig`、`OneBotConfig`）控制降级阈值。
+
+**NapCat 耦合范围**（基于静态分析）：NapCat 特定逻辑集中在 [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py)（152 行隔离层）和 [`commands/napcat_admin.py`](../commands/napcat_admin.py)（3 个私有 API 命令）两个专用文件中。全代码库 NapCat 引用的 Python 源文件共 7 个（~14%），**核心业务层（core/services/、core/tools/、core/plugins/）和微信适配器渗透率为 0%**，协议抽象层（base/）仅注释提及。已知问题：[`adapters/onebot_v11/bot.py`](../adapters/onebot_v11/bot.py#L198-L209) 中存在 3 行 NapCat 字段兼容代码未走隔离层，属于技术债。
+
 ---
 
 ## 六、扩展指南
@@ -707,10 +701,11 @@ sequenceDiagram
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / get_group_msg_history / get_friend_msg_history + 动态注入 _adjust_effort）。RTK 由 `BaseTool.output_filter()` 自动调用，非独立工具 |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 8 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / get_group_msg_history / get_friend_msg_history，注册详见 [`core/services/agent.py`](../core/services/agent.py#L68-L76)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具 |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方"七、全局状态管理"） |
+| 记忆后端迁移 | `scripts/` 目录 | 文件记忆 ↔ ChromaDB 双向迁移见 [`scripts/migrate_file_to_chromadb.py`](../scripts/migrate_file_to_chromadb.py) 和 [`scripts/migrate_chromadb_to_file.py`](../scripts/migrate_chromadb_to_file.py)；数据导出见 [`scripts/export_file_memory.py`](../scripts/export_file_memory.py) / [`scripts/export_chromadb_memory.py`](../scripts/export_chromadb_memory.py)；导入见 [`scripts/import_memory.py`](../scripts/import_memory.py) |
 
 ---
 
@@ -894,6 +889,24 @@ Agent 模式并发安全设计要点：
 - Token 计数器：仅 Agent 单线程写入
 - 压缩历史记录：仅 Agent 单线程访问
 - 清理器列表：仅启动时注册
+
+---
+
+## 附 C：测试基础设施
+
+测试套件概况（基于 [`tests/`](../tests/) 目录静态分析）：
+
+| 指标 | 数值 |
+|------|------|
+| 测试文件数 | 79 个 |
+| 测试函数数（`def test_`） | ~1488 个 |
+| 覆盖子目录 | 14 个（adapters/、base/、commands/、config/、core/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、utils/、utils/infra/、utils/media/image_caption/、utils/network/、webui/） |
+| pytest 配置 | [`pyproject.toml`](../pyproject.toml#L100-L104)（testpaths + filterwarnings，**无 `--cov` 配置**） |
+| 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
+| CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 仅运行 `pytest --benchmark-skip`，不收集覆盖率） |
+| 测试子目录 `__init__.py` | **仅顶层存在**，12 个子目录均缺失 |
+
+> 测试策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)，`ServiceRegistry.isolate()` 和 `GlobalState.reset()` 的具体用法见 [§七](#七全局状态管理)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
 
 
 

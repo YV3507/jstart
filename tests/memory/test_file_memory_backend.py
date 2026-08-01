@@ -8,14 +8,14 @@ FileMemoryBackend 依赖 aiosqlite / aiofiles，这些在部分环境中可能�
 确保测试在 Ubuntu 和 Windows 上都能独立运行，不依赖真实数据库和文件系统。
 """
 
-import sys
 import json
+import sqlite3
+import sys
 import time
-import shutil
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock, mock_open, PropertyMock
-from typing import Any
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -42,7 +42,6 @@ if _MISSING_MODULES:
     _patcher.start()
 
 from core.config_view import MemoryServiceConfig
-
 
 _BASE_CFG_DEFAULTS: dict[str, Any] = dict(
     enable_long_term_memory=False,
@@ -421,7 +420,7 @@ class TestExpandQuery(unittest.TestCase):
         self.assertEqual(expand_query("测试查询", False), "测试查询")
 
     def test_cjk_query_without_jieba(self):
-        from memory.file_utils import expand_query, _HAS_JEBA
+        from memory.file_utils import _HAS_JEBA, expand_query
         if not _HAS_JEBA:
             self.assertEqual(expand_query("测试查询", True), "测试查询")
 
@@ -656,6 +655,17 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
 # 后台备份循环测试
 # ════════════════════════════════════════════════════════════
 
+_REAL_SQLITE_CONNECT = sqlite3.connect
+
+
+def _backup_ro_connect_raises(path, *args, **kwargs):
+    """mock side_effect：仅对备份的只读连接（file:...mode=ro）抛错以触发回退，
+    其余调用（如 __init__._init_db）走真实 sqlite3.connect。"""
+    if "mode=ro" in str(path):
+        raise sqlite3.OperationalError("cannot open")
+    return _REAL_SQLITE_CONNECT(path, *args, **kwargs)
+
+
 class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
     """测试 _backup_database, _maintain_database, _cleanup_logs"""
 
@@ -669,9 +679,10 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
     @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
     @patch("shutil.copy2")
+    @patch("sqlite3.connect", side_effect=_backup_ro_connect_raises)
     @patch("pathlib.Path.glob", return_value=[])
     @patch("pathlib.Path.mkdir", return_value=None)
-    async def test_backup_database_creates_backup(self, mock_mkdir, mock_glob, mock_copy2, mock_aiosqlite):
+    async def test_backup_database_creates_backup(self, mock_mkdir, mock_glob, mock_sqlite_connect, mock_copy2, mock_aiosqlite):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
 
@@ -684,10 +695,11 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
     @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
     @patch("shutil.copy2")
+    @patch("sqlite3.connect", side_effect=_backup_ro_connect_raises)
     @patch("pathlib.Path.mkdir", return_value=None)
     @patch("pathlib.Path.unlink")
     async def test_backup_database_rotates_old_backups(
-        self, mock_unlink, mock_mkdir, mock_copy2, mock_aiosqlite,
+        self, mock_unlink, mock_mkdir, mock_sqlite_connect, mock_copy2, mock_aiosqlite,
     ):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
@@ -727,6 +739,34 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
         excess = len(old_backups) - cfg.file_memory_backup_count
         unlinked = sum(1 for b in old_backups if b.unlink_called)
         self.assertEqual(unlinked, excess)
+
+    @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
+    @patch("shutil.copy2")
+    @patch("pathlib.Path.glob", return_value=[])
+    @patch("pathlib.Path.mkdir", return_value=None)
+    async def test_backup_database_uses_sqlite_backup_api(
+        self, mock_mkdir, mock_glob, mock_copy2, mock_aiosqlite,
+    ):
+        """备份成功路径：应使用 sqlite3 在线备份 API，而非裸复制。"""
+        fake_src = MagicMock()
+        fake_src.backup = MagicMock()
+        fake_src.close = MagicMock()
+        fake_dst = MagicMock()
+        fake_dst.close = MagicMock()
+
+        def _fake_connect(path, *args, **kwargs):
+            if "mode=ro" in str(path):
+                return fake_src
+            return fake_dst
+
+        with patch("sqlite3.connect", side_effect=_fake_connect):
+            cfg = self._make_backup_cfg()
+            from memory.file_backend import FileMemoryBackend
+            backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_backup.db", cfg=cfg)
+            await backend._backup_database()
+
+        fake_src.backup.assert_called_once_with(fake_dst)
+        mock_copy2.assert_not_called()
 
     @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
     async def test_maintain_database_runs_pragmas(self, mock_aiosqlite):

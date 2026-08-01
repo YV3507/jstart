@@ -55,6 +55,8 @@ class LLMServiceConfig(ConfigViewBase):
         "effort_high_temperature", "effort_high_memory_top_k",
         "effort_high_enable_query_rewrite", "effort_high_enable_ai_retrieval",
         "effort_adjust_cooldown", "effort_adjust_max_level",
+        # Token 预算控制
+        "context_window_size",
     ]
 
 

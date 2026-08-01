@@ -1,10 +1,8 @@
 # config/fields/core.py
-from pathlib import Path
 
 # =============================================================================
 # 配置预设（独立文件，仅在此处导入以保持统一入口）
 # =============================================================================
-from config.presets import CONFIG_PRESETS
 
 
 # =============================================================================
@@ -42,6 +40,8 @@ CONTAINER_HOST_HOME_MAP = "/host"
 ONE_BOT_API_BASE = "http://127.0.0.1:3000"
 """OneBot 客户端 HTTP API 地址。用于调用 OneBot 接口发送消息、获取群信息等。"""
 
+# ⚠️ 将实际 Access Token 配置在 .env 或环境变量 onebot_access_token 中
+#    此默认值仅用于本地开发，部署前请务必修改
 onebot_access_token = "tGBEeUBgzW-TUAZ."
 """OneBot 客户端访问令牌（Access Token）。用于 API 请求鉴权，需与 OneBot 客户端配置一致。"""
 

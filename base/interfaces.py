@@ -17,7 +17,7 @@
   - 接口实现：core/services/ 下的各服务类
 """
 
-from typing import Protocol, List, Dict, Any, Optional, Tuple, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 class LLMService(Protocol):
@@ -27,7 +27,7 @@ class LLMService(Protocol):
     实现类见 core/services/llm.py。
     """
 
-    async def call(self, messages: List[Dict[str, str]], model: str, **kwargs) -> str:
+    async def call(self, messages: list[dict[str, str]], model: str, **kwargs) -> str:
         """调用 LLM 生成回复。
 
         Args:
@@ -69,7 +69,7 @@ class MemoryService(Protocol):
     实现类见 core/services/memory.py（门面模式）及 memory/ 下各后端。
     """
 
-    async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+    async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         """添加一条记忆记录。
 
         Args:
@@ -80,7 +80,7 @@ class MemoryService(Protocol):
         """
         ...
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None) -> list[str]:
         """检索与查询最相关的记忆条目。
 
         Args:
@@ -94,7 +94,7 @@ class MemoryService(Protocol):
         """
         ...
 
-    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
         """自适应检索：根据 effort 级别动态调整检索策略。
 
         简单问题（effort="low"）使用较少 top_k 快速检索，
@@ -110,7 +110,7 @@ class MemoryService(Protocol):
         """
         ...
 
-    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> List[str]:
+    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
         """基于实体关系的精确检索。
 
         利用从对话中提取的实体关系图，精确匹配相关记忆。
@@ -172,7 +172,7 @@ class MemoryAdminService(Protocol):
     运行时可通过 isinstance() 检查服务实例是否支持管理操作。
     """
 
-    async def get_conversation_ids(self) -> List[Dict[str, Any]]:
+    async def get_conversation_ids(self) -> list[dict[str, Any]]:
         """获取所有会话ID列表。
 
         Returns:
@@ -180,7 +180,7 @@ class MemoryAdminService(Protocol):
         """
         ...
 
-    async def list_memories(self, conversation_id: Optional[str] = None, page: int = 1, page_size: int = 20, keyword: Optional[str] = None, role: Optional[str] = None, sort_order: str = "desc") -> dict:
+    async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
         """分页查询记忆条目。
 
         Args:
@@ -277,7 +277,7 @@ class MemeService(Protocol):
     自动收集和随机抽取等功能。
     """
 
-    async def get_by_tag(self, tag: str) -> Optional[str]:
+    async def get_by_tag(self, tag: str) -> str | None:
         """根据标签查找表情包文件路径。
 
         Args:
@@ -288,7 +288,7 @@ class MemeService(Protocol):
         """
         ...
 
-    async def add_meme(self, file_hash: str, file_path: str, source: str, group_id: Optional[int] = None, user_id: Optional[int] = None, tags: Optional[List[str]] = None) -> int:
+    async def add_meme(self, file_hash: str, file_path: str, source: str, group_id: int | None = None, user_id: int | None = None, tags: list[str] | None = None) -> int:
         """添加表情包记录。
 
         Args:
@@ -311,7 +311,7 @@ class MemeService(Protocol):
         """
         ...
 
-    async def get_meme_id_by_path(self, file_path: str) -> Optional[int]:
+    async def get_meme_id_by_path(self, file_path: str) -> int | None:
         """根据文件路径获取表情包 ID。
 
         Args:
@@ -322,14 +322,14 @@ class MemeService(Protocol):
         """
         ...
 
-    async def get_meme_info(self, meme_id: int) -> Optional[dict]:
+    async def get_meme_info(self, meme_id: int) -> dict | None:
         """获取表情包详情。
 
         Returns: 表情包信息字典或 None
         """
         ...
 
-    async def update_tags(self, meme_id: int, new_tags: List[str]):
+    async def update_tags(self, meme_id: int, new_tags: list[str]):
         """更新表情包标签。
 
         Args:
@@ -346,7 +346,7 @@ class MemeService(Protocol):
         """
         ...
 
-    async def random_meme(self) -> Optional[str]:
+    async def random_meme(self) -> str | None:
         """随机返回一个表情包文件路径。
 
         Returns: 文件路径，None 表示无可用表情包
@@ -364,8 +364,8 @@ class MemeService(Protocol):
         """
         ...
 
-    async def add_meme_from_url(self, url: str, source: str, user_id: Optional[int] = None,
-                                 group_id: Optional[int] = None, tags: Optional[List[str]] = None) -> int:
+    async def add_meme_from_url(self, url: str, source: str, user_id: int | None = None,
+                                 group_id: int | None = None, tags: list[str] | None = None) -> int:
         """从 URL 下载并添加表情包。
 
         Args:
@@ -380,7 +380,7 @@ class MemeService(Protocol):
         """
         ...
 
-    async def get_meme_by_tag_fuzzy(self, tag: str) -> Optional[str]:
+    async def get_meme_by_tag_fuzzy(self, tag: str) -> str | None:
         """模糊匹配标签查找表情包。
 
         支持部分匹配，返回最相似的表情包。
@@ -394,7 +394,7 @@ class MemeService(Protocol):
         ...
 
     async def list_memes(self, page: int = 1, page_size: int = 10,
-                         tag_filter: Optional[str] = None) -> Tuple[List[dict], int]:
+                         tag_filter: str | None = None) -> tuple[list[dict], int]:
         """分页列出表情包。
 
         Args:

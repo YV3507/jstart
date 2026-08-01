@@ -222,6 +222,8 @@ class ToolConfig(ConfigViewBase):
         "enable_web_search", "enable_search_memory",
         "enable_query_oni_wiki", "enable_oni_rag_search",
         "enable_get_system_time", "enable_fetch_url",
+        "enable_skill_execution",
+        "enable_get_group_msg_history", "enable_get_friend_msg_history",
         "web_search_api_type", "web_search_max_results",
         "web_search_user_agent", "web_search_request_timeout",
         "brave_search_api_key", "tavily_api_key",
@@ -256,6 +258,21 @@ class PluginConfig(ConfigViewBase):
     ]
 
 
+class SkillConfig(ConfigViewBase):
+    """Skills 沙箱执行配置视图。
+
+    用于 core/skills/ 下的注册与执行模块，
+    控制沙箱系统的全局开关、Skill 发现目录和 Worker 进程资源限制。
+    """
+    _FIELD_NAMES = [
+        "skill_enabled",
+        "skill_dir",
+        "skill_max_workers",
+        "skill_worker_timeout",
+        "skill_worker_memory_mb",
+    ]
+
+
 class WebUIConfig(ConfigViewBase):
     """WebUI 管理界面配置视图。
 
@@ -269,6 +286,8 @@ class WebUIConfig(ConfigViewBase):
         "dashscope_api_key", "dashscope_embedding_base_url",
         "dashscope_embedding_model", "dashscope_embedding_dimensions",
         "baidu_ocr_api_key", "baidu_ocr_secret_key",
+        "baidu_audit_api_key", "baidu_audit_secret_key",
+        "aliyun_iqs_api_key", "aliyun_iqs_endpoint", "aliyun_iqs_engine_type",
         "rerank_api_key", "rerank_api_url", "rerank_model",
         "webui_secret_key", "webui_token_expire_hours",
         "webui_password", "webui_max_login_attempts",

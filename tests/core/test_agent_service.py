@@ -16,8 +16,8 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -153,8 +153,7 @@ class TestAgentService(unittest.IsolatedAsyncioTestCase):
         self._mock_tool.execute = AsyncMock(return_value="工具执行结果")
         self._mock_registry.get.return_value = self._mock_tool
 
-        import core.services.agent  # 确保 agent 模块已加载，patch() 才能找到它
-        p = patch('core.services.agent._tool_registry', self._mock_registry)
+        p = patch("core.services.agent._tool_registry", self._mock_registry)
         p.start()
         self._patchers.append(p)
 

@@ -26,32 +26,45 @@
 
 import asyncio
 import sqlite3
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Optional, Callable, Awaitable, List, Any
+from typing import Any
 
-from base.bot_protocol import BotProtocol, BotSelf, ForwardNode
+from base.bot_protocol import BotSelf, ForwardNode
 from base.events import MessageEvent
-from base.message import OutgoingMessage, MessageId
-
+from base.message import MessageId, OutgoingMessage
 from utils.infra.logger import logger
 
-from .message import onebot_message_to_text
 from . import message as _wechat_message
 from .degrade import degrade_reply
-from .rate_limiter import SlidingWindowRateLimiter
 from .event import (
-    wechat_message_to_base_event,
+    _user_to_fake_qq,
     get_or_create_fake_qq,
     get_wx_user_id,
     set_bot_fake_qq,
-    _user_to_fake_qq,
+    wechat_message_to_base_event,
 )
 from .heartbeat import (
-    update_last_active,
     get_expired_users,
     mark_no_reply,
-    is_passive,
+    snapshot_stats,
+    update_last_active,
 )
+from .message import onebot_message_to_text
+from .rate_limiter import SlidingWindowRateLimiter
+
+# ── 出站消息 ID 计数器 ──────────────────────────────────────────────
+# 微信 SDK 不返回消息 ID，这里用进程内单调计数器伪造。
+# 不使用 hash(text)：hash() 受 PYTHONHASHSEED 随机化影响跨进程不稳定，
+# 且不同文本可能哈希碰撞，无法保证 ID 唯一。
+_MSG_ID_SEQ = 0
+
+
+def _next_outgoing_message_id() -> int:
+    """生成单调递增的出站消息 ID。"""
+    global _MSG_ID_SEQ
+    _MSG_ID_SEQ += 1
+    return _MSG_ID_SEQ
 
 
 class WeChatBotAdapter:
@@ -84,12 +97,10 @@ class WeChatBotAdapter:
         # ── 消息管线注入点 ──────────────────────────────────────────
         # init 代码通过设置此回调来连接主项目的消息处理管线。
         # 签名：async on_message(event: MessageEvent, adapter: WeChatBotAdapter) -> None
-        self.on_message_callback: Optional[
-            Callable[[MessageEvent, "WeChatBotAdapter"], Awaitable[None]]
-        ] = None
+        self.on_message_callback: Callable[[MessageEvent, "WeChatBotAdapter"], Awaitable[None]] | None = None
 
         # ── 心跳保活 ────────────────────────────────────────────────
-        self._heartbeat_task: Optional[asyncio.Task] = None
+        self._heartbeat_task: asyncio.Task | None = None
 
         # ── 限流器（滑动窗口，独立于主项目限流） ─────────────────────
         self._rate_limiter = SlidingWindowRateLimiter(cfg.wechat_rate_limit)
@@ -98,15 +109,15 @@ class WeChatBotAdapter:
         self._cred_path: Path = Path("~/.wechatbot/credentials.json").expanduser()
 
         # ── 二维码 URL 回调 ───────────────────────────────────────
-        self._latest_qr_url: Optional[str] = None
-        self._qr_url_event: Optional[asyncio.Event] = None
-        self._login_error: Optional[str] = None
+        self._latest_qr_url: str | None = None
+        self._qr_url_event: asyncio.Event | None = None
+        self._login_error: str | None = None
         self._message_count: int = 0
-        self._last_message_time: Optional[float] = None
+        self._last_message_time: float | None = None
         self._start_completed: bool = False
         self._callback_success_count: int = 0
         self._callback_error_count: int = 0
-        self._callback_last_error: Optional[str] = None
+        self._callback_last_error: str | None = None
         self._whitelist_blocked: int = 0
         self._ratelimit_blocked: int = 0
 
@@ -172,7 +183,18 @@ class WeChatBotAdapter:
 
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         self._start_completed = True
-        await self._bot.start()
+        try:
+            await self._bot.start()
+        finally:
+            # SDK 断开或启动异常时清理心跳任务，避免任务空转泄漏。
+            # 正常停走路径由 stop()/ensure_stopped() 负责取消，这里兜底。
+            if self._heartbeat_task and not self._heartbeat_task.done():
+                self._heartbeat_task.cancel()
+                try:
+                    await self._heartbeat_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                self._heartbeat_task = None
 
     def _on_qr_url(self, url: str) -> None:
         """SDK on_qr_url 回调：保存二维码 URL 并通知等待者。"""
@@ -224,8 +246,8 @@ class WeChatBotAdapter:
         target: str,
         message: OutgoingMessage,
         is_group: bool = False,
-        reply_to: Optional[MessageId] = None,
-    ) -> Optional[MessageId]:
+        reply_to: MessageId | None = None,
+    ) -> MessageId | None:
         """
         发送消息到微信（BotProtocol 接口）。
 
@@ -243,7 +265,11 @@ class WeChatBotAdapter:
         Returns:
             伪造的消息 ID（int），或 None（发送失败/用户不存在）
         """
-        wx_user_id = get_wx_user_id(int(target))
+        try:
+            wx_user_id = get_wx_user_id(int(target))
+        except (ValueError, TypeError):
+            # target 不是合法伪 QQ 号：按 BotProtocol 契约返回 None，不抛异常
+            return None
         if not wx_user_id:
             return None
 
@@ -258,7 +284,7 @@ class WeChatBotAdapter:
         for attempt in range(3):
             try:
                 await self._bot.send(wx_user_id, text)  # type: ignore[union-attr]
-                return hash(text) & 0x7FFFFFFF
+                return _next_outgoing_message_id()
             except Exception as e:
                 last_exception = e
                 if attempt < 2:
@@ -276,9 +302,9 @@ class WeChatBotAdapter:
     async def send_forward(
         self,
         target: str,
-        nodes: List[ForwardNode],
+        nodes: list[ForwardNode],
         is_group: bool = False,
-    ) -> Optional[MessageId]:
+    ) -> MessageId | None:
         """
         发送合并转发消息（BotProtocol 接口）。
 
@@ -292,21 +318,34 @@ class WeChatBotAdapter:
         Returns:
             伪造的消息 ID（int），或 None
         """
+        sent_any = False
         for node in nodes:
+            # 提取节点的实际文本内容（避免发送字数的 bug）
+            node_text = "".join(
+                seg.data.get("text", "")
+                for seg in node.content.segments
+                if seg.type == "text"
+            ).strip()
+            if not node_text:
+                continue
             content = OutgoingMessage.text(
-                f"{node.name}: {node.content.total_text_length()}"
+                f"{node.name}: {node_text}" if node.name else node_text
             )
-            await self.send_message(target, content, is_group=False)
+            result = await self.send_message(target, content, is_group=False)
+            if result is not None:
+                sent_any = True
             await asyncio.sleep(0.5)
-        return 0
+        # 全部节点均发送失败时返回 None（与"成功返回消息 ID、失败返回 None"
+        # 的契约一致），否则上层会把失败当作成功，用户收不到回复也不降级。
+        return 0 if sent_any else None
 
     async def get_message(self, message_id: MessageId) -> None:
         """WeChat SDK 暂不支持按 ID 获取历史消息。"""
-        return None
+        return
 
     async def get_forward_message(self, message_id: MessageId) -> None:
         """WeChat SDK 暂不支持获取转发消息详情。"""
-        return None
+        return
 
     async def send_poke(
         self,
@@ -408,7 +447,9 @@ class WeChatBotAdapter:
 
     async def _wait_rate_limit(self) -> None:
         """微信消息频率限制等待（阻塞直到有配额，不吞消息）。"""
-        await self._rate_limiter.wait_acquire()
+        blocked = await self._rate_limiter.wait_acquire()
+        if blocked:
+            self._ratelimit_blocked += 1
 
     # ────────────────────────── 心跳保活 ──────────────────────────
 
@@ -417,8 +458,13 @@ class WeChatBotAdapter:
         interval = self._cfg.wechat_heartbeat_interval
         if interval <= 0:
             return
+        # 检查周期与过期阈值解耦：阈值是 wechat_heartbeat_interval（默认 22h），
+        # 检查周期固定 min(interval, 300s)。若周期 == 阈值（原实现），用户活跃时间
+        # 落在检查点之间时，最坏需 2 个周期（如 43h）才发出保活消息，
+        # 远超 iLink 约 24h 的断连上限，保活机制形同虚设。
+        check_period = max(min(interval, 300.0), 1.0)
         while True:
-            await asyncio.sleep(300)
+            await asyncio.sleep(check_period)
             try:
                 expired = await self._get_expired_users()
                 for wx_user_id, _ in expired:
@@ -428,9 +474,15 @@ class WeChatBotAdapter:
                                 wx_user_id,
                                 self._cfg.wechat_heartbeat_message,
                             )
-                            await mark_no_reply(wx_user_id)
                     except Exception:
                         pass
+                    finally:
+                        # 无论发送成败都计入"无回复"（用户均未回复），
+                        # 达到阈值后进入被动模式；由 update_last_active 恢复
+                        await mark_no_reply(
+                            wx_user_id,
+                            max_no_reply=self._cfg.wechat_max_no_reply_heartbeats,
+                        )
             except Exception:
                 pass
 
@@ -439,11 +491,14 @@ class WeChatBotAdapter:
         interval = self._cfg.wechat_heartbeat_interval
         if interval <= 0:
             return []
-        return await get_expired_users()
+        return await get_expired_users(
+            max_no_reply=self._cfg.wechat_max_no_reply_heartbeats,
+            heartbeat_interval=interval,
+        )
 
     # ────────────────────────── 白名单 ────────────────────────────
 
-    def _parse_allow_users(self) -> Optional[set]:
+    def _parse_allow_users(self) -> set | None:
         """
         解析 wechat_allow_users 配置为集合。
 
@@ -458,7 +513,7 @@ class WeChatBotAdapter:
 
     # ────────────────────────── 表情标签 ──────────────────────────
 
-    def _resolve_meme_tag(self, file_hash: str) -> Optional[str]:
+    def _resolve_meme_tag(self, file_hash: str) -> str | None:
         """
         从主项目的 memes.db 中查询哈希对应的表情标签。
 
@@ -506,10 +561,15 @@ class WeChatBotAdapter:
         包含：SDK 连接状态、登录状态、心跳健康度、用户统计数据。
         """
         import time
-        from .heartbeat import _last_active, _passive_users, _no_reply_count, _lock
+
+        from .event import _user_to_fake_qq
 
         heartbeat_interval = self._cfg.wechat_heartbeat_interval
         now = time.time()
+        # 线程安全快照（锁内拷贝），避免并发修改导致迭代异常
+        snap = snapshot_stats()
+        _last_active = snap["last_active"]
+        _passive_users = snap["passive_users"]
         active_users = 0
         expired_users = 0
 
@@ -536,7 +596,7 @@ class WeChatBotAdapter:
             "bot_fake_qq": self._cfg.wechat_fake_qq_base,
             "degrade_mode": self._cfg.wechat_degrade_mode,
             "rate_limit": self._cfg.wechat_rate_limit,
-            "allow_users": self._cfg.wechat_allow_users if self._cfg.wechat_allow_users else None,
+            "allow_users": self._cfg.wechat_allow_users or None,
             "cred_path": str(self._cred_path),
             "cred_exists": self._cred_path.exists(),
             "login_error": self._login_error,
@@ -588,14 +648,13 @@ class WeChatBotAdapter:
                 self._cred_path.unlink()
                 logger.info(f"已清除微信登录凭证: {self._cred_path}")
                 return True
-            else:
-                logger.warning(f"凭证文件不存在，尝试删除失败: {self._cred_path}")
-                return False
+            logger.warning(f"凭证文件不存在，尝试删除失败: {self._cred_path}")
+            return False
         except Exception as e:
             logger.warning(f"清除凭证文件失败 {self._cred_path}: {e}")
             return False
 
-    async def try_get_qrcode_url(self) -> Optional[str]:
+    async def try_get_qrcode_url(self) -> str | None:
         """
         获取登录二维码内容 URL。
 

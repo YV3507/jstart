@@ -10,15 +10,14 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 # 确保 core.services.agent 被加载，@patch('core.services.agent.agent_service') 依赖它
-import core.services.agent  # noqa: E402
 
 
 def _make_ctx(has_images=False, _use_agent=False):
@@ -128,7 +127,17 @@ class TestMsgKey(unittest.TestCase):
         key = _msg_key(msg)
         self.assertIn("assistant", key)
         self.assertIn("bot", key)
-        self.assertIn("你好世界", key)
+        # 内容以 SHA-256 摘要形式参与键值（避免长前缀误判重复）
+        self.assertEqual(len(key), len("assistant|bot|") + 64)
+
+    def test_msg_key_hashes_content(self):
+        """相同 role/name 但内容不同的消息键必须不同；内容相同则键相同"""
+        from pipeline.steps.reply_generation import _msg_key
+        msg_a = {"role": "user", "name": "u", "content": "A" * 100 + "x"}
+        msg_b = {"role": "user", "name": "u", "content": "A" * 100 + "y"}
+        msg_c = {"role": "user", "name": "u", "content": "A" * 100 + "x"}
+        self.assertNotEqual(_msg_key(msg_a), _msg_key(msg_b))
+        self.assertEqual(_msg_key(msg_a), _msg_key(msg_c))
 
     def test_msg_key_truncates_long_content(self):
         from pipeline.steps.reply_generation import _msg_key
@@ -141,8 +150,9 @@ class TestBuildAgentMessages(unittest.IsolatedAsyncioTestCase):
     """测试 _build_agent_messages 消息序列构建"""
 
     async def test_basic_structure(self):
-        from pipeline.steps.reply_generation import _build_agent_messages
         from unittest.mock import AsyncMock
+
+        from pipeline.steps.reply_generation import _build_agent_messages
 
         system_prompt = "你是助手"
         memory_msgs = [{"role": "assistant", "name": "historical_context", "content": "记忆"}]
@@ -167,8 +177,9 @@ class TestBuildAgentMessages(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[-1], user_msg)
 
     async def test_with_agent_history(self):
-        from pipeline.steps.reply_generation import _build_agent_messages
         from unittest.mock import AsyncMock, patch
+
+        from pipeline.steps.reply_generation import _build_agent_messages
 
         system_prompt = "你是助手"
         memory_msgs = []
@@ -195,8 +206,9 @@ class TestBuildAgentMessages(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result), 5)  # system + 2 history + 1 new_msg + user
 
     async def test_with_compressed_summary(self):
-        from pipeline.steps.reply_generation import _build_agent_messages
         from unittest.mock import AsyncMock, patch
+
+        from pipeline.steps.reply_generation import _build_agent_messages
 
         system_prompt = "你是助手"
         memory_msgs = []

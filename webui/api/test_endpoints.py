@@ -8,18 +8,18 @@
 - 百度 Access Token 获取
 """
 
-import time
 import asyncio
-import httpx
-from typing import Any, Dict, Optional
+import time
+from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Body
+import httpx
+from fastapi import APIRouter, Body, Depends, HTTPException
 from openai import AsyncOpenAI, OpenAIError
 
 from core.config_view import WebUIConfig
-from utils.infra.logger import logger
 from utils.throttle import check_global_rate_limit
+
 from .auth import verify_admin
 
 
@@ -57,7 +57,7 @@ _baidu_token_cache = {
 
 @test_router.post("/test-llm")
 async def test_llm(
-    payload: Dict[str, Any] = Body(
+    payload: dict[str, Any] = Body(
         default={"model": None, "prompt": "Hello, respond with 'OK'.", "max_tokens": 10}
     ),
     _=Depends(verify_admin)
@@ -122,7 +122,7 @@ async def test_llm(
 
 @test_router.post("/test-embedding")
 async def test_embedding(
-    payload: Dict[str, Any] = Body(
+    payload: dict[str, Any] = Body(
         default={"model": None, "text": "Hello, this is a test."}
     ),
     _=Depends(verify_admin)
@@ -170,7 +170,7 @@ async def test_embedding(
 
 @test_router.post("/test-rerank")
 async def test_rerank(
-    payload: Dict[str, Any] = Body(
+    payload: dict[str, Any] = Body(
         default={
             "model": None,
             "query": "测试查询",
@@ -224,7 +224,7 @@ async def test_rerank(
 
 @test_router.post("/proxy-test")
 async def proxy_test(
-    payload: Dict[str, Any] = Body(...),
+    payload: dict[str, Any] = Body(...),
     _=Depends(verify_admin)
 ):
     """
@@ -258,9 +258,11 @@ async def proxy_test(
     # 安全校验：域名白名单
     parsed = urlparse(url)
     hostname = parsed.hostname
+    if not hostname:
+        raise HTTPException(status_code=400, detail="URL 缺少有效的主机名")
     if hostname not in ALLOWED_PROXY_HOSTS:
         raise HTTPException(status_code=400, detail=f"不允许的目标主机: {hostname}")
-    # 简单内网检测
+    # 简单内网检测（hostname 已确认非空）
     if hostname.startswith("10.") or hostname.startswith("192.168.") or hostname.startswith("172."):
         raise HTTPException(status_code=400, detail="禁止请求内网地址")
 
@@ -268,9 +270,9 @@ async def proxy_test(
     def replace_placeholders(obj: Any) -> Any:
         if isinstance(obj, dict):
             return {k: replace_placeholders(v) for k, v in obj.items()}
-        elif isinstance(obj, list):
+        if isinstance(obj, list):
             return [replace_placeholders(item) for item in obj]
-        elif isinstance(obj, str):
+        if isinstance(obj, str):
             for key, value in _get_sensitive_placeholders().items():
                 obj = obj.replace(f"{{{key}}}", value)
             return obj

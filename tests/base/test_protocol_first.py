@@ -8,8 +8,8 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, create_autospec
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -173,8 +173,8 @@ class TestMessageContextDataFromBase(unittest.IsolatedAsyncioTestCase):
 
     def test_from_base_private(self):
         from base.events import MessageEvent
-        from pipeline.message_context_data import MessageContextData
         from base.message import IncomingMessage
+        from pipeline.message_context_data import MessageContextData
         private_event = MessageEvent(
             message_id="2002",
             user_id="777777",
@@ -190,8 +190,8 @@ class TestMessageContextDataFromBase(unittest.IsolatedAsyncioTestCase):
 
     def test_from_base_handles_string_user_id(self):
         from base.events import MessageEvent
-        from pipeline.message_context_data import MessageContextData
         from base.message import IncomingMessage
+        from pipeline.message_context_data import MessageContextData
         ev = MessageEvent(
             message_id="abc",
             user_id="user_abc",
@@ -220,6 +220,7 @@ class TestOneBotAdapterMessageConversion(unittest.IsolatedAsyncioTestCase):
             self.skipTest("nonebot not available")
         from nonebot.adapters.onebot.v11 import Message as OBMessage
         from nonebot.adapters.onebot.v11 import MessageSegment as OBSegment
+
         from adapters.onebot_v11.message import incoming_from_onebot
 
         ob_msg = OBMessage([
@@ -239,8 +240,8 @@ class TestOneBotAdapterMessageConversion(unittest.IsolatedAsyncioTestCase):
     def test_outgoing_to_onebot(self):
         if not self.has_nonebot:
             self.skipTest("nonebot not available")
-        from base.message import OutgoingMessage, OutgoingSegment
         from adapters.onebot_v11.message import outgoing_to_onebot
+        from base.message import OutgoingMessage, OutgoingSegment
 
         msg = OutgoingMessage(segments=[
             OutgoingSegment.text("Hi"),
@@ -270,8 +271,11 @@ class TestOneBotAdapterEventConversion(unittest.IsolatedAsyncioTestCase):
     def test_message_event_conversion_fails_without_nonebot_model(self):
         if not self.has_nonebot:
             self.skipTest("nonebot not available")
-        from unittest.mock import create_autospec
-        from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent, Message
+        from nonebot.adapters.onebot.v11 import (
+            GroupMessageEvent,
+            Message,
+        )
+
         from adapters.onebot_v11.event import message_event_from_onebot
 
         mock_event = create_autospec(GroupMessageEvent, instance=True)
@@ -366,8 +370,8 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
 
     async def test_check_permission_group_denied(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
         denied_cfg = MessageContextConfig(
             allowed_group_ids={88888},
             allowed_friend_ids=set(),
@@ -384,8 +388,8 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
     async def test_check_permission_private(self):
         from base.events import MessageEvent
         from base.message import IncomingMessage
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         private_event = MessageEvent(
             message_id="4002",
@@ -411,8 +415,8 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
     async def test_check_permission_private_denied(self):
         from base.events import MessageEvent
         from base.message import IncomingMessage
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         private_event = MessageEvent(
             message_id="4003",
@@ -467,12 +471,11 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         self.mock_bot.send_message.assert_called()
 
     async def test_full_pipeline_flow(self):
+
         from base.events import MessageEvent
         from base.message import IncomingMessage, IncomingSegment
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
-
-        import asyncio
+        from pipeline.message_context import MessageContext
         sent_messages = []
 
         async def fake_send_text(msg):
@@ -597,6 +600,7 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
         from base.events import MessageEvent as BaseMessageEvent
         from base.message import IncomingMessage, IncomingSegment
         from core.config_view import MessageContextConfig
+
         # 清理 parser 缓存，防止测试间互相污染
         from pipeline.parser import _get_parsed_cache
         _get_parsed_cache().clear()
@@ -634,8 +638,9 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
     async def test_initialize_parses_reply_with_original_event(self):
         """验证提供 original_event/original_bot 时正确解析引用消息（实际调用 parser）"""
-        from pipeline.message_context import MessageContext
         from unittest.mock import PropertyMock
+
+        from pipeline.message_context import MessageContext
 
         mock_onebot_event = MagicMock()
         mock_onebot_event.user_id = 555555
@@ -692,9 +697,10 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
     async def test_initialize_skips_parsing_when_disabled_in_config(self):
         """验证 enable_reply_context=False 时即使提供了 original_event 也不解析"""
-        from pipeline.message_context import MessageContext
-        from core.config_view import MessageContextConfig
         from unittest.mock import PropertyMock
+
+        from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         cfg_disabled = MessageContextConfig(
             allowed_group_ids={99999},
@@ -729,8 +735,9 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
     async def test_initialize_graceful_degradation_on_parse_error(self):
         """验证引用解析异常时优雅降级，不抛出异常"""
-        from pipeline.message_context import MessageContext
         from unittest.mock import PropertyMock
+
+        from pipeline.message_context import MessageContext
 
         # protocol bot 的 call_api 抛出异常
         self.mock_protocol_bot.call_api = AsyncMock(side_effect=Exception("API不可用"))
@@ -766,8 +773,8 @@ class TestMessageContextProtocolModeReplyParsing(unittest.IsolatedAsyncioTestCas
 
     async def test_initialize_parses_forward_with_original_event(self):
         """验证提供 original_event/original_bot 且启用转发解析时正确解析转发消息（实际调用 parser）"""
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         cfg_forward = MessageContextConfig(
             allowed_group_ids={99999},

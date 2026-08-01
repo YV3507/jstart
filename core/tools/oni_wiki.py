@@ -13,14 +13,13 @@ import hashlib
 import json
 import time
 from pathlib import Path
-from typing import Optional, List, Tuple, Dict, Any
+from typing import Any
 
 from core.tools.base import BaseTool
 from core.tools.oni_rag import OniRagLoader, RagChunk
+from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.parser.bwiki_api_parser import parse_bwiki_page_by_api, search_bwiki_page
-from utils.infra.cache_registry import register_cache_cleaner
-
 
 # ── 常量 ─────────────────────────────────────────────────────────────
 
@@ -42,6 +41,9 @@ _CACHE_MAX_AGE_SECONDS = 24 * 3600  # 24 小时
 class OniWikiTool(BaseTool):
     """《缺氧》Wiki 查询工具（持久缓存版）"""
 
+    # 后台更新任务追踪集，防止 fire-and-forget 缓存更新任务被 GC 回收
+    _bg_tasks: set[asyncio.Task] = set()
+
     name = "query_oni_wiki"
     description = (
         "查询《缺氧》游戏 Wiki 信息。输入物品、建筑或生物名称，返回该条目的详细攻略内容，包括用途、生产配方、属性等。"
@@ -61,7 +63,7 @@ class OniWikiTool(BaseTool):
     _rag_loader: OniRagLoader = OniRagLoader()
 
     # 持久化缓存（内存镜像 + JSON 文件落地）
-    _cache: Dict[str, Any] = {}
+    _cache: dict[str, Any] = {}
     _cache_loaded: bool = False
 
     # 正在后台更新的标题集合（防止并发重复更新）
@@ -108,7 +110,7 @@ class OniWikiTool(BaseTool):
             logger.error(f"[OniWikiTool] 缓存写入失败: {e}")
 
     @classmethod
-    def _get_cache_entry(cls, title: str) -> Optional[Dict[str, Any]]:
+    def _get_cache_entry(cls, title: str) -> dict[str, Any] | None:
         """按标题获取缓存条目"""
         cls._ensure_cache_loaded()
         key = hashlib.md5(title.encode()).hexdigest()
@@ -127,7 +129,7 @@ class OniWikiTool(BaseTool):
         cls._ensure_cache_loaded()
         key = hashlib.md5(title.encode()).hexdigest()
         now = time.time()
-        entry: Dict[str, Any] = {
+        entry: dict[str, Any] = {
             "title": title,
             "content": content,
             "hash": content_hash,
@@ -169,13 +171,13 @@ class OniWikiTool(BaseTool):
 
     # ── RAG 匹配 ─────────────────────────────────────────────────
 
-    def _rag_match(self, keyword: str, top_k: int = 3) -> List[Tuple[float, RagChunk]]:
+    def _rag_match(self, keyword: str, top_k: int = 3) -> list[tuple[float, RagChunk]]:
         """使用 RAG 知识库进行模糊匹配"""
         chunks = self._rag_loader.load()
         if not chunks:
             return []
 
-        scored: List[Tuple[float, RagChunk]] = []
+        scored: list[tuple[float, RagChunk]] = []
         for chunk in chunks:
             score = self._score_chunk(chunk, keyword)
             if score > 0:
@@ -313,7 +315,18 @@ class OniWikiTool(BaseTool):
                 )
                 return
 
-        asyncio.create_task(self._async_update_cache(title))
+        def _consume_bg_task(t: asyncio.Task) -> None:
+            # 已取消的任务调用 exception() 会抛 CancelledError，须先判断
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                logger.warning(f"[OniWikiTool] 后台更新异常: {exc}")
+
+        _bg_task = asyncio.create_task(self._async_update_cache(title))
+        self._bg_tasks.add(_bg_task)
+        _bg_task.add_done_callback(self._bg_tasks.discard)
+        _bg_task.add_done_callback(_consume_bg_task)
 
     # ── 主入口 ───────────────────────────────────────────────────
 
@@ -323,7 +336,7 @@ class OniWikiTool(BaseTool):
         # ---- Step 1: RAG 模糊匹配，找到最佳条目名称 ----
         rag_matches = self._rag_match(keyword)
         best_title = keyword
-        best_chunk: Optional[RagChunk] = None
+        best_chunk: RagChunk | None = None
         best_score = 0.0
 
         if rag_matches:
@@ -352,13 +365,12 @@ class OniWikiTool(BaseTool):
                     f"[OniWikiTool] 使用新鲜缓存: '{best_title}'"
                 )
                 return cached["content"]
-            else:
-                # 有缓存但过期 → 返回缓存，触发后台更新
-                logger.info(
-                    f"[OniWikiTool] 使用缓存（触发后台更新）: '{best_title}'"
-                )
-                self._trigger_async_update(best_title)
-                return cached["content"]
+            # 有缓存但过期 → 返回缓存，触发后台更新
+            logger.info(
+                f"[OniWikiTool] 使用缓存（触发后台更新）: '{best_title}'"
+            )
+            self._trigger_async_update(best_title)
+            return cached["content"]
 
         # ---- Step 3: 缓存未命中，降级到 RAG ----
         if best_chunk and best_score >= _RAG_SCORE_THRESHOLD:

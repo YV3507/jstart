@@ -10,7 +10,6 @@ Effort 配置读取辅助模块。
 """
 
 from dataclasses import dataclass
-from typing import Dict
 
 
 @dataclass
@@ -24,7 +23,7 @@ class EffortConfig:
     enable_ai_retrieval: bool
 
 
-_EFFORT_MAP: Dict[str, str] = {
+_EFFORT_MAP: dict[str, str] = {
     "low": "effort_low",
     "medium": "effort_medium",
     "high": "effort_high",

@@ -4,18 +4,19 @@
 测试Mermaid 渲染模块纯函数模块
 """
 
-import pytest
-from pathlib import Path
 import re
+
+import pytest
+
 from utils.text.mermaid_renderer import (
     _MERMAID_BLOCK_RE,
     _MERMAID_TAG_RE,
-    _mermaid_code_to_uuid,
     _build_mermaid_ink_url,
-    process_mermaid_blocks,
+    _cache,
+    _mermaid_code_to_uuid,
     get_mermaid_image_path,
     mermaid_tags_to_code,
-    _cache,
+    process_mermaid_blocks,
 )
 
 
@@ -112,7 +113,7 @@ class TestProcessMermaidBlocks:
         )
 
         # 新行为：立即返回 [mermaid:UUID] 占位符，后台异步渲染
-        assert re.search(r'\[mermaid:[a-f0-9]{16}\]', result), (
+        assert re.search(r"\[mermaid:[a-f0-9]{16}\]", result), (
             f"应为 [mermaid:UUID] 占位符，实际: {result}"
         )
         # 代码不应出现在最终结果中（已被占位符替换）

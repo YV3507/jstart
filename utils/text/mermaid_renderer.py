@@ -16,12 +16,10 @@ Mermaid 图表渲染模块
   4. 渲染失败 → 从缓存中移除条目，再次遇到时重新尝试渲染
 """
 
+import asyncio
 import hashlib
 import re
-import asyncio
-import os
 from pathlib import Path
-from typing import Optional
 
 import httpx
 
@@ -29,12 +27,12 @@ from utils.infra.logger import logger
 
 # ── 正则 ─────────────────────────────────────────────────────────
 _MERMAID_BLOCK_RE = re.compile(
-    r'```mermaid\s*\n([\s\S]*?)\n```',
+    r"```mermaid\s*\n([\s\S]*?)\n```",
     re.MULTILINE,
 )
 """匹配 ```mermaid\n...\n``` 代码块。"""
 
-_MERMAID_TAG_RE = re.compile(r'\[mermaid:([a-f0-9]{16})\]')
+_MERMAID_TAG_RE = re.compile(r"\[mermaid:([a-f0-9]{16})\]")
 """匹配 [mermaid:UUID] 占位符标签。"""
 
 # ── 缓存 ─────────────────────────────────────────────────────────
@@ -51,8 +49,16 @@ _cache: dict[str, str] = {}
 # UUID → 原始 mermaid 代码（用于记忆系统回填文本）
 _code_cache: dict[str, str] = {}
 
+# ── 后台 Task 追踪 ──────────────────────────────────────────
+_background_tasks: set[asyncio.Task] = set()
 
-def get_mermaid_image_path(uuid: str) -> Optional[str]:
+
+def _get_bg_tasks() -> set[asyncio.Task]:
+    """返回模块级后台任务集合（防止 GC 回收 fire-and-forget 任务）"""
+    return _background_tasks
+
+
+def get_mermaid_image_path(uuid: str) -> str | None:
     """根据 UUID 获取缓存的 Mermaid 图片路径。"""
     return _cache.get(uuid)
 
@@ -153,7 +159,7 @@ async def process_mermaid_blocks(
 
     result_parts = []
     last_end = 0
-    background_tasks: list[asyncio.Task] = []
+    _background_tasks_for_mermaid: set[asyncio.Task] = _get_bg_tasks()
 
     for m in blocks:
         # 块之前的文本
@@ -177,7 +183,8 @@ async def process_mermaid_blocks(
             task = asyncio.create_task(
                 _render_and_cache(uuid, mermaid_code, cached_file, render_service, timeout)
             )
-            background_tasks.append(task)
+            _background_tasks_for_mermaid.add(task)
+            task.add_done_callback(_background_tasks_for_mermaid.discard)
 
         result_parts.append(f"[mermaid:{uuid}]")
         last_end = m.end()

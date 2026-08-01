@@ -7,7 +7,7 @@
 """
 
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 
 class TestApplicationBootstrap(unittest.TestCase):

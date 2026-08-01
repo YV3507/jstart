@@ -18,14 +18,12 @@
 from __future__ import annotations
 
 import functools
-from typing import Optional, Callable, Awaitable
+from collections.abc import Awaitable, Callable
 
+from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 from nonebot.exception import FinishedException
-from nonebot.adapters.onebot.v11 import Bot, MessageEvent, GroupMessageEvent
 
 from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq
-
 
 # ══════════════════════════════════════════════════════════════════
 # 纯函数权限检查（可直接测试，无 NoneBot matcher 依赖）
@@ -33,7 +31,7 @@ from utils.text.text_utils import mask_qq
 
 async def check_admin(
     user_id: int,
-    send_func: Optional[Callable[..., Awaitable[None]]] = None,
+    send_func: Callable[..., Awaitable[None]] | None = None,
 ) -> bool:
     """检查用户是否有管理员权限。
 
@@ -54,9 +52,9 @@ async def check_admin(
 
 async def check_whitelist(
     user_id: int,
-    group_id: Optional[int],
+    group_id: int | None,
     is_group: bool,
-    send_func: Optional[Callable[..., Awaitable[None]]] = None,
+    send_func: Callable[..., Awaitable[None]] | None = None,
 ) -> bool:
     """检查用户是否在白名单内。
 
@@ -82,11 +80,10 @@ async def check_whitelist(
                 if send_func is not None:
                     await send_func("你已被禁止使用此功能")
                 return False
-        else:
-            if not in_list:
-                if send_func is not None:
-                    await send_func("你没有权限执行此操作")
-                return False
+        elif not in_list:
+            if send_func is not None:
+                await send_func("你没有权限执行此操作")
+            return False
     return True
 
 
@@ -147,6 +144,11 @@ def require_whitelist(cmd, require_group: bool = True, require_friend: bool = Tr
     """
     白名单/黑名单权限检查装饰器。
 
+    Args:
+        cmd: NoneBot Matcher 对象
+        require_group: 群消息是否强制群白名单校验（False 时群消息不校验直接放行）
+        require_friend: 私聊消息是否强制好友/黑名单校验（False 时私聊不校验直接放行）
+
     用法：
       @require_whitelist(poke_cmd)
       @poke_cmd.handle()
@@ -157,8 +159,13 @@ def require_whitelist(cmd, require_group: bool = True, require_friend: bool = Tr
         @functools.wraps(func)
         async def wrapper(bot: Bot, event: MessageEvent):
             is_group = isinstance(event, GroupMessageEvent)
+            # 按参数决定是否对该场景做白名单校验
+            if (is_group and not require_group) or (not is_group and not require_friend):
+                await func(bot, event)
+                return
             group_id = event.group_id if is_group else None
-            send_func = cmd.finish if require_friend else None
+            # 群聊内不发送拒绝消息（避免刷屏），私聊发送明确拒绝提示
+            send_func = None if is_group else cmd.finish
             if not await check_whitelist(event.user_id, group_id, is_group, send_func):
                 return
             await func(bot, event)

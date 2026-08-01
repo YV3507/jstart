@@ -5,23 +5,24 @@
 """
 import json
 import os
+import sys
 from pathlib import Path
-from typing import Any, List, Dict, Optional
+from typing import Any
 
-from pydantic import Field, field_validator, ValidationInfo
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from dotenv import dotenv_values
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import config as default_config
 from config.constants import (
-    RESTART_REQUIRED_FIELDS,
-    NUMERIC_LIST_FIELDS,
-    INT_FIELDS,
+    FIELD_VISIBILITY,  # noqa: F401 — 重导出给 webui/api/config.py
     FLOAT_FIELDS,
-    FIELD_VISIBILITY,
-    WRITE_ONLY_FIELDS,
-    READ_WRITE_FIELDS,
+    INT_FIELDS,
+    NUMERIC_LIST_FIELDS,
+    READ_WRITE_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
+    RESTART_REQUIRED_FIELDS,
     WRITABLE_FIELDS,
+    WRITE_ONLY_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
 )
 from utils.infra.logger import logger
 
@@ -35,7 +36,7 @@ def _convert_value_type(key: str, value: Any) -> Any:
         if isinstance(value, list):
             return [int(v) for v in value if v is not None]
         if isinstance(value, str):
-            parts = [p.strip() for p in value.split(',') if p.strip()]
+            parts = [p.strip() for p in value.split(",") if p.strip()]
             return [int(p) for p in parts if p.isdigit()]
         return value
     if key in INT_FIELDS:
@@ -51,12 +52,12 @@ def _convert_value_type(key: str, value: Any) -> Any:
     return value
 
 
-def _load_json_overrides() -> Dict[str, Any]:
+def _load_json_overrides() -> dict[str, Any]:
     """从 config/settings.json 加载 WebUI 保存的配置，仅返回可写字段，并转换类型"""
     if not SETTINGS_JSON_PATH.exists():
         return {}
     try:
-        with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
+        with open(SETTINGS_JSON_PATH, encoding="utf-8") as f:
             data = json.load(f)
         result = {}
         for k, v in data.items():
@@ -68,7 +69,7 @@ def _load_json_overrides() -> Dict[str, Any]:
         return {}
 
 
-def write_json_settings(updates: Dict[str, Any], field_whitelist: Optional[set] = None) -> None:
+def write_json_settings(updates: dict[str, Any], field_whitelist: set | None = None) -> None:
     """将 WebUI 修改的配置写入 config/settings.json（只保留白名单字段且转换类型）"""
     if field_whitelist is None:
         field_whitelist = WRITABLE_FIELDS
@@ -82,7 +83,7 @@ def write_json_settings(updates: Dict[str, Any], field_whitelist: Optional[set] 
     current = {}
     if SETTINGS_JSON_PATH.exists():
         try:
-            with open(SETTINGS_JSON_PATH, "r", encoding="utf-8") as f:
+            with open(SETTINGS_JSON_PATH, encoding="utf-8") as f:
                 current = json.load(f)
         except Exception:
             logger.warning("settings.json 损坏，将被覆盖")
@@ -93,8 +94,23 @@ def write_json_settings(updates: Dict[str, Any], field_whitelist: Optional[set] 
     tmp_path = SETTINGS_JSON_PATH.with_suffix(".tmp")
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(current, f, indent=2, ensure_ascii=False)
-    tmp_path.rename(SETTINGS_JSON_PATH)
+    # 使用 os.replace 原子覆盖：Windows 上 Path.rename 目标已存在时会抛 FileExistsError
+    os.replace(tmp_path, SETTINGS_JSON_PATH)
     logger.info(f"已写入 settings.json，更新字段: {list(filtered.keys())}")
+
+
+def _make_lazy_config_value(name: str):
+    """构造延迟读取回调：运行时从当前 config 模块读取字段默认值。
+
+    在元类生成字段时调用，返回的闭包在每次实例化时执行，
+    始终从 sys.modules 取最新 config 模块，支持 reload_settings() 热重载。
+
+    Args:
+        name: 配置常量名（如 "LLM_MODEL"）
+    """
+    return lambda: getattr(
+        sys.modules.get("config") or __import__("config"), name
+    )
 
 
 class _SettingsMeta(type(BaseSettings)):
@@ -108,26 +124,32 @@ class _SettingsMeta(type(BaseSettings)):
     - 所有 UPPER_CASE 常量自动映射为同名的 lower_case 字段
     - 除 CONFIG_PRESETS 外，所有纯 UPPER_CASE + 下划线命名的常量都是配置字段
     """
-    _SKIP_NAMES = frozenset({'CONFIG_PRESETS'})
+    _SKIP_NAMES = frozenset({"CONFIG_PRESETS"})
 
     def __new__(mcs, name, bases, namespace, **kwargs):
-        import config as default_config
-        existing_fields = set(namespace.get('__annotations__', {}))
-        annotations = namespace.setdefault('__annotations__', {})
+        existing_fields = set(namespace.get("__annotations__", {}))
+        annotations = namespace.setdefault("__annotations__", {})
 
-        for const_name in dir(default_config):
-            if const_name.startswith('_') or const_name in mcs._SKIP_NAMES:
+        # 迭代模块 __dict__ 的键（即 UPPER_CASE 常量名，sorted 保持与 dir() 相同的顺序），
+        # 相比 dir()，__dict__ 迭代元素的类型基于pyright 可明确推断为 str
+        for const_name in sorted(default_config.__dict__):
+            if const_name.startswith("_") or const_name in mcs._SKIP_NAMES:
                 continue
             field_name = const_name.lower()
             if field_name in existing_fields:
                 continue
             if not const_name.isupper():
-                if const_name not in ('onebot_access_token', 'onebot_secret'):
+                if const_name not in ("onebot_access_token", "onebot_secret"):
                     continue
 
-            default_val = getattr(default_config, const_name)
-            annotations[field_name] = type(default_val)
-            namespace[field_name] = Field(default_factory=lambda name=const_name, mod=default_config: getattr(mod, name))  # type: ignore[arg-type]
+            # 运行时从 sys.modules 获取当前 config 模块（支持热重载）
+            # 不捕获 default_config 引用在闭包中，避免 reload_settings() 后引用旧模块。
+            # 通过工厂函数（参数显式标注 str）生成回调，规避基于pyright
+            # 对「lambda 默认参数捕获循环变量」的类型推断问题。
+            annotations[field_name] = type(getattr(default_config, const_name))
+            namespace[field_name] = Field(
+                default_factory=_make_lazy_config_value(const_name)
+            )
 
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
@@ -146,6 +168,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
     allowed_group_ids: Any = Field(default_factory=lambda: default_config.ALLOWED_GROUP_IDS)
     allowed_friend_ids: Any = Field(default_factory=lambda: default_config.ALLOWED_FRIEND_IDS)
     command_sep: Any = None
+    command_start: Any = Field(default_factory=lambda: default_config.COMMAND_START)
     blacklist_user_ids: Any = None
     rag_multi_recall_topk_list: Any = Field(default_factory=lambda: default_config.RAG_MULTI_RECALL_TOPK_LIST)
     content_blacklist: Any = Field(default_factory=lambda: default_config.CONTENT_BLACKLIST)
@@ -155,72 +178,72 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
     onebot_secret: str = ""
 
     # ==================== 字段验证器 ====================
-    @field_validator('admin_ids', mode='before')
+    @field_validator("admin_ids", mode="before")
     @classmethod
-    def parse_admin_ids(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_admin_ids(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return []
         if isinstance(v, int):
             return [v]
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(',') if p.strip()]
+            parts = [p.strip() for p in v.split(",") if p.strip()]
             return [int(p) for p in parts]
         return v
 
-    @field_validator('allowed_group_ids', 'allowed_friend_ids', mode='before')
+    @field_validator("allowed_group_ids", "allowed_friend_ids", mode="before")
     @classmethod
-    def parse_id_set(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_id_set(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return set()
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(',') if p.strip()]
+            parts = [p.strip() for p in v.split(",") if p.strip()]
             return {int(p) for p in parts}
         return v
 
-    @field_validator('command_start', 'command_sep', mode='before')
+    @field_validator("command_start", "command_sep", mode="before")
     @classmethod
-    def parse_command_set(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_command_set(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return set()
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(',') if p.strip()]
+            parts = [p.strip() for p in v.split(",") if p.strip()]
             return set(parts)
         return v
 
-    @field_validator('blacklist_user_ids', mode='before')
+    @field_validator("blacklist_user_ids", mode="before")
     @classmethod
-    def parse_blacklist_user_ids(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_blacklist_user_ids(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return []
         if isinstance(v, int):
             return [v]
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(',') if p.strip()]
+            parts = [p.strip() for p in v.split(",") if p.strip()]
             return [int(p) for p in parts]
         return v
 
-    @field_validator('rag_multi_recall_topk_list', mode='before')
+    @field_validator("rag_multi_recall_topk_list", mode="before")
     @classmethod
-    def parse_int_list(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_int_list(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return []
         if isinstance(v, str):
-            parts = [p.strip() for p in v.split(',') if p.strip()]
+            parts = [p.strip() for p in v.split(",") if p.strip()]
             return [int(p) for p in parts]
         return v
 
-    @field_validator('content_blacklist', mode='before')
+    @field_validator("content_blacklist", mode="before")
     @classmethod
-    def parse_string_list(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_string_list(cls, v: Any) -> Any:
         if v is None or (isinstance(v, str) and not v.strip()):
             return []
         if isinstance(v, str):
-            return [p.strip() for p in v.split(',') if p.strip()]
+            return [p.strip() for p in v.split(",") if p.strip()]
         return v
 
-    @field_validator('pii_custom_patterns', mode='before')
+    @field_validator("pii_custom_patterns", mode="before")
     @classmethod
-    def parse_pii_custom_patterns(cls, v: Any, info: ValidationInfo) -> Any:
+    def parse_pii_custom_patterns(cls, v: Any) -> Any:
         if v is None:
             return []
         if isinstance(v, str):
@@ -233,9 +256,9 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
             logger.warning("PII_CUSTOM_PATTERNS 环境变量格式错误，应为 JSON 数组")
             return []
 
-    @field_validator('private_chat_list_mode', mode='before')
+    @field_validator("private_chat_list_mode", mode="before")
     @classmethod
-    def normalize_private_chat_list_mode(cls, v: Any, info: ValidationInfo) -> str:
+    def normalize_private_chat_list_mode(cls, v: Any) -> str:
         if isinstance(v, str):
             v = v.strip().lower()
         if v not in ("whitelist", "blacklist"):
@@ -247,28 +270,43 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
 _current_settings: Settings | None = None
 
 def _create_settings() -> Settings:
-    """创建 Settings 实例，通过临时环境变量注入（优先级：.env > JSON > config.py）
+    """创建 Settings 实例，通过临时环境变量注入。
+
+    优先级（与 .env.example 声明一致，高→低）：
+    系统环境变量 > .env > settings.json > config.py 默认值。
 
     pydantic-settings 读取 os.environ 的优先级高于 .env 文件，
-    因此将所有 .env 和 JSON 值注入 os.environ 以确保优先级正确。
+    因此将 .env 与 settings.json 的值注入 os.environ；
+    但注入时不覆盖真实系统环境变量，保证系统 env 始终优先。
     """
-    env_vars = dotenv_values('.env')
+    env_vars = dotenv_values(".env")
     json_overrides = _load_json_overrides()
 
-    # 收集所有需要注入 os.environ 的变量（.env 值优先，JSON 补充）
+    # 收集所有需要注入 os.environ 的变量（.env 优先，JSON 补充；均不覆盖已有系统环境变量）
     overridden_env: dict = {}
     inject_env: dict = {}
 
-    # 第一步：从 .env 收集
+    # 第一步：从 .env 收集（跳过系统环境变量已存在的键，保证 系统 env > .env）
     for env_key, env_val in env_vars.items():
-        inject_env[env_key] = env_val
+        if env_key not in os.environ:
+            inject_env[env_key] = env_val
 
-    # 第二步：从 JSON 收集（仅补充 .env 中没有的）
+    # 第二步：从 JSON 收集（仅补充 .env 与系统环境变量都没有的）
     for key, value in json_overrides.items():
         env_key = key.upper()
-        if env_key not in env_vars:
-            if isinstance(value, (list, set, tuple)):
-                env_val = ','.join(str(v) for v in value)
+        if env_key not in env_vars and env_key not in os.environ:
+            field = Settings.model_fields.get(key)
+            if (
+                field is not None
+                and field.annotation is not Any
+                and isinstance(value, (list, set, tuple))
+            ):
+                # 复杂类型字段（自动映射的 list/set/tuple）：注入 JSON 文本，
+                # 由 pydantic-settings 反序列化，避免逗号拼接导致解析崩溃
+                env_val = json.dumps(list(value))
+            elif isinstance(value, (list, set, tuple)):
+                # Any 字段（带 before validator）：保持逗号字符串，由 validator 解析
+                env_val = ",".join(str(v) for v in value)
             else:
                 env_val = str(value)
             inject_env[env_key] = env_val
@@ -296,7 +334,7 @@ def get_settings() -> Settings:
     return _current_settings
 
 # ==================== 热重载 ====================
-def get_config_diff_summary(old_settings: Settings | None, new_settings: Settings) -> Dict:
+def get_config_diff_summary(old_settings: Settings | None, new_settings: Settings) -> dict:
     if old_settings is None:
         return {"changed": {}, "restart_needed": [], "hot_reloaded": []}
     changed = {}
@@ -324,7 +362,7 @@ class ConfigIssue:
         self.message = message
         self.suggestion = suggestion
 
-def validate_config(config_obj) -> List[ConfigIssue]:
+def validate_config(config_obj) -> list[ConfigIssue]:
     issues = []
 
     # CONFIG_PRESET 通知
@@ -375,7 +413,7 @@ def validate_config(config_obj) -> List[ConfigIssue]:
         issues.append(ConfigIssue("warning", "WEB_SEARCH_API_TYPE", f"未知的搜索引擎 '{config_obj.web_search_api_type}'，可选: aliyun_iqs, duckduckgo, brave, tavily"))
     return issues
 
-def print_validation_result(issues: List[ConfigIssue]):
+def print_validation_result(issues: list[ConfigIssue]):
     if not issues:
         logger.success("配置校验通过，无异常")
         return
@@ -405,7 +443,7 @@ def validate_current_config():
         logger.error(f"配置校验异常: {e}")
         return []
 
-def reload_settings() -> List[ConfigIssue]:
+def reload_settings() -> list[ConfigIssue]:
     global _current_settings
     import importlib
     old_settings = _current_settings

@@ -19,28 +19,37 @@
       # 退出时自动恢复原始状态
 """
 
+import contextvars
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import (
-    Any, Dict, Iterator, Optional, TypeVar, TYPE_CHECKING,
+    TYPE_CHECKING,
+    Any,
+    Optional,
+    TypeVar,
 )
 
 from utils.infra.errors import ServiceNotFoundError
 
 if TYPE_CHECKING:
-    from base.interfaces import (
-        LLMService, MemoryService, OCRService,
-        AuditService, MemeService, ImageCaptionService,
-    )
     from base.bot_protocol import BotProtocol
+    from base.interfaces import (
+        AuditService,
+        ImageCaptionService,
+        LLMService,
+        MemeService,
+        MemoryService,
+        OCRService,
+    )
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 
 class ServiceRegistry:
     """全局服务注册表单例。"""
 
     _instance = None
-    _services: Dict[str, Any] = {}
+    _services: dict[str, Any] = {}
 
     def __new__(cls):
         if cls._instance is None:
@@ -62,7 +71,7 @@ class ServiceRegistry:
             raise ServiceNotFoundError(f"Service '{name}' not registered")
         return svc  # type: ignore[return-value]
 
-    def typed_get_or_none(self, name: str, type_: type[T]) -> Optional[T]:
+    def typed_get_or_none(self, name: str, type_: type[T]) -> T | None:
         """类型化获取，不存在时返回 None。"""
         svc = self._services.get(name)
         if svc is None:
@@ -87,10 +96,31 @@ class ServiceRegistry:
             self._services.update(saved)
 
     @property
-    def all_services(self) -> Dict[str, Any]:
+    def all_services(self) -> dict[str, Any]:
         """返回当前所有注册的服务（只读快照）。"""
         return dict(self._services)
 
+    def swap_services(self, new_services: dict[str, Any]) -> None:
+        """原子替换所有已注册的服务（用于蓝绿热重载）。
+
+        一次性用新 dict 替换内部注册表，避免 clear+re-register 窗口。
+
+        Args:
+            new_services: 新的服务字典
+        """
+        self._services = dict(new_services)
+
+
+# 每个 asyncio Task 独立的 bot adapter，避免全局注册竞争
+# 由 handlers/message.py 在每次消息处理前设置
+_current_bot_adapter: contextvars.ContextVar[Optional["BotProtocol"]] = (
+    contextvars.ContextVar("_current_bot_adapter", default=None)
+)
+
+
+def set_current_bot_adapter(adapter: "BotProtocol | None") -> None:
+    """设置当前 asyncio Task 的 Bot 适配器（用于并发安全的请求上下文注入）。"""
+    _current_bot_adapter.set(adapter)
 
 registry = ServiceRegistry()
 
@@ -159,12 +189,12 @@ class Services:
         return registry.typed_get_or_none(cls.IMAGE_CAPTION, "ImageCaptionService")  # type: ignore[return-value]
 
     @classmethod
-    def agent(cls) -> Optional[Any]:
+    def agent(cls) -> Any | None:
         """获取 Agent 服务（可选）。"""
         return registry.typed_get_or_none(cls.AGENT, Any)  # type: ignore[return-value]
 
     @classmethod
-    def wechat(cls) -> Optional[Any]:
+    def wechat(cls) -> Any | None:
         """获取微信桥接服务（可选）。"""
         return registry.typed_get_or_none(cls.WECHAT, Any)  # type: ignore[return-value]
 
@@ -172,12 +202,18 @@ class Services:
     def bot(cls) -> Optional["BotProtocol"]:
         """获取 Bot 适配器（可选）。
 
-        由 handler 层在每次消息进入时注册（handlers/message.py），
-        tools 通过此访问器调用 call_api()。仅存在于请求处理生命周期内。
+        优先使用 contextvar（每个 asyncio Task 独立），
+        回退到全局注册表（旧路径兼容）。仅存在于请求处理生命周期内。
         """
+        adapter = _current_bot_adapter.get()
+        if adapter is not None:
+            return adapter
         return registry.typed_get_or_none(cls.BOT, "BotProtocol")  # type: ignore[return-value]
 
     @classmethod
     def require_bot(cls) -> "BotProtocol":
         """获取 Bot 适配器（必需），不存在时抛异常。"""
+        adapter = _current_bot_adapter.get()
+        if adapter is not None:
+            return adapter
         return registry.typed_get(cls.BOT, "BotProtocol")  # type: ignore[return-value]

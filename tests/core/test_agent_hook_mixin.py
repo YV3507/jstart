@@ -13,18 +13,17 @@
   - 超时插件被跳过
   - 插件未启用时不触发任何钩子
 """
-import sys
 import asyncio
+import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.config_view import AgentServiceConfig
-
 
 # ── 测试用插件 ─────────────────────────────────────────────────
 

@@ -10,17 +10,18 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Awaitable, Optional
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
+from utils.infra.decorators import check_whitelist
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
-from utils.infra.decorators import check_whitelist
+
 from .actions_base import parse_poke_targets
 
 if TYPE_CHECKING:
-    from core.config_view import HandlerConfig
-    from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent
 
 
 async def handle_poke(
@@ -50,8 +51,14 @@ async def handle_poke(
     因为此 handler 需要直接访问 bot.call_api 来执行戳操作。
     """
     # ── 权限检查 ──
-    group_id = int(event.group_id) if event.group_id and event.is_group else None
-    if not await check_whitelist(int(event.user_id), group_id, event.is_group, finish_func):
+    try:
+        user_id = int(event.user_id)
+        group_id = int(event.group_id) if event.group_id and event.is_group else None
+        self_id = int(event.self_id)
+    except (TypeError, ValueError):
+        await finish_func("无法识别你的用户ID")
+        return
+    if not await check_whitelist(user_id, group_id, event.is_group, finish_func):
         return
 
     # ── 解析 @ 目标 ──
@@ -62,7 +69,6 @@ async def handle_poke(
     at_targets = [int(uid) for uid in at_targets_str if uid.isdigit() and uid != "all"]
 
     plain_text = event.get_plaintext()
-    self_id = int(event.self_id)
 
     prefixes = cfg.command_start
     if not isinstance(prefixes, (set, list, tuple)):
@@ -72,7 +78,7 @@ async def handle_poke(
         plain_text=plain_text,
         at_targets=at_targets,
         self_id=self_id,
-        sender_id=int(event.user_id),
+        sender_id=user_id,
         command_starts=tuple(prefixes),
     )
 

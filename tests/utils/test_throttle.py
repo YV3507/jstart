@@ -7,11 +7,11 @@
   is_rate_limited / check_global_rate_limit 通过 _get_cfg() 读取 NetworkConfig。
   测试中 patch _get_cfg 返回 mock NetworkConfig 实例。
 """
-import sys
 import asyncio
+import sys
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -20,7 +20,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from core.config_view import NetworkConfig
 from utils.infra.cache_registry import clear_all_caches
 from utils.throttle.throttle import (
-    get_global_requests, get_user_limits, get_user_locks,
+    get_global_requests,
+    get_user_limits,
+    get_user_locks,
 )
 
 
@@ -40,7 +42,7 @@ class TestUserRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             for _ in range(3):
                 self.assertFalse(await self._is_rate_limited(user_id))
             self.assertTrue(await self._is_rate_limited(user_id))
@@ -54,7 +56,7 @@ class TestUserRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             self.assertFalse(await self._is_rate_limited(user_id))
             self.assertTrue(await self._is_rate_limited(user_id))
             await asyncio.sleep(1.1)
@@ -69,7 +71,7 @@ class TestUserRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=True,
             admin_ids=(admin_id,),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             for _ in range(5):
                 self.assertFalse(await self._is_rate_limited(admin_id))
 
@@ -82,7 +84,7 @@ class TestUserRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             for _ in range(10):
                 self.assertFalse(await self._is_rate_limited(user_id))
 
@@ -109,7 +111,7 @@ class TestGlobalRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             from utils.throttle import check_global_rate_limit
             self.assertTrue(await check_global_rate_limit())
             self.assertTrue(await check_global_rate_limit())
@@ -126,7 +128,7 @@ class TestGlobalRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             from utils.throttle import check_global_rate_limit
             for _ in range(5):
                 self.assertTrue(await check_global_rate_limit())
@@ -142,7 +144,7 @@ class TestGlobalRateLimit(unittest.IsolatedAsyncioTestCase):
             admin_ratelimit_exemption=False,
             admin_ids=(),
         )
-        with patch('utils.throttle.throttle._get_cfg', return_value=mock_cfg):
+        with patch("utils.throttle.throttle._get_cfg", return_value=mock_cfg):
             from utils.throttle import check_global_rate_limit
             self.assertTrue(await check_global_rate_limit())
             self.assertFalse(await check_global_rate_limit())

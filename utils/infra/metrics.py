@@ -18,7 +18,8 @@ Prometheus 指标暴露模块
   - 指标 HTTP 端点：webui/api/metrics.py
 """
 
-from prometheus_client import Counter, Gauge, Histogram, generate_latest, REGISTRY
+from prometheus_client import REGISTRY, Counter, Gauge, Histogram, generate_latest
+
 from utils.infra.logger import logger
 
 # ═══════════════════════════════════════════════════════════════════
@@ -77,9 +78,31 @@ jstart_pipeline_duration_seconds = Histogram(
 )
 """管线各步骤处理耗时直方图。label 'step' 取步骤名称（如 'audit', 'image_processing', 'reply_generation'）。"""
 
+# ═══════════════════════════════════════════════════════════════════
+# 4. Token 节省指标
+# ═══════════════════════════════════════════════════════════════════
+
+jstart_token_saved_chars_total = Counter(
+    "jstart_token_saved_chars_total",
+    "Total number of chars saved by token saving components",
+    ["component"],
+)
+"""Token 节省量 Counter：按 component 标签区分（pipeline, batch_budget, read_gate, micro_compact）。"""
+
+jstart_token_original_chars_total = Counter(
+    "jstart_token_original_chars_total",
+    "Total number of original chars before compression",
+    ["component"],
+)
+"""Token 原始量 Counter：按 component 标签区分。"""
+
+
+# 用于增量更新的上次值缓存
+_savings_last_values: dict = {}  # {component: {"saved": int, "original": int}}
+
 
 # ═══════════════════════════════════════════════════════════════════
-# 4. Prometheus 文本格式序列化
+# 5. Prometheus 文本格式序列化
 # ═══════════════════════════════════════════════════════════════════
 
 def _update_cache_metrics():
@@ -121,6 +144,37 @@ def _get_counter_value(counter: Counter, label_value: str) -> int:
     return 0
 
 
+def _update_savings_metrics():
+    """从 savings.collector 读取数据并更新 Prometheus Token 节省指标。
+
+    由 metrics_update_loop 周期调用，或由 /metrics 端点响应前调用。
+    Counter 只增不减，每次更新时计算差值 inc。
+    """
+    from utils.infra.savings import collector
+
+    # get_measurements() 在锁内返回副本，避免并发写入时裸遍历 _measurements
+    # 触发 "list changed size during iteration"
+    components = set()
+    for m in collector.get_measurements():
+        components.add(m.component)
+
+    for comp in components:
+        saved = collector.total_saved(comp)
+        original = collector.total_original(comp)
+
+        last = _savings_last_values.get(comp, {"saved": 0, "original": 0})
+
+        diff_saved = saved - last["saved"]
+        if diff_saved > 0:
+            jstart_token_saved_chars_total.labels(component=comp).inc(diff_saved)
+
+        diff_original = original - last["original"]
+        if diff_original > 0:
+            jstart_token_original_chars_total.labels(component=comp).inc(diff_original)
+
+        _savings_last_values[comp] = {"saved": saved, "original": original}
+
+
 def update_metrics():
     """更新所有 Prometheus 指标到最新状态。
 
@@ -129,6 +183,7 @@ def update_metrics():
     try:
         _update_cache_metrics()
         _update_cb_metrics()
+        _update_savings_metrics()
     except Exception as e:
         logger.warning(f"更新 Prometheus 指标失败: {e}")
 

@@ -13,17 +13,17 @@
 import sys
 import unittest
 from pathlib import Path
-from typing import List
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.tools.oni_rag import (
-    OniRagLoader, OniRagSearchTool, RagChunk,
+    OniRagLoader,
+    OniRagSearchTool,
+    RagChunk,
 )
-
 
 # ── 测试用样本数据 ─────────────────────────────────────────────
 
@@ -99,12 +99,12 @@ class TestOniRagLoader(unittest.TestCase):
     # ── _parse_yaml_header ───────────────────────────────────
 
     def test_parse_yaml_header_full(self):
-        header = '''title: "精炼金属"
+        header = """title: "精炼金属"
 category: 资源
 tags: ["资源", "金属"]
 source: https://example.com/refined_metal
 section: "概述"
-'''
+"""
         result = self.loader._parse_yaml_header(header)
         self.assertEqual(result["title"], "精炼金属")
         self.assertEqual(result["category"], "资源")
@@ -181,7 +181,6 @@ tags: ["tag1", "tag2"]
 
     def test_load_from_temp_directory(self):
         import tempfile
-        import os
         with tempfile.TemporaryDirectory() as tmpdir:
             # 创建两个 .md 文件
             file1 = Path(tmpdir) / "buildings.md"
@@ -347,7 +346,7 @@ class TestOniRagSearchToolFormat(unittest.TestCase):
 class TestOniRagSearchToolExecute(unittest.TestCase):
     """测试 OniRagSearchTool 的 execute 全流程"""
 
-    def _make_loader(self, chunks: List[RagChunk]):
+    def _make_loader(self, chunks: list[RagChunk]):
         loader = MagicMock()
         loader.load.return_value = chunks
         return loader

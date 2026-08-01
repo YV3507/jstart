@@ -4,11 +4,10 @@
 测试文本工具纯函数模块
 """
 
-import pytest
 from utils.text.text_utils import (
+    markdown_to_text,
     mask_qq,
     truncate_msg,
-    markdown_to_text,
 )
 
 

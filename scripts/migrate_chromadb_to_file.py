@@ -18,21 +18,19 @@
     - 虚拟环境已激活，依赖已安装
 """
 
-import json
-import sys
-import os
 import argparse
+import json
+import os
 import sqlite3
+import sys
 import time
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
-from utils.infra.logger import logger
-
 
 # ==================== 路径常量 ====================
 
@@ -118,8 +116,7 @@ def write_raw_log(records: list, log_dir: Path, week_key: str):
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"{week_key}.jsonl"
     with open(log_file, "a", encoding="utf-8") as f:
-        for rec in records:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        f.writelines(json.dumps(rec, ensure_ascii=False) + "\n" for rec in records)
     return log_file
 
 
@@ -173,10 +170,8 @@ def save_personality_files(personality_dir: Path, all_records: list, retention_d
         if uid:
             stats[conv_id]["user_ids"].add(str(uid))
         ts = rec.get("timestamp", 0)
-        if ts < stats[conv_id]["time_range"][0]:
-            stats[conv_id]["time_range"][0] = ts
-        if ts > stats[conv_id]["time_range"][1]:
-            stats[conv_id]["time_range"][1] = ts
+        stats[conv_id]["time_range"][0] = min(stats[conv_id]["time_range"][0], ts)
+        stats[conv_id]["time_range"][1] = max(stats[conv_id]["time_range"][1], ts)
         total += 1
 
     max_sample = 20
@@ -211,7 +206,7 @@ def save_personality_files(personality_dir: Path, all_records: list, retention_d
         time_end = datetime.fromtimestamp(s["time_range"][1], tz=timezone.utc).strftime("%Y-%m-%d") if s["time_range"][1] != 0 else "?"
         core_facts += f"| {conv_id[:32]} | {s['count']} | {users} | {time_start} ~ {time_end} |\n"
 
-    core_facts += f"""
+    core_facts += """
 ## 对话样例片段
 
 ```
@@ -292,7 +287,7 @@ def migrate(dry_run: bool = False, raw_only: bool = False):
         print("  ✅ 已连接到 ChromaDB")
     except RuntimeError as e:
         print(f"  ❌ 无法连接 ChromaDB: {e}")
-        print(f"     请确保容器正在运行：sudo systemctl start jstart-chromadb")
+        print("     请确保容器正在运行：sudo systemctl start jstart-chromadb")
         sys.exit(1)
 
     # 2. 导出全部数据
@@ -342,20 +337,20 @@ def migrate(dry_run: bool = False, raw_only: bool = False):
     total_fts = len(fts_records)
     total_all = total_raw + type_counts["summary"]
 
-    print(f"  ┌──────────────────────┬─────────┐")
-    print(f"  │ 类型                  │ 数量     │")
-    print(f"  ├──────────────────────┼─────────┤")
+    print("  ┌──────────────────────┬─────────┐")
+    print("  │ 类型                  │ 数量     │")
+    print("  ├──────────────────────┼─────────┤")
     for k in ("user", "assistant", "summary", "image", "skipped_empty", "skipped_unknown"):
         v = type_counts.get(k, 0)
         if v > 0:
             label = {"user": "用户消息", "assistant": "助手回复", "summary": "摘要合并",
                      "image": "图片描述", "skipped_empty": "跳过(空内容)", "skipped_unknown": "跳过(未知类型)"}
             print(f"  │ {label.get(k, k):<20} │ {v:>7} │")
-    print(f"  ├──────────────────────┼─────────┤")
+    print("  ├──────────────────────┼─────────┤")
     print(f"  │ {'写入日志':<20} │ {total_raw:>7} │")
     print(f"  │ {'写入索引':<20} │ {total_fts:>7} │")
     print(f"  │ {'总计(有效)':<20} │ {total_all:>7} │")
-    print(f"  └──────────────────────┴─────────┘")
+    print("  └──────────────────────┴─────────┘")
 
     if dry_run:
         print("\n  🧪 DRY RUN 完成，未写入任何数据")
@@ -402,7 +397,7 @@ def migrate(dry_run: bool = False, raw_only: bool = False):
     print("\n" + "=" * 60)
     print("  ✅ 迁移完成！")
     print("=" * 60)
-    print(f"\n  输出目录:")
+    print("\n  输出目录:")
     print(f"    📁 {RAW_LOG_DIR}/        - 原始对话日志")
     print(f"    📁 {DB_PATH}             - SQLite FTS 索引")
     print(f"    📁 {PERSONALITY_DIR}/    - 人格事实文件")

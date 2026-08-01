@@ -18,17 +18,27 @@
   - 前端页面：webui-frontend/src/pages/MemeManage/
 """
 
-import shutil
+import asyncio
+import hashlib
 from pathlib import Path
-from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query, Body
-from pydantic import BaseModel
-from fastapi.responses import FileResponse
 
-from core.config_view import WebUIConfig
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+)
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
 from base.service_registry import Services
+from core.config_view import WebUIConfig
 from utils.infra.logger import logger
-from utils.text.meme_utils import calculate_file_hash
+
 from .auth import verify_admin
 
 
@@ -41,7 +51,7 @@ router = APIRouter()
 class MemeInfo(BaseModel):
     id: int
     file_path: str
-    tags: List[str]
+    tags: list[str]
     usage_count: int
 
 
@@ -57,7 +67,7 @@ def get_meme_service():
 async def list_memes(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    tag: Optional[str] = None,
+    tag: str | None = None,
     _=Depends(verify_admin)
 ):
     """分页获取表情包列表"""
@@ -97,46 +107,40 @@ async def upload_meme(
     if not storage_path:
         raise HTTPException(status_code=500, detail="Meme storage path not configured")
 
-    # 保存临时文件计算哈希
+    # 保存并计算哈希：直接从内存 bytes 算 sha256（免去一次落盘），
+    # 磁盘写入放入线程池，避免大文件上传阻塞事件循环
     content = await file.read()
-    safe_name = Path(file.filename or "upload").name
     storage_path_str = storage_path or ""
-    temp_path = Path(storage_path_str) / f"temp_upload_{safe_name}"
-    temp_path.write_bytes(content)
 
-    try:
-        file_hash = calculate_file_hash(temp_path)
-        if not file_hash:
-            raise HTTPException(status_code=500, detail="Failed to compute hash")
-        # 检查重复
-        exists = await meme_service.check_hash_exists(file_hash)
-        if exists:
-            raise HTTPException(status_code=400, detail="Image already exists in meme library")
+    file_hash = hashlib.sha256(content).hexdigest()
+    if not file_hash:
+        raise HTTPException(status_code=500, detail="Failed to compute hash")
+    # 检查重复
+    exists = await meme_service.check_hash_exists(file_hash)
+    if exists:
+        raise HTTPException(status_code=400, detail="Image already exists in meme library")
 
-        ext = Path(file.filename or ".jpg").suffix or ".jpg"
-        assert storage_path_str is not None
-        new_path = Path(storage_path_str) / f"{file_hash}{ext}"
-        shutil.move(str(temp_path), str(new_path))
+    ext = Path(file.filename or ".jpg").suffix or ".jpg"
+    assert storage_path_str is not None
+    new_path = Path(storage_path_str) / f"{file_hash}{ext}"
+    await asyncio.to_thread(new_path.write_bytes, content)
 
-        tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
-        meme_id = await meme_service.add_meme(
-            file_hash=file_hash,
-            file_path=str(new_path),
-            source="webui",
-            tags=tag_list
-        )
-        if meme_id == -1:
-            raise HTTPException(status_code=500, detail="Database insert failed")
-        return {"id": meme_id, "tags": tag_list}
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
+    tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
+    meme_id = await meme_service.add_meme(
+        file_hash=file_hash,
+        file_path=str(new_path),
+        source="webui",
+        tags=tag_list
+    )
+    if meme_id == -1:
+        raise HTTPException(status_code=500, detail="Database insert failed")
+    return {"id": meme_id, "tags": tag_list}
 
 
 @router.put("/{meme_id}/tags")
 async def update_meme_tags(
     meme_id: int,
-    tags: List[str] = Body(..., embed=True),
+    tags: list[str] = Body(..., embed=True),
     _=Depends(verify_admin)
 ):
     """修改表情包标签"""
@@ -155,7 +159,7 @@ async def update_meme_tags(
         return {"message": "Tags updated"}
     except Exception as e:
         logger.error(f"更新标签失败: {e}")
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {e!s}")
 
 
 @router.delete("/{meme_id}")
@@ -174,7 +178,10 @@ async def delete_meme(meme_id: int, _=Depends(verify_admin)):
 @router.get("/image")
 async def get_meme_image(path: str, _=Depends(verify_admin)):
     """根据文件路径返回图片（用于前端预览）"""
-    base = Path(_get_cfg().meme_storage_path).resolve()
+    storage_path = _get_cfg().meme_storage_path
+    if not storage_path:
+        raise HTTPException(status_code=500, detail="Meme storage not configured")
+    base = Path(storage_path).resolve()
     req_path = Path(path).resolve()
     if not req_path.is_relative_to(base):
         raise HTTPException(status_code=400, detail="Invalid path")

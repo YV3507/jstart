@@ -34,6 +34,7 @@ dependencies = [
 dev = [
     "ruff>=0.15.0",
     "pyright>=1.1.400",
+    "watchdog>=6.0.0",
 ]
 test = [
     "pytest>=9.0.0",
@@ -49,6 +50,9 @@ chromadb = [
 ]
 wechat = [
     "wechatbot-sdk>=0.2.1",
+]
+watch = [
+    "watchdog>=6.0.0",
 ]
 
 [tool.nonebot]

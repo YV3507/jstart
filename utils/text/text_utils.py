@@ -14,26 +14,31 @@ import re
 from utils.infra.logger import logger
 
 
-def mask_qq(qq: int | str) -> str:
+def mask_qq(qq: int | str | None) -> str:
+    if qq is None:
+        # None 表示"未知账号"，返回 N/A 而非 "****"（后者会误导为真实脱敏号）
+        return "N/A"
     s = str(qq)
     length = len(s)
     if length <= 6:
-        return '*' * length
-    else:
-        return s[:3] + '*' * (length - 6) + s[-3:]
+        return "*" * length
+    return s[:3] + "*" * (length - 6) + s[-3:]
 
 
 def truncate_msg(msg: str, max_len: int = 100) -> str:
     if not msg:
         return ""
-    msg = msg.replace('\n', ' ').replace('\r', '')
+    msg = msg.replace("\n", " ").replace("\r", "")
     return msg[:max_len] + "..." if len(msg) > max_len else msg
 
 
 def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segment_count: int = 0):
 
-    if hasattr(event, 'group_id'):
-        group_id = mask_qq(event.group_id)
+    # 协议无关事件的 group_id 属性恒存在（私聊时为 None），
+    # 需按值判断而非 hasattr，避免私聊被误记为群聊。
+    group_id = getattr(event, "group_id", None)
+    if group_id is not None:
+        group_id = mask_qq(group_id)
         user_id = mask_qq(event.user_id)
         if is_forward:
             logger.success(
@@ -44,7 +49,7 @@ def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segm
             logger.success(
                 f"[message.group.reply]: Reply to {user_id}@[群:{group_id}] '{truncated}'"
             )
-    elif hasattr(event, 'user_id'):
+    elif hasattr(event, "user_id"):
         user_id = mask_qq(event.user_id)
         if is_forward:
             logger.success(
@@ -61,7 +66,7 @@ def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segm
 
 # ── 表情标记占位符（防止 markdown 清理误伤） ─────────────────
 _MEME_PLACEHOLDER = "\x00MEME_PLACEHOLDER_"
-_MEME_PATTERN = re.compile(r'\[表情:(.*?)\]')
+_MEME_PATTERN = re.compile(r"\[表情:(.*?)\]")
 
 
 def _protect_meme_tags(text: str) -> tuple[str, list[str]]:
@@ -83,7 +88,7 @@ def _restore_meme_tags(text: str, tags: list[str]) -> str:
 # ── Mermaid 代码块占位符（防止被代码块正则剥离） ─────────────
 _MERMAID_PLACEHOLDER = "\x00MERMAID_BLOCK_"
 _MERMAID_BLOCK_PATTERN = re.compile(
-    r'```mermaid\s*\n([\s\S]*?)\n```',
+    r"```mermaid\s*\n([\s\S]*?)\n```",
     re.MULTILINE,
 )
 
@@ -105,20 +110,20 @@ def _restore_mermaid_blocks(text: str, blocks: list[str]) -> str:
 
 
 # ── Markdown 语法正则 ─────────────────────────────────────
-_MD_CODE_FENCE = re.compile(r'```(\s*[\s\S]*?\s*)```')
-_MD_INLINE_CODE = re.compile(r'`([^`]+)`')
-_MD_HEADING = re.compile(r'^#{1,6}\s+', re.MULTILINE)
-_MD_BOLD_ITALIC = re.compile(r'\*{3}([^*]+)\*{3}')
-_MD_BOLD = re.compile(r'\*{2}([^*]+)\*{2}')
-_MD_ITALIC = re.compile(r'(?<!\*)\*(?!\*)([^*]+)(?<!\*)\*(?!\*)')
-_MD_LINK = re.compile(r'\[([^\]]+)\]\(([^)]+)\)')
-_MD_IMAGE = re.compile(r'!\[([^\]]*)\]\([^)]+\)')
-_MD_STRIKETHROUGH = re.compile(r'~~([^~]+)~~')
-_MD_BLOCKQUOTE = re.compile(r'^>\s?', re.MULTILINE)
-_MD_HORIZONTAL_RULE = re.compile(r'^[-*_]{3,}\s*$', re.MULTILINE)
-_MD_LIST_MARKER = re.compile(r'^(\s*)[-*+]\s+', re.MULTILINE)
-_MD_ORDERED_LIST = re.compile(r'^\s*\d+\.\s+', re.MULTILINE)
-_MD_TABLE_SEP = re.compile(r'^[|\s:-]+$', re.MULTILINE)
+_MD_CODE_FENCE = re.compile(r"```(\s*[\s\S]*?\s*)```")
+_MD_INLINE_CODE = re.compile(r"`([^`]+)`")
+_MD_HEADING = re.compile(r"^#{1,6}\s+", re.MULTILINE)
+_MD_BOLD_ITALIC = re.compile(r"\*{3}([^*]+)\*{3}")
+_MD_BOLD = re.compile(r"\*{2}([^*]+)\*{2}")
+_MD_ITALIC = re.compile(r"(?<!\*)\*(?!\*)([^*]+)(?<!\*)\*(?!\*)")
+_MD_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
+_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]+\)")
+_MD_STRIKETHROUGH = re.compile(r"~~([^~]+)~~")
+_MD_BLOCKQUOTE = re.compile(r"^>\s?", re.MULTILINE)
+_MD_HORIZONTAL_RULE = re.compile(r"^[-*_]{3,}\s*$", re.MULTILINE)
+_MD_LIST_MARKER = re.compile(r"^(\s*)[-*+]\s+", re.MULTILINE)
+_MD_ORDERED_LIST = re.compile(r"^\s*\d+\.\s+", re.MULTILINE)
+_MD_TABLE_SEP = re.compile(r"^[|\s:-]+$", re.MULTILINE)
 
 
 def _code_fence_repl(m: re.Match) -> str:
@@ -161,22 +166,22 @@ def markdown_to_text(text: str) -> str:
 
     # Step 2: 按顺序清理 Markdown 语法
     text = _MD_CODE_FENCE.sub(_code_fence_repl, text)   # ```code``` → \n\ncode\n\n
-    text = _MD_INLINE_CODE.sub(r'\1', text)             # `code`
-    text = _MD_IMAGE.sub(r'\1', text)                   # ![alt](url)
-    text = _MD_LINK.sub(r'\1（\2）', text)              # [text](url) → text（url）
-    text = _MD_BOLD_ITALIC.sub(r'\1', text)             # ***text***
-    text = _MD_BOLD.sub(r'\1', text)                    # **text**
-    text = _MD_ITALIC.sub(r'\1', text)                  # *text*
-    text = _MD_STRIKETHROUGH.sub(r'\1', text)           # ~~text~~
-    text = _MD_BLOCKQUOTE.sub('', text)                 # > quote
-    text = _MD_HEADING.sub('', text)                    # # heading
-    text = _MD_HORIZONTAL_RULE.sub('', text)            # ---
-    text = _MD_LIST_MARKER.sub(r'\1', text)             # - item / * item
-    text = _MD_ORDERED_LIST.sub('', text)               # 1. item
-    text = _MD_TABLE_SEP.sub('', text)                  # |---|---|
+    text = _MD_INLINE_CODE.sub(r"\1", text)             # `code`
+    text = _MD_IMAGE.sub(r"\1", text)                   # ![alt](url)
+    text = _MD_LINK.sub(r"\1（\2）", text)              # [text](url) → text（url）
+    text = _MD_BOLD_ITALIC.sub(r"\1", text)             # ***text***
+    text = _MD_BOLD.sub(r"\1", text)                    # **text**
+    text = _MD_ITALIC.sub(r"\1", text)                  # *text*
+    text = _MD_STRIKETHROUGH.sub(r"\1", text)           # ~~text~~
+    text = _MD_BLOCKQUOTE.sub("", text)                 # > quote
+    text = _MD_HEADING.sub("", text)                    # # heading
+    text = _MD_HORIZONTAL_RULE.sub("", text)            # ---
+    text = _MD_LIST_MARKER.sub(r"\1", text)             # - item / * item
+    text = _MD_ORDERED_LIST.sub("", text)               # 1. item
+    text = _MD_TABLE_SEP.sub("", text)                  # |---|---|
 
     # Step 3: 清理多余空行（保留段落分隔）
-    text = re.sub(r'\n{3,}', '\n\n', text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
 
     # Step 4: 首尾空白
     text = text.strip()

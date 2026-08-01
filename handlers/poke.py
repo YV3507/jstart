@@ -10,15 +10,16 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, Awaitable
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
+from base.message import OutgoingMessage
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
-from base.message import OutgoingMessage
 
 if TYPE_CHECKING:
-    from base.events import NoticeEvent
     from base.bot_protocol import BotProtocol
+    from base.events import NoticeEvent
 
 
 async def handle_poke_notice(
@@ -46,8 +47,12 @@ async def handle_poke_notice(
         from core.config_view import HandlerConfig
         cfg = HandlerConfig.from_global()
 
-        user_id = int(event.user_id)
+        user_id = int(event.user_id) if event.user_id else None
         group_id = int(event.group_id) if event.group_id else None
+
+        if user_id is None:
+            logger.debug("戳一戳: event.user_id 为空，跳过")
+            return
 
         # 群聊黑/白名单检查
         if group_id:
@@ -60,10 +65,9 @@ async def handle_poke_notice(
                 if in_list:
                     logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 在黑名单中，忽略")
                     return
-            else:
-                if not in_list:
-                    logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 不在白名单，忽略")
-                    return
+            elif not in_list:
+                logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 不在白名单，忽略")
+                return
 
         if not cfg.poke_response_enable:
             logger.debug("戳一戳响应未启用")

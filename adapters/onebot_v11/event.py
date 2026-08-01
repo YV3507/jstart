@@ -22,12 +22,17 @@ OneBot V11 事件转换器 — 将 OneBot 原生事件转换为协议无关抽�
 """
 
 from nonebot.adapters.onebot.v11 import (
-    MessageEvent as OneBotMessageEvent,
     GroupMessageEvent as OneBotGroupMessageEvent,
+)
+from nonebot.adapters.onebot.v11 import (
+    MessageEvent as OneBotMessageEvent,
+)
+from nonebot.adapters.onebot.v11 import (
     PokeNotifyEvent as OneBotPokeNotifyEvent,
 )
 
 from base.events import MessageEvent, NoticeEvent
+
 from .message import incoming_from_onebot
 
 

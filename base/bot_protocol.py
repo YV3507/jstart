@@ -20,10 +20,10 @@ Bot 协议抽象（PEP 544 Protocol）。
   - 事件模型：base/events.py
 """
 
-from typing import Protocol, Optional, runtime_checkable, List, Any
 from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
 
-from .message import OutgoingMessage, IncomingMessage, UserId, GroupId, MessageId
+from .message import IncomingMessage, MessageId, OutgoingMessage
 
 
 @dataclass
@@ -56,7 +56,7 @@ class ForwardNode:
     name: str = ""
     uin: str = ""
     content: OutgoingMessage = field(default_factory=lambda: OutgoingMessage(segments=[]))
-    ref_id: Optional[str] = None
+    ref_id: str | None = None
 
 
 @runtime_checkable
@@ -85,8 +85,8 @@ class BotProtocol(Protocol):
         target: str,
         message: OutgoingMessage,
         is_group: bool = False,
-        reply_to: Optional[MessageId] = None,
-    ) -> Optional[MessageId]:
+        reply_to: MessageId | None = None,
+    ) -> MessageId | None:
         """发送消息到指定目标。
 
         Args:
@@ -103,9 +103,9 @@ class BotProtocol(Protocol):
     async def send_forward(
         self,
         target: str,
-        nodes: List[ForwardNode],
+        nodes: list[ForwardNode],
         is_group: bool = False,
-    ) -> Optional[MessageId]:
+    ) -> MessageId | None:
         """发送合并转发消息。
 
         Args:
@@ -118,7 +118,7 @@ class BotProtocol(Protocol):
         """
         ...
 
-    async def get_message(self, message_id: MessageId) -> Optional[IncomingMessage]:
+    async def get_message(self, message_id: MessageId) -> IncomingMessage | None:
         """根据消息 ID 获取消息内容。
 
         Args:
@@ -129,7 +129,7 @@ class BotProtocol(Protocol):
         """
         ...
 
-    async def get_forward_message(self, message_id: MessageId) -> Optional[List[ForwardNode]]:
+    async def get_forward_message(self, message_id: MessageId) -> list[ForwardNode] | None:
         """获取合并转发消息的详细内容（展开所有子节点）。
 
         Args:

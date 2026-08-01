@@ -26,9 +26,10 @@
   仅执行一次性的清理回调。
 """
 
-from typing import Callable
+from collections.abc import Callable
+
 from utils.infra.logger import logger
-from utils.state.cache_cleaners import get_cleaners, clear_all as _clear_all
+from utils.state.cache_cleaners import get_cleaners
 
 
 def register_cache_cleaner(cleaner: Callable[[], None]) -> None:

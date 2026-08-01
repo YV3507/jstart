@@ -5,7 +5,7 @@
 """
 
 import re
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 import httpx
 
@@ -43,7 +43,7 @@ class WebSearchTool(BaseTool):
         if not cfg.enable_web_search:
             return "联网搜索功能未启用，请稍后再试。"
 
-        engine = cfg.web_search_api_type.lower()
+        engine = (cfg.web_search_api_type or "duckduckgo").lower()
         results = None
         try:
             if engine == "aliyun_iqs":
@@ -69,11 +69,11 @@ class WebSearchTool(BaseTool):
         return self._format_results(query, results)
 
     # ------------------- 阿里云 IQS (官方API) -------------------
-    async def _search_aliyun_iqs(self, query: str) -> Optional[List[Dict[str, str]]]:
+    async def _search_aliyun_iqs(self, query: str) -> list[dict[str, str]] | None:
         """调用阿里云 IQS 统一搜索 API（使用独立模块）"""
         return await search_aliyun_iqs(query)
 
-    def _parse_aliyun_iqs_response(self, data: Dict[str, Any]) -> List[Dict[str, str]]:
+    def _parse_aliyun_iqs_response(self, data: dict[str, Any]) -> list[dict[str, str]]:
         """解析阿里云 IQS 返回的 JSON 数据"""
         results = []
         # 响应结构：{"pageItems": [{"title": "...", "link": "...", "snippet": "...", ...}]}
@@ -88,7 +88,7 @@ class WebSearchTool(BaseTool):
         return results
 
     # ------------------- DuckDuckGo (免费备用) -------------------
-    async def _search_duckduckgo(self, query: str) -> Optional[List[Dict[str, str]]]:
+    async def _search_duckduckgo(self, query: str) -> list[dict[str, str]] | None:
         """DuckDuckGo HTML 搜索（免费，无需 API Key）"""
         url = "https://html.duckduckgo.com/html/"
         headers = {
@@ -108,7 +108,7 @@ class WebSearchTool(BaseTool):
             logger.error(f"DuckDuckGo 搜索失败: {e}")
             return None
 
-    def _parse_duckduckgo_html(self, html: str) -> List[Dict[str, str]]:
+    def _parse_duckduckgo_html(self, html: str) -> list[dict[str, str]]:
         """解析 DuckDuckGo 搜索结果 HTML（简化版）"""
         results = []
         # 匹配结果块的正则表达式
@@ -116,8 +116,8 @@ class WebSearchTool(BaseTool):
         matches = re.findall(pattern, html, re.DOTALL)
 
         for url, title, snippet in matches[:_get_cfg().web_search_max_results]:
-            title = re.sub(r'<[^>]+>', '', title).strip()
-            snippet = re.sub(r'<[^>]+>', '', snippet).strip()
+            title = re.sub(r"<[^>]+>", "", title).strip()
+            snippet = re.sub(r"<[^>]+>", "", snippet).strip()
             results.append({
                 "title": title,
                 "url": url,
@@ -126,7 +126,7 @@ class WebSearchTool(BaseTool):
         return results
 
     # ------------------- Brave Search API -------------------
-    async def _search_brave(self, query: str) -> Optional[List[Dict[str, str]]]:
+    async def _search_brave(self, query: str) -> list[dict[str, str]] | None:
         """Brave Search API（需要 API Key）"""
         cfg = _get_cfg()
         if not cfg.brave_search_api_key:
@@ -162,7 +162,7 @@ class WebSearchTool(BaseTool):
             return None
 
     # ------------------- Tavily API -------------------
-    async def _search_tavily(self, query: str) -> Optional[List[Dict[str, str]]]:
+    async def _search_tavily(self, query: str) -> list[dict[str, str]] | None:
         """Tavily AI Search API (需要 API Key) - 修正版"""
         cfg = _get_cfg()
         if not cfg.tavily_api_key:
@@ -195,7 +195,7 @@ class WebSearchTool(BaseTool):
         try:
             async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
-                
+
                 # 检查HTTP状态
                 if resp.status_code != 200:
                     logger.error(f"Tavily API 错误: {resp.status_code}")
@@ -223,7 +223,7 @@ class WebSearchTool(BaseTool):
             return None
 
     # ------------------- 格式化输出（含硬预算限制） -------------------
-    def _format_results(self, query: str, results: List[Dict[str, str]]) -> str:
+    def _format_results(self, query: str, results: list[dict[str, str]]) -> str:
         """
         格式化搜索结果，应用信息量硬限制（总字符预算）。
         """

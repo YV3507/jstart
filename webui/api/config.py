@@ -18,22 +18,24 @@ visibility 四级可见性系统详见 config/constants.py 中的 FIELD_VISIBILI
   - 前端配置页面：webui-frontend/src/pages/Settings/
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Body
-from typing import Any, Dict
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from config.config_loader import (
-    config,
-    write_json_settings,
-    reload_settings,
-    _convert_value_type,
     FIELD_VISIBILITY,
     READ_WRITE_FIELDS,
     WRITE_ONLY_FIELDS,
     Settings,
+    _convert_value_type,
+    config,
+    reload_settings,
+    write_json_settings,
 )
-from config.constants import CONFIG_SECTIONS, get_field_label, RESTART_REQUIRED_FIELDS
-from .auth import verify_admin
+from config.constants import CONFIG_SECTIONS, RESTART_REQUIRED_FIELDS, get_field_label
 from utils.infra.logger import logger
+
+from .auth import verify_admin
 
 router = APIRouter()
 
@@ -82,6 +84,8 @@ async def get_config(_=Depends(verify_admin)):
                     continue
                 field_type = type(current_val).__name__
                 display_val = None
+                # write_only 字段的默认值同样可能含敏感信息，一并脱敏
+                default_val = None
             elif visibility == "hidden":
                 field_type = "str"
                 display_val = None
@@ -96,7 +100,7 @@ async def get_config(_=Depends(verify_admin)):
             }
         except Exception as e:
             logger.warning(f"获取配置字段 {field_name} 失败: {e}")
-            errors.append(f"{field_name}: {str(e)}")
+            errors.append(f"{field_name}: {e!s}")
             continue
     if errors:
         logger.error(f"配置页面部分字段获取失败: {errors}")
@@ -108,7 +112,7 @@ async def get_config(_=Depends(verify_admin)):
 
 @router.put("/")
 async def update_config(
-    updates: Dict[str, Any] = Body(..., description="要更新的配置键值对"),
+    updates: dict[str, Any] = Body(..., description="要更新的配置键值对"),
     _=Depends(verify_admin)
 ):
     illegal = [key for key in updates if key not in READ_WRITE_FIELDS]
@@ -137,7 +141,7 @@ async def update_config(
 
 @router.put("/apikeys")
 async def update_apikeys(
-    updates: Dict[str, Any] = Body(..., description="要更新的 API Key 键值对"),
+    updates: dict[str, Any] = Body(..., description="要更新的 API Key 键值对"),
     _=Depends(verify_admin)
 ):
     illegal = [key for key in updates if key not in WRITE_ONLY_FIELDS]

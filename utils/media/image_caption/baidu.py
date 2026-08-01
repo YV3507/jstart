@@ -27,11 +27,11 @@ import base64
 import httpx
 
 from base.interfaces import ImageCaptionService
+from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
+from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
 from utils.throttle import common_retry_with_5xx
-from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
-from utils.infra.errors import CircuitBreakerOpenError
 
 
 class BaiduImageCaptionService(ImageCaptionService):
@@ -75,6 +75,9 @@ class BaiduImageCaptionService(ImageCaptionService):
                     )
                     if submit_resp.status_code != 200:
                         logger.error(f"百度图像描述提交失败: {submit_resp.status_code} - {submit_resp.text}")
+                        # 5xx 抛 HTTPStatusError 交由 common_retry_with_5xx 重试；4xx 等终态错误降级返回 None
+                        if 500 <= submit_resp.status_code < 600:
+                            submit_resp.raise_for_status()
                         return None
                     submit_result = submit_resp.json()
                     error_code = submit_result.get("error_code", 0)
@@ -107,6 +110,9 @@ class BaiduImageCaptionService(ImageCaptionService):
                         )
                         if result_resp.status_code != 200:
                             logger.error(f"百度图像描述轮询失败: {result_resp.status_code}")
+                            # 5xx 抛 HTTPStatusError 交由 common_retry_with_5xx 重试；4xx 等终态错误降级返回 None
+                            if 500 <= result_resp.status_code < 600:
+                                result_resp.raise_for_status()
                             return None
                         result_data = result_resp.json()
                         ret_code = result_data.get("result", {}).get("ret_code", -1)
@@ -115,16 +121,15 @@ class BaiduImageCaptionService(ImageCaptionService):
                             if description:
                                 return description.strip()
                             continue
-                        elif ret_code == 0:
+                        if ret_code == 0:
                             description = result_data.get("result", {}).get("description", "")
                             if description:
                                 return description.strip()
                             return None
-                        elif ret_code == 3:
+                        if ret_code == 3:
                             logger.warning(f"百度图像描述任务失败: {result_data}")
                             return None
-                        else:
-                            await asyncio.sleep(1)
+                        await asyncio.sleep(1)
                     logger.error("百度图像描述轮询超时")
                     return None
 
@@ -135,8 +140,12 @@ class BaiduImageCaptionService(ImageCaptionService):
                 return None
 
         except httpx.TimeoutException:
+            # 超时属于可重试错误，重抛以触发 common_retry_with_5xx
             logger.error("百度图像描述 API 超时")
-            return None
+            raise
+        except httpx.HTTPStatusError:
+            # 5xx 由重试装饰器处理；重试耗尽后最终抛出
+            raise
         except Exception as e:
             from utils.infra.errors import NonRetryableError
             if isinstance(e, NonRetryableError):

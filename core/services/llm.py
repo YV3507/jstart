@@ -23,26 +23,27 @@ LLM 服务实现 — OpenAIService。
   - Adaptive Router：config/fields/llm.py（ROUTING_* 系列配置）
 """
 
-import re
 import asyncio
-import httpx
-from typing import List, Dict, Any, Optional
+import re
+from typing import Any
 
+import httpx
 from openai import AsyncOpenAI
 
-from core.config_view import LLMServiceConfig
 from base.configurable import Configurable
 from base.interfaces import LLMService
-from utils.infra.logger import logger
-from utils.throttle import check_global_rate_limit, common_retry_with_5xx
+from core.config_view import LLMServiceConfig
 from utils.infra.errors import RateLimitExceeded
+from utils.infra.logger import logger
+from utils.infra.token_counter import estimate_messages_tokens
 from utils.state.cache_usage import tracker as _cache_tracker
+from utils.throttle import check_global_rate_limit, common_retry_with_5xx
 
 
 class OpenAIService(Configurable, LLMService):
     _config_cls = LLMServiceConfig
 
-    def __init__(self, cfg: Optional[LLMServiceConfig] = None):
+    def __init__(self, cfg: LLMServiceConfig | None = None):
         super().__init__(cfg)
         _cfg = cfg or LLMServiceConfig.from_global()
         self.client = AsyncOpenAI(
@@ -140,10 +141,9 @@ class OpenAIService(Configurable, LLMService):
                     f"(最近{len(tracker._recent_ratios)}次请求均值={recent_hit_rate:.0f}%) "
                     f"本次: read={cache_read}, miss={cache_miss} — {suggestion}"
                 )
-        else:
-            # 连续命中恢复正常时重置告警计数
-            if tracker.low_hit_streak > 0:
-                tracker.low_hit_streak = max(0, tracker.low_hit_streak - 1)
+        # 连续命中恢复正常时重置告警计数
+        elif tracker.low_hit_streak > 0:
+            tracker.low_hit_streak = max(0, tracker.low_hit_streak - 1)
 
         if cache_read > 0 or cache_miss > 0:
             cache_ratio_pct = cache_read / total_current * 100
@@ -154,6 +154,51 @@ class OpenAIService(Configurable, LLMService):
                 f"overall_hit_rate={hit_rate:.1f}% "
                 f"(streak={tracker.low_hit_streak}/{cfg.cache_hit_streak_limit})"
             )
+
+    def _apply_budget_guard(
+        self, messages: list, kwargs: dict, model: str | None = None
+    ) -> dict:
+        """Budget Guard: 在调用 LLM 前裁剪 max_tokens，避免超出上下文窗口预算。
+
+        当配置中存在 context_window_size 且 > 0 时：
+        1. 估算当前消息的 token 数
+        2. 计算剩余预算
+        3. 如果剩余预算 < 上下文窗口的 10%，记录日志警告
+        4. 如果 max_tokens 超过剩余预算的 30%，裁剪为 max(remaining * 0.3, 256)
+
+        Args:
+            messages: 消息列表
+            kwargs: 调用参数（会就地修改 max_tokens）
+            model: 模型名称，用于 token 估算
+
+        Returns:
+            修改后的 kwargs 字典
+        """
+        cfg = self._get_cfg()
+        if not hasattr(cfg, "context_window_size") or cfg.context_window_size <= 0:
+            return kwargs
+
+        current_usage = estimate_messages_tokens(
+            messages, model or getattr(cfg, "agent_tool_model", None)
+        )
+        remaining = cfg.context_window_size - current_usage
+
+        if remaining < cfg.context_window_size * 0.1:
+            logger.warning(
+                f"Budget Guard: 上下文预算紧张 "
+                f"({current_usage}/{cfg.context_window_size}, "
+                f"remaining={remaining})"
+            )
+
+        if "max_tokens" in kwargs and kwargs["max_tokens"] > 0:
+            max_allowed = max(int(remaining * 0.3), 256)
+            if kwargs["max_tokens"] > max_allowed:
+                logger.debug(
+                    f"Budget Guard: max_tokens {kwargs['max_tokens']} → {max_allowed}"
+                )
+                kwargs["max_tokens"] = max_allowed
+
+        return kwargs
 
     @common_retry_with_5xx
     async def call(self, messages: list, model: str, **kwargs) -> str:
@@ -175,6 +220,7 @@ class OpenAIService(Configurable, LLMService):
         """
         if not await check_global_rate_limit():
             raise RateLimitExceeded("全局 API 限流已达上限，请稍后再试")
+        self._apply_budget_guard(messages, kwargs, model)
         response = await self.client.chat.completions.create(
             model=model,
             messages=messages,
@@ -187,9 +233,9 @@ class OpenAIService(Configurable, LLMService):
     @common_retry_with_5xx
     async def call_with_tools(
         self,
-        messages: List[Dict[str, Any]],
-        tools: List[Dict[str, Any]],
-        model: Optional[str] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        model: str | None = None,
         **kwargs
     ) -> Any:
         """带工具调用的 LLM 调用，支持 5xx 自动重试。
@@ -214,6 +260,7 @@ class OpenAIService(Configurable, LLMService):
         if not await check_global_rate_limit():
             raise RateLimitExceeded("全局 API 限流已达上限，请稍后再试")
         model = model or self._get_cfg().agent_tool_model
+        self._apply_budget_guard(messages, kwargs, model)
         response = await self.client.chat.completions.create(
             model=model,  # type: ignore[arg-type]
             messages=messages,  # type: ignore[arg-type]
@@ -223,7 +270,7 @@ class OpenAIService(Configurable, LLMService):
         )
         self._record_usage(response)
         return response.choices[0].message
-        
+
     @common_retry_with_5xx
     async def adaptive_router(self, query: str, send_func=None) -> tuple[int, str, bool]:
         """路由判断：评估用户消息的复杂度、effort 级别和安全性。
@@ -276,7 +323,7 @@ _ROUTER_SYSTEM_PROMPT = (
 
 async def _router_call_with_retry(
     client: AsyncOpenAI, cfg: LLMServiceConfig, prompt: str,
-) -> Optional[str]:
+) -> str | None:
     """
     调用路由模型，带回退重试。
 
@@ -325,16 +372,16 @@ async def _router_call_with_retry(
     return None
 
 
-def _parse_routing_number(answer: str) -> Optional[int]:
+def _parse_routing_number(answer: str) -> int | None:
     """
     从模型输出中解析路由数字（0-3）。
 
     先精确匹配，再宽松提取，最后走降级。
     """
-    match = re.search(r'(?<!\d)([0-3])(?!\d)', answer)
+    match = re.search(r"(?<!\d)([0-3])(?!\d)", answer)
     if match:
         return int(match.group(1))
-    digits = re.findall(r'[0-3]', answer)
+    digits = re.findall(r"[0-3]", answer)
     if digits:
         logger.info(f"从路由输出中宽松提取到数字: {digits[0]}")
         return int(digits[0])

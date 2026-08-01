@@ -1,7 +1,6 @@
 # config/logging_config.py
-import logging
-from utils.infra.logger import configure_root_logger, SUCCESS
 from core.config_view import EntryConfig
+from utils.infra.logger import configure_root_logger
 
 
 def _get_cfg() -> EntryConfig:

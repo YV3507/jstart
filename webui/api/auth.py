@@ -18,12 +18,13 @@ WebUI 认证 API — JWT 登录与会话管理。
   - HTTP 异常统一处理：webui/server.py _http_exception_handler
 """
 
-import jwt
 import datetime
+import time
 from datetime import timezone
-from typing import Optional, Any
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+import jwt
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from core.config_view import WebUIConfig
@@ -42,7 +43,7 @@ ALGORITHM = "HS256"
 
 class LoginRequest(BaseModel):
     user_id: int
-    password: Optional[str] = None
+    password: str | None = None
 
 def create_token(user_id: int) -> str:
     cfg = _get_cfg()
@@ -89,7 +90,46 @@ def get_real_ip(request: Request) -> str:
     return "unknown"
 
 # 简单的失败计数（内存中，重启丢失；生产环境可用 Redis）
-_failure_counts = {}
+# 键格式: f"{user_id}_{client_ip}"，值为 [失败次数, 最后失败时间(monotonic)]
+_failure_counts: dict[str, tuple[int, float]] = {}
+_FAILURE_WINDOW_SECONDS = 15 * 60  # 15 分钟滑动窗口
+_FAILURE_MAX_KEYS = 1024  # 内存上限，防止伪造 X-Forwarded-For 导致无界增长
+
+
+def _record_login_failure(key: str) -> int:
+    """记录一次登录失败并返回累计失败次数（带 TTL 过期与容量上限）。"""
+    now = time.monotonic()
+    # 惰性清理：剔除窗口外的旧计数
+    for k in [
+        k for k, (_, ts) in _failure_counts.items()
+        if now - ts > _FAILURE_WINDOW_SECONDS
+    ]:
+        _failure_counts.pop(k, None)
+    # 容量上限：仍满则丢弃最旧的一半
+    if len(_failure_counts) >= _FAILURE_MAX_KEYS:
+        for k in sorted(
+            _failure_counts, key=lambda k: _failure_counts[k][1]
+        )[:_FAILURE_MAX_KEYS // 2]:
+            _failure_counts.pop(k, None)
+    count, _ = _failure_counts.get(key, (0, now))
+    count += 1
+    _failure_counts[key] = (count, now)
+    return count
+
+
+def _is_locked(key: str) -> bool:
+    """检查指定 key 是否处于锁定状态。
+
+    仅在 _FAILURE_WINDOW_SECONDS 窗口内的累计失败次数达到
+    webui_max_login_attempts 时才算锁定；过期计数自动失效。
+    """
+    entry = _failure_counts.get(key)
+    if not entry:
+        return False
+    count, ts = entry
+    if time.monotonic() - ts > _FAILURE_WINDOW_SECONDS:
+        return False
+    return count >= _get_cfg().webui_max_login_attempts
 
 @router.post("/login")
 async def login(request: Request, login_req: LoginRequest = Body(...)):
@@ -108,16 +148,19 @@ async def login(request: Request, login_req: LoginRequest = Body(...)):
         raise HTTPException(status_code=401, detail="Invalid user")
 
     if cfg.webui_password and cfg.webui_password.strip():
+        key = f"{user_id}_{client_ip}"
+        # 先检查锁定状态：达到最大失败次数后直接拒绝，不再校验密码
+        if _is_locked(key):
+            logger.error(f"WebUI 登录已锁定 - 尝试次数过多: user_id={user_id}, IP={client_ip}")
+            raise HTTPException(status_code=401, detail="Too many failed attempts, please try later")
         if not password or password != cfg.webui_password:
-            key = f"{user_id}_{client_ip}"
-            _failure_counts[key] = _failure_counts.get(key, 0) + 1
-            if _failure_counts[key] >= cfg.webui_max_login_attempts:
-                logger.error(f"WebUI 登录频繁失败 - 可能攻击: user_id={user_id}, IP={client_ip}, 失败次数={_failure_counts[key]}")
+            fail_count = _record_login_failure(key)
+            if fail_count >= cfg.webui_max_login_attempts:
+                logger.error(f"WebUI 登录频繁失败 - 已锁定: user_id={user_id}, IP={client_ip}, 失败次数={fail_count}")
             else:
                 logger.warning(f"WebUI 登录失败 - 密码错误: user_id={user_id}, IP={client_ip}, UA={user_agent[:50]}")
             raise HTTPException(status_code=401, detail="Invalid password")
         # 成功后清除失败计数
-        key = f"{user_id}_{client_ip}"
         _failure_counts.pop(key, None)
 
     # 登录成功

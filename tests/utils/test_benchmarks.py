@@ -10,14 +10,13 @@
   4. RTK 过滤 100 条结果的延迟
 """
 
+import asyncio
 import sys
 import time
-import asyncio
-import json
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
-from typing import Any, List
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -56,7 +55,7 @@ _BASE_CFG_DEFAULTS: dict[str, Any] = dict(
 _MOCK_CFG = MemoryServiceConfig(**_BASE_CFG_DEFAULTS)
 
 
-def _generate_fts_rows(count: int, keyword: str = "test") -> List[tuple]:
+def _generate_fts_rows(count: int, keyword: str = "test") -> list[tuple]:
     """生成指定数量的模拟 FTS5 搜索结果行。"""
     rows = []
     for i in range(count):
@@ -228,19 +227,17 @@ class TestHotReloadBenchmark(unittest.TestCase):
     """测量热重载完整流程的耗时"""
 
     def setUp(self):
-        from utils.infra.cache_registry import clear_all_caches
         from utils.state.domains import GlobalState
         _global_state = GlobalState()
         _global_state.cache_cleaners.clear()
 
     def tearDown(self):
-        from utils.infra.cache_registry import clear_all_caches
         from utils.state.domains import GlobalState
         _global_state = GlobalState()
         _global_state.cache_cleaners.clear()
 
     def test_cache_registry_clear_timing(self):
-        from utils.infra.cache_registry import register_cache_cleaner, clear_all_caches
+        from utils.infra.cache_registry import clear_all_caches, register_cache_cleaner
 
         n_cleaners = 10
         for i in range(n_cleaners):

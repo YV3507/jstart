@@ -5,20 +5,21 @@
 """
 
 import pytest
+
 from utils.infra.errors import (
-    JstartError,
-    ServiceError,
-    ServiceNotFoundError,
-    RateLimitError,
-    RateLimitExceeded,
-    CircuitBreakerError,
-    CircuitBreakerOpenError,
-    NonRetryableError,
     BaiduAuditFailureError,
     BaiduImageInvalidError,
-    BaiduPermissionError,
     BaiduParamError,
+    BaiduPermissionError,
+    CircuitBreakerError,
+    CircuitBreakerOpenError,
     ConfigError,
+    JstartError,
+    NonRetryableError,
+    RateLimitError,
+    RateLimitExceeded,
+    ServiceError,
+    ServiceNotFoundError,
 )
 
 

@@ -14,11 +14,11 @@
 
 from typing import TYPE_CHECKING
 
-import httpx
-
 from utils.infra.logger import logger
 from utils.media import (
     download_image,
+)
+from utils.media import (
     process_images as _process_images,
 )
 
@@ -32,7 +32,9 @@ async def extract_images(ctx: "MessageContext") -> None:
 
     通过 BotProtocol 从协议无关事件中提取图片 URL 并下载二进制数据。
     """
-    assert ctx.base_bot is not None
+    if ctx.base_bot is None:
+        logger.error("extract_images 跳过：base_bot 为 None")
+        return
     ctx.images_data = await _extract_images_from_base_event(ctx)
     logger.debug(f"下载到 {len(ctx.images_data)} 张图片")
 
@@ -41,7 +43,8 @@ async def _extract_images_from_base_event(ctx: "MessageContext") -> list:
     from core.config_view import NetworkConfig
     cfg = NetworkConfig.from_global()
 
-    assert ctx.base_event is not None
+    if ctx.base_event is None:
+        raise RuntimeError("MessageContext.base_event is None — cannot extract images")
     images = ctx.base_event.message.get_images()
     if not images:
         return []
@@ -103,9 +106,8 @@ async def build_final_text(ctx: "MessageContext") -> None:
             parts.append(f"{ctx.user_name}[{ctx.user_id}]: {ctx.user_text}")
         else:
             parts.append(f"{ctx.user_name}[{ctx.user_id}] 发送了一条消息")
-    else:
-        if ctx.user_text:
-            parts.append(ctx.user_text)
+    elif ctx.user_text:
+        parts.append(ctx.user_text)
 
     if ctx.ocr_text:
         parts.append(f"[图片文字]\n{ctx.ocr_text}")

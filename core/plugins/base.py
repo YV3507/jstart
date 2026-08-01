@@ -15,7 +15,7 @@ ctx["plugin_data"] 字典在各钩子间共享状态。
 """
 
 from abc import ABC
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class AgentPlugin(ABC):
@@ -38,7 +38,7 @@ class AgentPlugin(ABC):
     # 所有钩子都有默认空实现，子类按需覆盖即可。
 
     async def on_after_compaction(
-        self, messages: List[Dict[str, Any]], ctx: Dict[str, Any]
+        self, messages: list[dict[str, Any]], ctx: dict[str, Any]
     ) -> None:
         """压缩完成后调用。
 
@@ -51,10 +51,9 @@ class AgentPlugin(ABC):
             messages: 压缩后的消息列表（可原地修改）
             ctx: 运行上下文（含 conversation_id、iteration 等）
         """
-        pass
 
     async def on_before_llm(
-        self, messages: List[Dict[str, Any]], ctx: Dict[str, Any]
+        self, messages: list[dict[str, Any]], ctx: dict[str, Any]
     ) -> None:
         """LLM 调用前调用。
 
@@ -70,10 +69,9 @@ class AgentPlugin(ABC):
             messages: 即将发送给 LLM 的消息列表（可原地修改）
             ctx: 运行上下文
         """
-        pass
 
     async def on_before_tool(
-        self, tool_name: str, arguments: Dict[str, Any], ctx: Dict[str, Any]
+        self, tool_name: str, arguments: dict[str, Any], ctx: dict[str, Any]
     ) -> None:
         """工具执行前调用。
 
@@ -87,11 +85,10 @@ class AgentPlugin(ABC):
             arguments: 工具参数字典（可原地修改）
             ctx: 运行上下文
         """
-        pass
 
     async def on_after_tool(
-        self, tool_name: str, result: str, ctx: Dict[str, Any]
-    ) -> Optional[str]:
+        self, tool_name: str, result: str, ctx: dict[str, Any]
+    ) -> str | None:
         """工具执行后调用。
 
         插件可以：
@@ -111,7 +108,7 @@ class AgentPlugin(ABC):
         return None
 
     async def on_before_output(
-        self, messages: List[Dict[str, Any]], ctx: Dict[str, Any]
+        self, messages: list[dict[str, Any]], ctx: dict[str, Any]
     ) -> None:
         """最终输出前调用。
 
@@ -127,4 +124,3 @@ class AgentPlugin(ABC):
             messages: 完整的消息列表（可原地修改）
             ctx: 运行上下文
         """
-        pass

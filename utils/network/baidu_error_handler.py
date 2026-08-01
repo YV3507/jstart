@@ -6,13 +6,13 @@
 """
 
 from enum import Enum
-from typing import Optional, Tuple
+
 from utils.infra.logger import logger
 from utils.throttle.throttle import (
     BaiduAuditFailureError,
     BaiduImageInvalidError,
-    BaiduPermissionError,
     BaiduParamError,
+    BaiduPermissionError,
 )
 
 
@@ -27,7 +27,7 @@ class ErrorCategory(Enum):
     UNKNOWN = "unknown"             # 未分类错误
 
 
-def classify_error(error_code, error_msg: str = "") -> Tuple[ErrorCategory, str]:
+def classify_error(error_code, error_msg: str = "") -> tuple[ErrorCategory, str]:
     """
     根据错误码返回错误类别和友好描述。
 
@@ -39,37 +39,40 @@ def classify_error(error_code, error_msg: str = "") -> Tuple[ErrorCategory, str]
         (ErrorCategory, 友好描述字符串)
     """
     code = error_code
+    # 统一转字符串比较：百度部分接口的 error_code 以字符串返回（如 "110"），
+    # 直接用整数比较会全部落入 UNKNOWN 分支，导致 Token 过期、配额超限等
+    # 无法正确分类，token 自动刷新与不可重试判断均失效。
     code_str = str(code) if code is not None else "None"
 
     # ===== Token 相关 (公共) =====
-    if code in (110, 111, 100):
+    if code_str in ("110", "111", "100"):
         return ErrorCategory.TOKEN, f"百度API认证失败 ({error_msg})，请检查API密钥配置"
 
     # ===== 流控/配额相关 (公共) =====
-    if code in (4, 17, 18, 19):
+    if code_str in ("4", "17", "18", "19"):
         return ErrorCategory.RATE_LIMIT, f"百度API调用频率/配额超限 ({error_msg})，请稍后重试"
 
     # ===== 权限相关 (公共) =====
-    if code == 6:
+    if code_str == "6":
         return ErrorCategory.PERMISSION, f"无接口调用权限 ({error_msg})，请检查百度控制台应用配置"
 
     # ===== 服务器/服务相关 (公共) =====
-    if code in (1, 2, 282000):  # 282000 是内部错误
-        return ErrorCategory.SERVER, f"百度服务器错误 ({code}: {error_msg})，请稍后重试"
+    if code_str in ("1", "2", "282000"):  # 282000 是内部错误
+        return ErrorCategory.SERVER, f"百度服务器错误 ({code_str}: {error_msg})，请稍后重试"
 
     # ===== 参数/接口错误 (公共) =====
-    if code in (3, 216100, 216101, 216102):
-        return ErrorCategory.INVALID_PARAM, f"API调用参数错误 ({code}: {error_msg})，请检查请求格式"
+    if code_str in ("3", "216100", "216101", "216102"):
+        return ErrorCategory.INVALID_PARAM, f"API调用参数错误 ({code_str}: {error_msg})，请检查请求格式"
 
     # ===== 图片相关 (服务专有，但多个服务共享) =====
-    if code == 216200:
-        return ErrorCategory.INVALID_IMAGE, f"图片为空，请发送有效图片"
-    if code == 216201:
-        return ErrorCategory.INVALID_IMAGE, f"图片格式不支持，请使用 PNG/JPG/JPEG/BMP 格式"
-    if code == 216202 or code_str == "SDK100":
-        return ErrorCategory.INVALID_IMAGE, f"图片过大，base64编码后不超过4M"
-    if code == 282107:
-        return ErrorCategory.INVALID_IMAGE, f"图片内容未通过百度安全审核"
+    if code_str == "216200":
+        return ErrorCategory.INVALID_IMAGE, "图片为空，请发送有效图片"
+    if code_str == "216201":
+        return ErrorCategory.INVALID_IMAGE, "图片格式不支持，请使用 PNG/JPG/JPEG/BMP 格式"
+    if code_str == "216202" or code_str == "SDK100":
+        return ErrorCategory.INVALID_IMAGE, "图片过大，base64编码后不超过4M"
+    if code_str == "282107":
+        return ErrorCategory.INVALID_IMAGE, "图片内容未通过百度安全审核"
 
     # ===== 未知错误 =====
     logger.warning(f"未分类的百度错误码: code={code}, msg={error_msg}")
@@ -80,7 +83,7 @@ def handle_error_response(
     response_data: dict,
     token_manager=None,
     raise_exception: bool = True
-) -> Tuple[ErrorCategory, str, bool]:
+) -> tuple[ErrorCategory, str, bool]:
     """
     解析百度API的错误响应，并执行通用处理动作。
 
@@ -111,13 +114,12 @@ def handle_error_response(
     # 根据错误类别抛出不可重试异常（用于中断重试链）
     if raise_exception:
         if category == ErrorCategory.INVALID_IMAGE:
-            if err_code == 282107:
+            if str(err_code) == "282107":
                 raise BaiduAuditFailureError(message)
-            else:
-                raise BaiduImageInvalidError(message)
-        elif category == ErrorCategory.PERMISSION or category == ErrorCategory.TOKEN:
+            raise BaiduImageInvalidError(message)
+        if category == ErrorCategory.PERMISSION or category == ErrorCategory.TOKEN:
             raise BaiduPermissionError(message)
-        elif category == ErrorCategory.INVALID_PARAM:
+        if category == ErrorCategory.INVALID_PARAM:
             raise BaiduParamError(message)
         # RATE_LIMIT 和 SERVER 允许重试，不抛异常
 

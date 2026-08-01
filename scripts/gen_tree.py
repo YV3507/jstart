@@ -82,10 +82,9 @@ def matches(pattern: str, rel_path: str, is_dir: bool) -> bool:
                 rel_path[rel_path.rfind("/") + 1:], pattern
             )
         )
-    else:
-        # 纯文件名/目录名模式：匹配 basename
-        basename = os.path.basename(rel_path)
-        return fnmatch.fnmatch(basename, pattern)
+    # 纯文件名/目录名模式：匹配 basename
+    basename = os.path.basename(rel_path)
+    return fnmatch.fnmatch(basename, pattern)
 
 
 def build_excluder(gitignore_path: str):

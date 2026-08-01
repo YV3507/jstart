@@ -13,9 +13,11 @@
   - 百度错误码处理：utils/network/baidu_error_handler.py
 """
 
-import time
 import asyncio
+import time
+
 import httpx
+
 from utils.infra.logger import logger
 from utils.throttle import common_retry_with_5xx
 
@@ -67,17 +69,31 @@ class BaiduTokenManager:
                 )
                 async with httpx.AsyncClient(timeout=5) as client:
                     resp = await client.get(auth_url)
+                    if resp.status_code != 200:
+                        logger.error(
+                            f"百度获取token HTTP错误: {resp.status_code} - {resp.text[:200]}"
+                        )
+                        # 5xx 抛 HTTPStatusError 交由 common_retry_with_5xx 重试
+                        if 500 <= resp.status_code < 600:
+                            resp.raise_for_status()
+                        return None
                     result = resp.json()
 
                 if "access_token" in result:
                     self._token = result["access_token"]
                     self._expire_time = time.time() + result.get("expires_in", 2592000)
                     return self._token
-                else:
-                    # 使用错误处理模块记录详细日志，但不执行额外动作
-                    handle_error_response(result)
-                    logger.error(f"百度获取token失败: {result}")
-                    return None
+                # 使用错误处理模块记录详细日志，但不执行额外动作
+                handle_error_response(result)
+                logger.error(f"百度获取token失败: {result}")
+                return None
+            except httpx.TimeoutException:
+                # 超时属于可重试错误，重抛以触发 common_retry_with_5xx
+                logger.error("百度获取token超时")
+                raise
+            except httpx.HTTPStatusError:
+                # 5xx 由重试装饰器处理；4xx 等终态错误直接抛出
+                raise
             except Exception as e:
                 logger.error(f"百度获取token异常: {e}")
                 return None

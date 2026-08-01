@@ -27,13 +27,15 @@
   - 表情包解析：utils/text/meme_utils.py（五级回退链解析）
 """
 
-import aiosqlite
 import random
 from pathlib import Path
-from typing import List, Optional, Tuple
+
+import aiosqlite
+
+from utils.infra.logger import logger
 from utils.media import download_image
 from utils.text.meme_utils import calculate_file_hash
-from utils.infra.logger import logger
+
 
 class MemeService:
     """
@@ -79,6 +81,7 @@ class MemeService:
         同时设置 SQLite PRAGMA 参数优化性能（cache_size, temp_store）。
         """
         import sqlite3
+
         from core.config_view import MemoryServiceConfig
         _cfg = MemoryServiceConfig.from_global()
         conn = sqlite3.connect(self.db_path)
@@ -120,8 +123,8 @@ class MemeService:
             conn.close()
 
     async def add_meme(self, file_hash: str, file_path: str, source: str,
-                    group_id: Optional[int] = None, user_id: Optional[int] = None,
-                    tags: Optional[List[str]] = None) -> int:
+                    group_id: int | None = None, user_id: int | None = None,
+                    tags: list[str] | None = None) -> int:
         """
         添加一条表情包记录到数据库。
 
@@ -169,8 +172,8 @@ class MemeService:
                 await conn.rollback()
                 raise
 
-    async def add_meme_from_url(self, url: str, source: str, user_id: Optional[int] = None,
-                                    group_id: Optional[int] = None, tags: Optional[List[str]] = None) -> int:
+    async def add_meme_from_url(self, url: str, source: str, user_id: int | None = None,
+                                    group_id: int | None = None, tags: list[str] | None = None) -> int:
         """
         从 URL 下载图片并添加为表情包。
 
@@ -198,8 +201,9 @@ class MemeService:
             logger.error("添加表情包：图片下载失败")
             return -1
 
-        # 保存到临时文件
-        temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}.jpg"
+        # 保存到临时文件（UUID 避免同用户/群并发收集时互相覆盖）
+        import uuid as _uuid
+        temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}_{_uuid.uuid4().hex}.jpg"
         try:
             temp_path.write_bytes(img_data)  # 直接写入二进制数据
 
@@ -211,8 +215,13 @@ class MemeService:
                 logger.debug(f"图片哈希重复：{file_hash}")
                 return -1
 
-            # 确定文件扩展名并移动文件
-            ext = Path(url).suffix or ".jpg"
+            # 确定文件扩展名并移动文件（先剥离 URL 查询串，
+            # 否则 ?term=x 会进入扩展名，Windows 下 ? 是非法文件名字符）
+            from urllib.parse import urlparse
+            ext = Path(urlparse(url).path).suffix or ".jpg"
+            # 防御：扩展名只保留字母数字，过长视为无效
+            if not ext[1:].isalnum() or len(ext) > 10:
+                ext = ".jpg"
             new_path = self.storage_path / f"{file_hash}{ext}"
             temp_path.rename(new_path)
 
@@ -246,7 +255,7 @@ class MemeService:
             exists = await cursor.fetchone() is not None
             return exists
 
-    async def get_meme_by_tag(self, tag: str) -> Optional[str]:
+    async def get_meme_by_tag(self, tag: str) -> str | None:
         """
         根据标签获取一个随机表情包的文件路径。
         若 tag 为 "随机"，则从全部表情包中随机返回一个；
@@ -267,7 +276,7 @@ class MemeService:
                 return row[0] if row else None
 
             # 标签处理：支持多个标签（逗号分隔）
-            tag_list = [t.strip().lower() for t in tag.split(',') if t.strip()]
+            tag_list = [t.strip().lower() for t in tag.split(",") if t.strip()]
             tag_list = list(set(tag_list))  # 去重
 
             if len(tag_list) == 1:
@@ -283,7 +292,7 @@ class MemeService:
                 """, (tag_list[0],))
             else:
                 # 多个标签：优先找同时包含所有标签的，否则降级为任意一个标签
-                placeholders = ','.join(['?'] * len(tag_list))
+                placeholders = ",".join(["?"] * len(tag_list))
                 # 先尝试精确匹配所有标签
                 cursor = await conn.execute(f"""
                     SELECT m.file_path, COUNT(mt.tag_id) as cnt
@@ -312,7 +321,7 @@ class MemeService:
             row = await cursor.fetchone()
             return row[0] if row else None
 
-    async def get_meme_by_tag_fuzzy(self, tag: str) -> Optional[str]:
+    async def get_meme_by_tag_fuzzy(self, tag: str) -> str | None:
         """
         模糊匹配标签查找表情包。
 
@@ -329,7 +338,7 @@ class MemeService:
         if result is not None:
             return result
 
-        tag_list = [t.strip().lower() for t in tag.split(',') if t.strip()]
+        tag_list = [t.strip().lower() for t in tag.split(",") if t.strip()]
         tag_list = list(set(tag_list))
 
         async with aiosqlite.connect(self.db_path) as conn:
@@ -349,7 +358,7 @@ class MemeService:
 
         return None
 
-    async def get_meme_info(self, meme_id: int) -> Optional[dict]:
+    async def get_meme_info(self, meme_id: int) -> dict | None:
         """获取单个表情包的完整信息（含标签列表）。
 
         Args:
@@ -389,7 +398,7 @@ class MemeService:
                 "tags": tags
             }
 
-    async def update_tags(self, meme_id: int, new_tags: List[str]):
+    async def update_tags(self, meme_id: int, new_tags: list[str]):
         """
         覆盖更新表情包的标签。
 
@@ -444,7 +453,7 @@ class MemeService:
             """, (file_path,))
             await conn.commit()  # 可选，因为自动提交模式下也会提交
 
-    async def get_meme_id_by_path(self, file_path: str) -> Optional[int]:
+    async def get_meme_id_by_path(self, file_path: str) -> int | None:
         """根据文件路径获取表情包 ID。
 
         Args:
@@ -460,7 +469,7 @@ class MemeService:
             row = await cursor.fetchone()
             return row[0] if row else None
 
-    async def random_meme(self) -> Optional[str]:
+    async def random_meme(self) -> str | None:
         """随机返回一个表情包的文件路径。
 
         委托给 get_meme_by_tag("随机")，使用随机偏移优化。
@@ -486,7 +495,7 @@ class MemeService:
         async with aiosqlite.connect(self.db_path) as conn:
             try:
                 await conn.execute("BEGIN")
-                file_path: Optional[str] = None
+                file_path: str | None = None
                 if delete_file:
                     cursor = await conn.execute("SELECT file_path FROM memes WHERE id = ?", (meme_id,))
                     row = await cursor.fetchone()
@@ -496,15 +505,20 @@ class MemeService:
                 await conn.execute("DELETE FROM memes WHERE id = ?", (meme_id,))
                 await conn.commit()
 
+                # 文件删除失败不阻断（DB 已提交），仅记录警告；
+                # 不能放进上面的 try-except 走 rollback（对已提交事务是 no-op 且误报失败）
                 if delete_file and file_path and Path(file_path).exists():
-                    Path(file_path).unlink()
+                    try:
+                        Path(file_path).unlink()
+                    except OSError as e:
+                        logger.warning(f"删除表情包文件失败（记录已删除）: {file_path}: {e}")
                 return True
             except Exception as e:
                 await conn.rollback()
                 logger.error(f"数据库 删除表情包失败: {e}")
                 return False
 
-    async def list_memes(self, page: int = 1, page_size: int = 10, tag_filter: Optional[str] = None) -> Tuple[List[dict], int]:
+    async def list_memes(self, page: int = 1, page_size: int = 10, tag_filter: str | None = None) -> tuple[list[dict], int]:
         """
         分页查询表情包列表，支持按标签过滤。
 
@@ -532,12 +546,19 @@ class MemeService:
                 row = await cursor.fetchone()
                 total = row[0] if row else 0
 
+                # 先用子查询按标签过滤，再 LEFT JOIN 拼出该表情的全部标签；
+                # 直接 WHERE t.name = ? 会使 LEFT JOIN 退化为 INNER JOIN，
+                # GROUP_CONCAT 只能拼出被过滤的那一个标签
                 cursor = await conn.execute("""
                     SELECT m.id, m.file_path, GROUP_CONCAT(t.name), m.usage_count
                     FROM memes m
                     LEFT JOIN meme_tags mt ON m.id = mt.meme_id
                     LEFT JOIN tags t ON mt.tag_id = t.id
-                    WHERE t.name = ?
+                    WHERE m.id IN (
+                        SELECT mt2.meme_id FROM meme_tags mt2
+                        JOIN tags t2 ON mt2.tag_id = t2.id
+                        WHERE t2.name = ?
+                    )
                     GROUP BY m.id
                     ORDER BY m.id
                     LIMIT ? OFFSET ?
@@ -561,7 +582,7 @@ class MemeService:
             memes = []
             for row in rows:
                 meme_id, file_path, tags_str, usage_count = row
-                tags = tags_str.split(',') if tags_str else []
+                tags = tags_str.split(",") if tags_str else []
                 memes.append({
                     "id": meme_id,
                     "file_path": file_path,

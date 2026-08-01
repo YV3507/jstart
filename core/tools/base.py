@@ -35,10 +35,10 @@ Agent 工具系统基类。
   - RTK 过滤：core/tools/rtk_filter.py
 """
 
-from typing import Dict, Any, List, Optional, Tuple
 from abc import ABC, abstractmethod
+from typing import Any
 
-from core.tools.rtk_filter import rtk_filter, estimate_tokens_saved
+from core.tools.rtk_filter import rtk_filter
 
 
 class BaseTool(ABC):
@@ -56,7 +56,7 @@ class BaseTool(ABC):
     """
     name: str
     description: str
-    parameters: Dict[str, Any]
+    parameters: dict[str, Any]
     requires_conversation_id: bool = False
     enable_rtk: bool = True
 
@@ -73,9 +73,8 @@ class BaseTool(ABC):
         Returns:
             工具执行结果的文本描述
         """
-        pass
 
-    def output_filter(self, result: str) -> Tuple[str, int]:
+    def output_filter(self, result: str) -> tuple[str, int]:
         """对工具输出进行实时冗余裁剪（RTK）。
 
         子类可覆盖此方法实现自定义过滤逻辑。
@@ -92,7 +91,7 @@ class BaseTool(ABC):
             return result, 0
         return rtk_filter(result)
 
-    def to_openai_function(self) -> Dict[str, Any]:
+    def to_openai_function(self) -> dict[str, Any]:
         """将工具定义转换为 OpenAI 函数调用格式。
 
         用于兼容 OpenAI API 的函数调用（function calling）接口。
@@ -127,7 +126,7 @@ class ToolRegistry:
 
     def __init__(self):
         """初始化空的工具注册表。"""
-        self._tools: Dict[str, BaseTool] = {}
+        self._tools: dict[str, BaseTool] = {}
 
     def register(self, tool: BaseTool):
         """注册一个工具实例。
@@ -137,7 +136,7 @@ class ToolRegistry:
         """
         self._tools[tool.name] = tool
 
-    def get(self, name: str) -> Optional[BaseTool]:
+    def get(self, name: str) -> BaseTool | None:
         """根据名称获取已注册的工具。
 
         Args:
@@ -148,11 +147,11 @@ class ToolRegistry:
         """
         return self._tools.get(name)
 
-    def list_tools(self) -> List[BaseTool]:
+    def list_tools(self) -> list[BaseTool]:
         """返回所有已注册的工具列表。"""
         return list(self._tools.values())
 
-    def to_openai_functions(self) -> List[Dict[str, Any]]:
+    def to_openai_functions(self) -> list[dict[str, Any]]:
         """将所有已注册工具转换为 OpenAI 函数定义格式列表。
 
         供 Agent 服务在调用 LLM 时传入 tools 参数。

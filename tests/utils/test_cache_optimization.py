@@ -16,11 +16,11 @@
   10. 配置常量新字段
 """
 
-import sys
-import json
-import time
 import asyncio
+import json
+import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -338,7 +338,7 @@ class TestToolResultOffload:
             default_max_result_chars=5000,
             cumulative_offload_threshold=150000,
         )
-        with patch.object(svc, '_offload_result', new=AsyncMock(return_value="PREVIEW")) as mock_offload:
+        with patch.object(svc, "_offload_result", new=AsyncMock(return_value="PREVIEW")) as mock_offload:
             result = asyncio.run(svc._tool_result_for_llm(
                 large, "call_001", "conv_001", patched_cfg
             ))
@@ -370,8 +370,8 @@ class TestToolResultOffload:
         svc = AgentService(cfg=MOCK_AGENT_CFG)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            with patch.object(AgentService, '_build_preview_message', return_value="preview_ok"):
-                with patch('core.services.agent.Path.cwd', return_value=Path(tmpdir)):
+            with patch.object(AgentService, "_build_preview_message", return_value="preview_ok"):
+                with patch("core.services.agent.Path.cwd", return_value=Path(tmpdir)):
                     result = asyncio.run(svc._offload_result(
                         "BIG_CONTENT", "call_xyz", "conv_test"
                     ))
@@ -379,7 +379,7 @@ class TestToolResultOffload:
                     # 验证文件已创建
                     file_path = Path(tmpdir) / "data/tool-results" / "conv_test" / "call_xyz.json"
                     assert file_path.exists()
-                    with open(file_path, "r") as f:
+                    with open(file_path) as f:
                         data = json.load(f)
                         assert data["content"] == "BIG_CONTENT"
                         assert data["tool_call_id"] == "call_xyz"
@@ -423,7 +423,7 @@ class TestCompactionHistory:
 
     def test_record_and_retrieve(self):
         """记录和获取压缩历史"""
-        from utils.state.domains import GlobalState, CompactionHistoryEntry
+        from utils.state.domains import CompactionHistoryEntry, GlobalState
         _gs = GlobalState()
         domain = _gs.compaction_domain
 
@@ -447,7 +447,7 @@ class TestCompactionHistory:
 
     def test_backoff_count(self):
         """压缩 backoff 计数"""
-        from utils.state.domains import GlobalState, CompactionHistoryEntry
+        from utils.state.domains import CompactionHistoryEntry, GlobalState
         _gs = GlobalState()
         domain = _gs.compaction_domain
         initial = domain.get_backoff_count()
@@ -470,7 +470,7 @@ class TestCompactionDomain:
 
     def test_history_capped_at_100(self):
         """历史记录上限 100 条"""
-        from utils.state.domains import _CompactionDomain, CompactionHistoryEntry
+        from utils.state.domains import CompactionHistoryEntry, _CompactionDomain
         domain = _CompactionDomain()
         for i in range(110):
             domain.record(CompactionHistoryEntry(token_saved=i))
@@ -478,13 +478,14 @@ class TestCompactionDomain:
 
     def test_get_latest_empty(self):
         """空历史时返回 None"""
-        from utils.state.compaction import get_latest, reset as _reset_compaction
+        from utils.state.compaction import get_latest
+        from utils.state.compaction import reset as _reset_compaction
         _reset_compaction()
         assert get_latest() is None
 
     def test_reset_clears_all(self):
         """reset 清除所有记录"""
-        from utils.state.domains import _CompactionDomain, CompactionHistoryEntry
+        from utils.state.domains import CompactionHistoryEntry, _CompactionDomain
         domain = _CompactionDomain()
         domain.record(CompactionHistoryEntry())
         domain.reset()
@@ -538,8 +539,8 @@ class TestCacheHealthMonitoring:
 
     def test_low_hit_streak_logs_warning(self):
         """低命中率连续告警"""
-        from core.services.llm import OpenAIService
         from core.config_view import LLMServiceConfig
+        from core.services.llm import OpenAIService
 
         # 创建配置，阈值设较高确保触发
         cfg = LLMServiceConfig(
@@ -547,8 +548,8 @@ class TestCacheHealthMonitoring:
             cache_hit_streak_limit=3,
         )
 
-        with patch('core.services.llm.AsyncOpenAI'), \
-             patch('utils.infra.logger.logger.warning') as mock_warn:
+        with patch("core.services.llm.AsyncOpenAI"), \
+             patch("utils.infra.logger.logger.warning") as mock_warn:
             svc = OpenAIService(cfg=cfg)
             # 模拟 3 次低命中率响应: 滑动窗口中全部 cache_miss
             for _ in range(3):
@@ -609,16 +610,16 @@ class TestConfigConstants:
     def test_new_config_fields_in_agent_service_config(self):
         """AgentServiceConfig 包含所有新字段"""
         cfg = AgentServiceConfig()
-        assert hasattr(cfg, 'water_level_green_ratio')
-        assert hasattr(cfg, 'water_level_yellow_ratio')
-        assert hasattr(cfg, 'context_window_size')
-        assert hasattr(cfg, 'auto_compact_pct')
-        assert hasattr(cfg, 'compaction_backoff_limit')
-        assert hasattr(cfg, 'compaction_keep_msgs')
-        assert hasattr(cfg, 'default_max_result_chars')
-        assert hasattr(cfg, 'cumulative_offload_threshold')
-        assert hasattr(cfg, 'compression_summary_model')
-        assert hasattr(cfg, 'compression_summary_temperature')
+        assert hasattr(cfg, "water_level_green_ratio")
+        assert hasattr(cfg, "water_level_yellow_ratio")
+        assert hasattr(cfg, "context_window_size")
+        assert hasattr(cfg, "auto_compact_pct")
+        assert hasattr(cfg, "compaction_backoff_limit")
+        assert hasattr(cfg, "compaction_keep_msgs")
+        assert hasattr(cfg, "default_max_result_chars")
+        assert hasattr(cfg, "cumulative_offload_threshold")
+        assert hasattr(cfg, "compression_summary_model")
+        assert hasattr(cfg, "compression_summary_temperature")
 
     def test_default_values_match_document(self):
         """默认值与设计文档一致"""
@@ -666,13 +667,14 @@ class TestGlobalStateStats:
         assert "compaction_count" in stats
         assert "compaction_backoff" in stats
 
-    def test_reset_preserves_compaction(self):
+    @pytest.mark.asyncio
+    async def test_reset_preserves_compaction(self):
         """reset 重置压缩域"""
-        from utils.state.domains import GlobalState, CompactionHistoryEntry
+        from utils.state.domains import CompactionHistoryEntry, GlobalState
         _gs = GlobalState()
         _gs.compaction_domain.record(CompactionHistoryEntry(token_saved=100))
         assert len(_gs.compaction_domain.history) >= 1
-        _gs.reset()
+        await _gs.reset()
         assert len(_gs.compaction_domain.history) == 0
 
 

@@ -66,7 +66,7 @@ def main():
         sys.exit(1)
 
     print(f"📄 分析文件: {dump_path}")
-    with open(dump_path, "r", encoding="utf-8") as f:
+    with open(dump_path, encoding="utf-8") as f:
         data = json.load(f)
 
     # 1. 顶层字段
@@ -120,7 +120,7 @@ def main():
                     # 检查是否有 inlineKeyboardElement
                     if "inlineKeyboardElement" in elem:
                         kb = elem["inlineKeyboardElement"]
-                        print(f"         🔘 包含 inlineKeyboardElement!")
+                        print("         🔘 包含 inlineKeyboardElement!")
                         for ri, row in enumerate(kb.get("rows", [])):
                             for bi, btn in enumerate(row.get("buttons", [])):
                                 print(f"           [{ri}][{bi}] {btn.get('label')} -> {btn.get('data')}")
@@ -174,14 +174,14 @@ def main():
     if results:
         path, val = results[0]
         print(f"  直接路径: _get_event_dict(event)[{path}]")
-        print(f"  即可提取按钮 URL")
+        print("  即可提取按钮 URL")
     else:
         print("  ⚠️  未找到 inlineKeyboardElement，检查以下几项：")
         print("  1. NapCat 是否配置为输出扩展字段")
         print("  2. OneBot 版本是否为 V11")
         print("  3. 消息是否为 oniChat 回复")
 
-    print(f"\n✅ 分析完成")
+    print("\n✅ 分析完成")
 
 
 if __name__ == "__main__":

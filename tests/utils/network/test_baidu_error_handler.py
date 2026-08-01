@@ -6,8 +6,8 @@
 
 import sys
 import unittest
-from unittest.mock import patch, MagicMock
 from pathlib import Path
+from unittest.mock import MagicMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -103,8 +103,8 @@ class TestHandleErrorResponse(unittest.TestCase):
         self.assertFalse(handled)
 
     def test_raises_image_invalid(self):
-        from utils.network.baidu_error_handler import handle_error_response
         from utils.infra.errors import BaiduImageInvalidError
+        from utils.network.baidu_error_handler import handle_error_response
         with self.assertRaises(BaiduImageInvalidError):
             handle_error_response(
                 {"error_code": 216200, "error_msg": "empty image"},
@@ -112,8 +112,8 @@ class TestHandleErrorResponse(unittest.TestCase):
             )
 
     def test_raises_audit_failure(self):
-        from utils.network.baidu_error_handler import handle_error_response
         from utils.infra.errors import BaiduAuditFailureError
+        from utils.network.baidu_error_handler import handle_error_response
         with self.assertRaises(BaiduAuditFailureError):
             handle_error_response(
                 {"error_code": 282107, "error_msg": "audit failed"},
@@ -121,8 +121,8 @@ class TestHandleErrorResponse(unittest.TestCase):
             )
 
     def test_raises_permission(self):
-        from utils.network.baidu_error_handler import handle_error_response
         from utils.infra.errors import BaiduPermissionError
+        from utils.network.baidu_error_handler import handle_error_response
         with self.assertRaises(BaiduPermissionError):
             handle_error_response(
                 {"error_code": 6, "error_msg": "no permission"},
@@ -130,8 +130,8 @@ class TestHandleErrorResponse(unittest.TestCase):
             )
 
     def test_raises_param_error(self):
-        from utils.network.baidu_error_handler import handle_error_response
         from utils.infra.errors import BaiduParamError
+        from utils.network.baidu_error_handler import handle_error_response
         with self.assertRaises(BaiduParamError):
             handle_error_response(
                 {"error_code": 3, "error_msg": "bad param"},

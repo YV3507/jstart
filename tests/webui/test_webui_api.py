@@ -17,13 +17,11 @@
   测试结束后自动恢复 sys.modules，避免污染其他测试文件。
 """
 
-import sys
-import json
-import time
 import asyncio
+import sys
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -353,12 +351,35 @@ class TestGetLogLines(_WebUIMockMixin, unittest.TestCase):
     @patch("webui.api.status.Path.exists", return_value=True)
     @patch("webui.api.status.open")
     def test_read_all_lines(self, mock_open, mock_exists):
+        import io
+
         mock_file = MagicMock()
-        mock_file.__enter__.return_value = ["line1\n", "line2\n", "line3\n"]
+        # get_log_lines 现采用尾部反向分块读取（seek/tell/read），
+        # 用 BytesIO 模拟真实文件对象
+        mock_file.__enter__.return_value = io.BytesIO(b"line1\nline2\nline3\n")
         mock_open.return_value = mock_file
 
         from webui.api.status import get_log_lines
         self.assertEqual(len(get_log_lines(None)), 3)
+
+    @patch("webui.api.status.Path.exists", return_value=True)
+    @patch("webui.api.status.open")
+    def test_cap_at_max_lines(self, mock_open, mock_exists):
+        import io
+
+        from webui.api.status import _MAX_LOG_LINES
+
+        mock_file = MagicMock()
+        content = ("line%d\n" * (_MAX_LOG_LINES + 100)) % tuple(range(_MAX_LOG_LINES + 100))
+        mock_file.__enter__.return_value = io.BytesIO(content.encode())
+        mock_open.return_value = mock_file
+
+        from webui.api.status import get_log_lines
+        # 无参数时返回的行数不超过 _MAX_LOG_LINES，且为文件末尾的行
+        result = get_log_lines(None)
+        self.assertLessEqual(len(result), _MAX_LOG_LINES)
+        self.assertTrue(result[-1].startswith("line"))
+        self.assertEqual(result[-1], "line%d" % (_MAX_LOG_LINES + 99))
 
     @patch("webui.api.status.Path.exists", return_value=True)
     @patch("webui.api.status.open")
@@ -378,8 +399,8 @@ class TestMemeAPIErrors(_WebUIMockMixin, unittest.TestCase):
     """测试 meme API 中的错误处理"""
 
     def test_get_meme_service_unavailable(self):
-        from webui.api.meme import get_meme_service
         from base.service_registry import registry
+        from webui.api.meme import get_meme_service
 
         original = dict(registry._services)
         registry._services.clear()
@@ -392,8 +413,8 @@ class TestMemeAPIErrors(_WebUIMockMixin, unittest.TestCase):
         registry._services.update(original)
 
     def test_get_meme_service_available(self):
+        from base.service_registry import Services, registry
         from webui.api.meme import get_meme_service
-        from base.service_registry import registry, Services
 
         mock_svc = MagicMock()
         registry.register(Services.MEME, mock_svc)
@@ -478,17 +499,17 @@ class TestMemoryAPIService(_WebUIMockMixin, unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 503)
 
     def test_get_memory_service_not_admin(self):
-        from webui.api.memory import get_memory_service
-        from base.service_registry import registry, Services
         from base.interfaces import MemoryAdminService
+        from base.service_registry import Services, registry
+        from webui.api.memory import get_memory_service
         registry.register(Services.MEMORY, MagicMock(spec=MemoryAdminService))
         result = get_memory_service()
         self.assertIsNotNone(result)
 
     def test_get_memory_service_available(self):
-        from webui.api.memory import get_memory_service
-        from base.service_registry import registry, Services
         from base.interfaces import MemoryAdminService
+        from base.service_registry import Services, registry
+        from webui.api.memory import get_memory_service
 
         mock_svc = MagicMock(spec=MemoryAdminService)
         registry.register(Services.MEMORY, mock_svc)
@@ -565,8 +586,9 @@ class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
 
     def test_401_keeps_401(self):
         """401 → 401，不泄露 'Token expired' 等细节"""
-        from webui.server import _http_exception_handler
         from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
         request = MagicMock()
         exc = StarletteHTTPException(status_code=401, detail="Token expired")
 
@@ -577,8 +599,9 @@ class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
 
     def test_403_maps_to_401(self):
         """403 → 401，不区分 'Not admin' 和未登录"""
-        from webui.server import _http_exception_handler
         from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
         request = MagicMock()
         exc = StarletteHTTPException(status_code=403, detail="Not admin")
 
@@ -589,8 +612,9 @@ class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
 
     def test_405_maps_to_404(self):
         """405 → 404，隐藏端点是否存在"""
-        from webui.server import _http_exception_handler
         from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
         request = MagicMock()
         exc = StarletteHTTPException(status_code=405, detail="Method Not Allowed")
 
@@ -601,8 +625,9 @@ class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
 
     def test_404_keeps_404(self):
         """404 → 404，保持原有状态码"""
-        from webui.server import _http_exception_handler
         from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
         request = MagicMock()
         exc = StarletteHTTPException(status_code=404, detail="Not Found")
 
@@ -823,8 +848,9 @@ class TestConfigAPIExtended(_WebUIMockMixin, unittest.TestCase):
 
     def test_write_json_settings_uncallable_by_default(self):
         """确认 write_json_settings 不是被 mock 污染的"""
-        from config.config_loader import write_json_settings
         import inspect
+
+        from config.config_loader import write_json_settings
         self.assertTrue(inspect.iscoroutinefunction(write_json_settings) or callable(write_json_settings))
 
 
@@ -884,8 +910,7 @@ class TestMemoryAPIServiceExtended(_WebUIMockMixin, unittest.TestCase):
 
     def test_get_memory_service_non_admin_raises(self):
         """注册的服务不是 MemoryAdminService 时抛出 501"""
-        from base.service_registry import registry, Services
-        from base.interfaces import MemoryAdminService
+        from base.service_registry import Services, registry
 
         # 使用普通 object（不是 MagicMock），因为 @runtime_checkable Protocol
         # 会满足 isinstance(MagicMock(), Protocol) 为 True
@@ -924,8 +949,8 @@ class TestWechatAPI(_WebUIMockMixin, unittest.TestCase):
     """测试微信桥接管理 API"""
 
     def test_get_wechat_adapter_unavailable(self):
-        from webui.api.wechat import _get_wechat_adapter
         from base.service_registry import registry
+        from webui.api.wechat import _get_wechat_adapter
 
         original = dict(registry._services)
         registry._services.clear()
@@ -938,8 +963,8 @@ class TestWechatAPI(_WebUIMockMixin, unittest.TestCase):
         registry._services.update(original)
 
     def test_get_wechat_adapter_available(self):
+        from base.service_registry import Services, registry
         from webui.api.wechat import _get_wechat_adapter
-        from base.service_registry import registry, Services
 
         mock_adapter = MagicMock()
         registry.register(Services.WECHAT, mock_adapter)

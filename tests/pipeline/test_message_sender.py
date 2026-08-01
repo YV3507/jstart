@@ -17,8 +17,8 @@ MessageSender 依赖 nonebot，在无 nonebot 环境中通过 sys.modules mock
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -121,13 +121,14 @@ _MOCK_CTX_CFG_FORWARD = ContextConfig(
     enable_forward_context=False,
 )
 
-from pipeline.message_sender import MessageSender
-
 # 替换全局发送限流器为无操作函数，避免每个发送前阻塞 10 秒导致总超时
 # 注意：必须使用普通 async 函数而非 AsyncMock，否则 conftest 的 _clean_nonebot_cache
 # 会在每个测试前扫描到模块 vars 中的 Mock 类型值，将 pipeline.message_sender 从
 # sys.modules 中驱逐，导致 @patch("pipeline.message_sender.*") 无法作用于真实模块。
 import pipeline.message_sender as _pms_mod
+from pipeline.message_sender import MessageSender
+
+
 async def _noop_wait_for_send_capacity(): pass
 _pms_mod.wait_for_send_capacity = _noop_wait_for_send_capacity
 

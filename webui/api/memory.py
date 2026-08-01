@@ -18,13 +18,15 @@
   - 前端页面：webui-frontend/src/pages/MemoryManage/
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
-from typing import Optional
 from datetime import datetime, timezone
-from base.service_registry import Services
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+
 from base.interfaces import MemoryAdminService
-from .auth import verify_admin
+from base.service_registry import Services
 from utils.infra.logger import logger
+
+from .auth import verify_admin
 
 router = APIRouter()
 
@@ -47,7 +49,7 @@ async def list_conversations(_=Depends(verify_admin)):
 
 @router.get("/timeline")
 async def memory_timeline(
-    conversation_id: Optional[str] = Query(None),
+    conversation_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     _=Depends(verify_admin)
 ):
@@ -62,24 +64,32 @@ async def memory_timeline(
     for item in result.get("items", []):
         meta = item.get("metadata", {})
         ts = meta.get("timestamp", 0)
+        try:
+            date_str = (
+                datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+                if ts else ""
+            )
+        except (TypeError, ValueError, OSError, OverflowError):
+            # 脏数据（非数字/越界时间戳）不阻断整页，降级为空日期
+            date_str = ""
         items.append({
             "id": item["id"],
             "content": item["content"][:100] + "..." if len(item["content"]) > 100 else item["content"],
             "role": meta.get("role", ""),
             "source_type": meta.get("type", ""),
             "timestamp": ts,
-            "date": datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M") if ts else "",
+            "date": date_str,
         })
     return {"items": items, "total": result.get("total", 0)}
 
 
 @router.get("/")
 async def list_memories(
-    conversation_id: Optional[str] = Query(None),
+    conversation_id: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, le=100),
-    keyword: Optional[str] = Query(None),
-    role: Optional[str] = Query(None),
+    keyword: str | None = Query(None),
+    role: str | None = Query(None),
     _=Depends(verify_admin)
 ):
     service = get_memory_service()

@@ -4,12 +4,12 @@
 文件记忆后台维护循环测试
 """
 
-import sys
-import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, call
-from pathlib import Path
-import time
 import asyncio
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:

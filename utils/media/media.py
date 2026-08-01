@@ -7,14 +7,13 @@
 """
 
 import asyncio
+
 import httpx
-from pathlib import Path
-from typing import List, Tuple, Optional
 
 from core.config_view import NetworkConfig
+from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.throttle import common_retry
-from utils.infra.cache_registry import register_cache_cleaner
 
 
 def _get_cfg() -> NetworkConfig:
@@ -63,7 +62,7 @@ register_cache_cleaner(_reset_media_semaphores)
 
 # ==================== 图片下载 ====================
 @common_retry
-async def download_image(url: str, timeout: float = 10.0) -> Optional[bytes]:
+async def download_image(url: str, timeout: float = 10.0) -> bytes | None:
     """
     下载图片二进制数据（自动重试）。
 
@@ -81,14 +80,15 @@ async def download_image(url: str, timeout: float = 10.0) -> Optional[bytes]:
                 return resp.content
     except Exception as e:
         logger.error(f"下载图片失败 {url[:50]}: {e}")
+        raise  # 重抛异常，使 @common_retry 装饰器的重试逻辑生效
     return None
 
 
 async def process_images(
-    images_data: List[bytes],
+    images_data: list[bytes],
     ocr_service,
     image_caption_service,
-) -> Tuple[str, List[str]]:
+) -> tuple[str, list[str]]:
     """
     并发处理图片：OCR 提取文字 + 生成视觉描述。
 
@@ -121,7 +121,7 @@ async def process_images(
     ocr_combined = "\n".join(ocr_texts) if ocr_texts else ""
 
     # 描述生成：必须确保返回的列表长度与 images_data 一致
-    captions: List[str] = []
+    captions: list[str] = []
     if image_caption_service:
         async def safe_caption(img):
             async with _get_ocr_semaphore():
@@ -134,7 +134,7 @@ async def process_images(
             if isinstance(res, Exception):
                 # 描述生成异常，记录日志并放入错误占位符
                 logger.error(f"图片 {idx} 描述生成异常: {res}")
-                captions.append(f"[ERROR:exception] {str(res)}")
+                captions.append(f"[ERROR:exception] {res!s}")
             elif isinstance(res, str):
                 # 成功返回字符串（可能已经是错误格式如 [ERROR:xxx]）
                 captions.append(res)
@@ -151,12 +151,12 @@ async def process_images(
 
 async def store_images_as_memory(
     conversation_id: str,
-    images_data: List[bytes],
+    images_data: list[bytes],
     user_id: int,
     user_name: str,
     memory_service,
     image_caption_service,
-    precomputed_captions: Optional[List[str]] = None,   # 新增参数
+    precomputed_captions: list[str] | None = None,   # 新增参数
 ):
     """
     将图片描述存储到长期记忆（后台任务）。

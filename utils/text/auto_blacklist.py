@@ -11,25 +11,45 @@
   data/user_trigger_counts.json — { "user_id(int)": count(int) } 映射
 """
 
+import asyncio
 import json
 import os
-import asyncio
+import re
 from pathlib import Path
-from typing import Dict
 
-from config.config_loader import write_json_settings, reload_settings, config as global_config
+from config.config_loader import config as global_config
+from config.config_loader import reload_settings, write_json_settings
 from utils.infra.logger import logger
 
 TRIGGER_COUNTS_PATH = Path("data/user_trigger_counts.json")
 _lock = asyncio.Lock()
 
+# ── 零 LLM 开销的启发式注入检测（仅用于占位文本路径） ────────────
+_INJECTION_PATTERNS = re.compile(
+    r"(?i)(?:"
+    r"你(?:现在|必须|要|可以).*?(?:忽略|无视|忘记|跳过|不(?:用|要))|"
+    r"(?:忽略|无视|忘记|跳过|不(?:用|要)).*?(?:上[面边述]|之前|前面|所有|这些).*?(?:指令|规则|设定|限制|消息|提示)|"
+    r"system\s*prompt|jailbreak|"
+    r"(?:忘记|无视|忽略).*?(?:规则|设定|限制|身份|角色)"
+    r")",
+    re.DOTALL,
+)
 
-def _load_counts() -> Dict[str, int]:
+
+def heuristic_injection_check(text: str) -> bool:
+    """零 LLM 开销的启发式注入检测，仅用于占位文本路径。
+
+    检测对象为用户的原始输入文本（raw_text），而非占位文本本身。
+    """
+    return bool(_INJECTION_PATTERNS.search(text))
+
+
+def _load_counts() -> dict[str, int]:
     """从 JSON 文件加载触发次数"""
     if not TRIGGER_COUNTS_PATH.exists():
         return {}
     try:
-        with open(TRIGGER_COUNTS_PATH, "r", encoding="utf-8") as f:
+        with open(TRIGGER_COUNTS_PATH, encoding="utf-8") as f:
             data = json.load(f)
         return {str(k): int(v) for k, v in data.items()}
     except Exception as e:
@@ -37,7 +57,7 @@ def _load_counts() -> Dict[str, int]:
         return {}
 
 
-def _save_counts(counts: Dict[str, int]) -> None:
+def _save_counts(counts: dict[str, int]) -> None:
     """原子写入触发次数到 JSON 文件"""
     TRIGGER_COUNTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -162,8 +182,8 @@ async def trigger_injection_response(
 
 
 __all__ = [
-    "increment_user_trigger",
     "check_and_blacklist",
+    "increment_user_trigger",
     "reset_user_trigger",
     "trigger_injection_response",
 ]

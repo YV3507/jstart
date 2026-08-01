@@ -11,17 +11,16 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock
-from typing import Any
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from base.service_registry import registry, Services
+from base.service_registry import Services, registry
 from core.config_view import MemoryServiceConfig
-
 
 _BASE_CFG_KWARGS: dict[str, Any] = dict(
     enable_long_term_memory=True,

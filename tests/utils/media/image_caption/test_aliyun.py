@@ -6,8 +6,8 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -76,17 +76,18 @@ class TestAliyunImageCaptionService(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
 
     async def test_caption_image_timeout(self):
-        """HTTP 超时"""
+        """HTTP 超时 — 重试耗尽后异常向上传播"""
+        import httpx
         from utils.media.image_caption.aliyun import AliyunImageCaptionService
         service = AliyunImageCaptionService(app_id="test_app", api_key="test_key")
 
-        with patch("httpx.AsyncClient") as mock_client:
+        with patch("httpx.AsyncClient") as mock_client, \
+             patch("asyncio.sleep", AsyncMock()):
             mock_client.return_value.__aenter__.return_value.post = AsyncMock(
-                side_effect=__import__("httpx").TimeoutException("timeout")
+                side_effect=httpx.TimeoutException("timeout")
             )
-            result = await service.caption_image(self.image_data)
-
-        self.assertIsNone(result)
+            with self.assertRaises(httpx.TimeoutException):
+                await service.caption_image(self.image_data)
 
     async def test_caption_image_empty_output(self):
         """返回格式异常（无 output.text）"""

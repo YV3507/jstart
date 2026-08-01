@@ -13,14 +13,18 @@
 """
 
 import asyncio
-from typing import TYPE_CHECKING, List, Optional
+import re
+from typing import TYPE_CHECKING
 
+from pipeline.manager import get_context_messages, update_context
 from utils.infra.logger import logger
 from utils.media import store_images_as_memory
-from pipeline.manager import get_context_messages, update_context
 
 if TYPE_CHECKING:
     from pipeline.message_context import MessageContext
+
+# 后台任务追踪集，防止 asyncio.create_task 被 GC 过早回收
+_bg_tasks: set[asyncio.Task] = set()
 
 
 # ── 迭代检索辅助 ──────────────────────────────────────────────
@@ -47,18 +51,23 @@ _MEMORY_ITERATIVE_QUERY_PROMPT = """你是一个记忆检索专家。用户的�
 """
 
 
-def _build_sufficiency_prompt(query: str, retrieved: List[str]) -> str:
+def _build_sufficiency_prompt(query: str, retrieved: list[str]) -> str:
     """构建记忆充分性判断 prompt。"""
     retrieved_text = "\n".join(f"- {doc[:200]}" for doc in retrieved[:10]) if retrieved else "（无检索结果）"
     return _MEMORY_ITERATIVE_SUFFICIENCY_PROMPT.format(query=query, retrieved=retrieved_text)
 
 
-def _is_sufficient(judgment: Optional[str]) -> bool:
-    """解析 LLM 判断结果。返回 True 表示记忆充分。"""
+def _is_sufficient(judgment: str | None) -> bool:
+    """解析 LLM 判断结果。返回 True 表示记忆充分。
+
+    兼容 LLM 输出的常见变体："1"、"1."、"1、"、"1："、"1 — 记忆充分" 等；
+    仅当首行以 1 开头且后续为分隔符/空白/结尾时判定为充分，
+    避免 "12"、"10" 等误判。
+    """
     if not judgment:
         return True  # 解析失败时默认充分，避免死循环
     first_line = judgment.strip().split("\n")[0].strip()
-    return first_line == "1"
+    return bool(re.match(r"^1(?:[.、，,：:)\]\s]|$)", first_line))
 
 
 def _extract_gap_description(judgment: str) -> str:
@@ -71,7 +80,7 @@ def _extract_gap_description(judgment: str) -> str:
 
 async def _iterative_retrieval(
     ctx: "MessageContext", initial_query: str, effort: str, cfg
-) -> List[str]:
+) -> list[str]:
     """多轮迭代检索，直到记忆充分或达到最大轮数。
 
     Args:
@@ -83,9 +92,9 @@ async def _iterative_retrieval(
     Returns:
         检索到的记忆列表
     """
-    all_docs: List[str] = []
+    all_docs: list[str] = []
     current_query = initial_query
-    max_rounds = getattr(cfg, 'memory_iterative_retrieval_max_rounds', 2)
+    max_rounds = getattr(cfg, "memory_iterative_retrieval_max_rounds", 2)
 
     for round_idx in range(max_rounds + 1):
         # 检索（top_k 逐轮递减）
@@ -109,7 +118,7 @@ async def _iterative_retrieval(
         gap_prompt = _build_sufficiency_prompt(initial_query, all_docs)
         try:
             judgment = await ctx.llm_service.call(
-                model=getattr(cfg, 'ai_retrieval_model', "deepseek-v4-flash"),
+                model=getattr(cfg, "ai_retrieval_model", "deepseek-v4-flash"),
                 messages=[{"role": "user", "content": gap_prompt}],
                 temperature=0.1,
                 max_tokens=100,
@@ -130,7 +139,7 @@ async def _iterative_retrieval(
         )
         try:
             current_query = await ctx.llm_service.call(
-                model=getattr(cfg, 'ai_retrieval_model', "deepseek-v4-flash"),
+                model=getattr(cfg, "ai_retrieval_model", "deepseek-v4-flash"),
                 messages=[{"role": "user", "content": query_prompt}],
                 temperature=0.1,
                 max_tokens=100,
@@ -145,7 +154,7 @@ async def _iterative_retrieval(
     return all_docs
 
 
-async def retrieve_memories(ctx: "MessageContext", effort: str) -> List[str]:
+async def retrieve_memories(ctx: "MessageContext", effort: str) -> list[str]:
     """
     从长期记忆中检索与当前消息相关的历史记忆。
 
@@ -170,7 +179,7 @@ async def retrieve_memories(ctx: "MessageContext", effort: str) -> List[str]:
             )
 
             # P2-4: effort=high 时启用迭代检索增强（非 AI 路径的通用迭代检索）
-            if effort == "high" and memory_texts and getattr(ctx._cfg, 'memory_iterative_retrieval_enable', False):
+            if effort == "high" and memory_texts and getattr(ctx._cfg, "memory_iterative_retrieval_enable", False):
                 if not ctx._cfg.enable_ai_retrieval:
                     iterative_docs = await _iterative_retrieval(ctx, ctx.final_text, effort, ctx._cfg)
                     for d in iterative_docs:
@@ -270,6 +279,9 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
                     content=ctx.final_text,
                 )
             )
+            # 持有强引用防 GC 取消（done 时自动清理）
+            _bg_tasks.add(fact_task)
+            fact_task.add_done_callback(_bg_tasks.discard)
             # add_done_callback 零阻塞：记录异常但不等待，避免 "Task exception was never retrieved"
             fact_task.add_done_callback(
                 lambda t: logger.error(
@@ -302,4 +314,6 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
             except Exception as e:
                 logger.error(f"存储图片记忆失败: {e}")
 
-        asyncio.create_task(_safe_store_images())
+        task = asyncio.create_task(_safe_store_images())
+        _bg_tasks.add(task)
+        task.add_done_callback(_bg_tasks.discard)

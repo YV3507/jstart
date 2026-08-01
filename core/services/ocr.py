@@ -27,19 +27,17 @@
 """
 
 import base64
-from typing import Optional
 
 import httpx
 
-from core.config_view import OCRServiceConfig
 from base.configurable import Configurable
 from base.interfaces import OCRService
+from core.config_view import OCRServiceConfig
+from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
+from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
-from utils.network.baidu_error_handler import handle_error_response, ErrorCategory
 from utils.throttle import common_retry_with_5xx
-from utils.infra.circuit_breaker import get_or_create_cb, BAIDU_CB_NAME
-from utils.infra.errors import CircuitBreakerOpenError
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
 # 百度 OCR API 使用共享的 "baidu" 熔断器（与 BaiduAuditService、
@@ -70,7 +68,7 @@ class BaiduOCRService(Configurable, OCRService):
     """
     _config_cls = OCRServiceConfig
 
-    def __init__(self, api_key: Optional[str] = None, secret_key: Optional[str] = None, cfg: Optional[OCRServiceConfig] = None):
+    def __init__(self, api_key: str | None = None, secret_key: str | None = None, cfg: OCRServiceConfig | None = None):
         super().__init__(cfg)
         _cfg = cfg or OCRServiceConfig.from_global()
         self.api_key = api_key or _cfg.baidu_ocr_api_key
@@ -118,7 +116,7 @@ class BaiduOCRService(Configurable, OCRService):
                     "language_type": cfg.baidu_ocr_language_type,
                     "detect_direction": cfg.baidu_ocr_detect_direction
                 }
-                headers = {'Content-Type': 'application/x-www-form-urlencoded'}
+                headers = {"Content-Type": "application/x-www-form-urlencoded"}
                 async with httpx.AsyncClient(timeout=10.0) as client:
                     resp = await client.post(url, data=payload, headers=headers)
                     return resp.json()
@@ -131,23 +129,22 @@ class BaiduOCRService(Configurable, OCRService):
 
             # 检查是否有错误码
             if "error_code" in result:
-                from utils.network.baidu_error_handler import handle_error_response, ErrorCategory
+                from utils.network.baidu_error_handler import (
+                    ErrorCategory,
+                    handle_error_response,
+                )
                 try:
                     category, message, handled = handle_error_response(result, self.token_manager)
-                    if category == ErrorCategory.INVALID_IMAGE:
+                    if category == ErrorCategory.INVALID_IMAGE or category in (ErrorCategory.TOKEN, ErrorCategory.PERMISSION):
                         return f"[OCR错误: {message}]"
-                    elif category in (ErrorCategory.TOKEN, ErrorCategory.PERMISSION):
-                        return f"[OCR错误: {message}]"
-                    else:
-                        return f"[OCR识别失败: {message}]"
+                    return f"[OCR识别失败: {message}]"
                 except Exception:
                     raise
 
             if "words_result" in result:
                 texts = [item["words"] for item in result["words_result"]]
                 return "\n".join(texts)
-            else:
-                return "[OCR] 未识别到文字"
+            return "[OCR] 未识别到文字"
 
         except httpx.TimeoutException:
             return "[OCR] 识别超时"
@@ -155,5 +152,5 @@ class BaiduOCRService(Configurable, OCRService):
             from utils.infra.errors import NonRetryableError
             if isinstance(e, NonRetryableError):
                 raise
-            logger.error(f"百度OCR 异常: {str(e)}")
+            logger.error(f"百度OCR 异常: {e!s}")
             return "[OCR识别异常]"

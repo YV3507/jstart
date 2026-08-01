@@ -11,6 +11,7 @@
 """
 
 import pytest
+
 from utils.state.cache_usage import _CacheUsageTracker
 
 

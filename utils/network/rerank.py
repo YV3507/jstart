@@ -28,13 +28,14 @@ API 规格（DashScope Rerank）：
   - 请求异常 → 降级使用原始排序
 """
 
+
 import httpx
-from typing import List, Optional
-from utils.infra.logger import logger
+
 from core.config_view import NetworkConfig
-from utils.throttle import common_retry_with_5xx
 from utils.infra.circuit_breaker import get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
+from utils.infra.logger import logger
+from utils.throttle import common_retry_with_5xx
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
 # DashScope Rerank API 的熔断保护。阈值 3 次较为激进，因为 Rerank
@@ -50,9 +51,9 @@ def _get_cfg() -> NetworkConfig:
 
 async def rerank_documents(
     query: str,
-    documents: List[str],
-    top_k: Optional[int] = None
-) -> List[str]:
+    documents: list[str],
+    top_k: int | None = None
+) -> list[str]:
     """
     对 FTS5 检索结果进行语义重排序。
 
@@ -104,7 +105,7 @@ async def rerank_documents(
         return documents[:top_k]
 
 @common_retry_with_5xx
-async def _rerank_request(query: str, documents: List[str], top_k: int) -> List[str]:
+async def _rerank_request(query: str, documents: list[str], top_k: int) -> list[str]:
     """
     执行 DashScope Rerank API 请求的实际 HTTP 调用。
 
@@ -140,7 +141,7 @@ async def _rerank_request(query: str, documents: List[str], top_k: int) -> List[
         重排序后的文档列表（按 relevance_score 降序），API 格式异常时返回原始前 top_k 条
 
     Raises:
-        Exception: API 返回非 200 状态码时抛出（由 common_retry_with_5xx 处理重试）
+        httpx.HTTPStatusError: API 返回非 2xx 状态码时抛出（5xx 由 common_retry_with_5xx 处理重试）
     """
     cfg = _get_cfg()
     headers = {
@@ -162,8 +163,9 @@ async def _rerank_request(query: str, documents: List[str], top_k: int) -> List[
         resp = await client.post(cfg.rerank_api_url, json=payload, headers=headers)
         if resp.status_code != 200:
             logger.error(f"重排序API返回错误: {resp.status_code} - {resp.text}")
-            # 抛出异常以便重试
-            raise Exception(f"重排序API错误: {resp.status_code}")
+            # raise_for_status 抛 httpx.HTTPStatusError：
+            # 5xx 由 common_retry_with_5xx 自动重试，4xx 等终态错误直接抛出
+            resp.raise_for_status()
 
         result = resp.json()
         if "output" in result and "results" in result["output"]:
@@ -174,6 +176,5 @@ async def _rerank_request(query: str, documents: List[str], top_k: int) -> List[
             )
             reranked_docs = [documents[item["index"]] for item in sorted_indices]
             return reranked_docs[:top_k]
-        else:
-            logger.warning("重排序API返回格式未知，降级使用原始顺序")
-            return documents[:top_k]
+        logger.warning("重排序API返回格式未知，降级使用原始顺序")
+        return documents[:top_k]

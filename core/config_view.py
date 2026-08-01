@@ -5,28 +5,29 @@
 所有业务代码应通过此模块导入 ConfigView，而非直接引用 base.config_views。
 """
 from base.config_views.service_configs import (
+    AgentServiceConfig,
+    AuditServiceConfig,
+    ChromaMemoryConfig,
+    FileMemoryConfig,
+    ImageCaptionServiceConfig,
     LLMServiceConfig,
     MemoryServiceConfig,
-    FileMemoryConfig,
-    ChromaMemoryConfig,
     OCRServiceConfig,
-    AuditServiceConfig,
-    ImageCaptionServiceConfig,
-    AgentServiceConfig,
 )
 from base.config_views.system_configs import (
+    ContextConfig,
+    ContextManagerConfig,
     EntryConfig,
     HandlerConfig,
     MessageContextConfig,
-    ContextManagerConfig,
-    ContextConfig,
-    SecurityScanConfig,
     NetworkConfig,
     OneBotConfig,
-    WeChatConfig,
-    ToolConfig,
     PluginConfig,
+    SecurityScanConfig,
+    SkillConfig,
+    ToolConfig,
     WebUIConfig,
+    WeChatConfig,
 )
 
 __all__ = [
@@ -47,7 +48,8 @@ __all__ = [
     "OneBotConfig",
     "PluginConfig",
     "SecurityScanConfig",
+    "SkillConfig",
     "ToolConfig",
-    "WebUIConfig",
     "WeChatConfig",
+    "WebUIConfig",
 ]

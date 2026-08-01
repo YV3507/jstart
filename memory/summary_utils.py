@@ -5,15 +5,14 @@
 与抽象基类（MemoryBackend）分离的纯工具函数，依赖 ServiceRegistry 获取 LLM 服务。
 """
 
-from typing import List, Optional
 
-from core.config_view import MemoryServiceConfig
 from base.service_registry import Services
-from utils.infra.logger import logger
+from core.config_view import MemoryServiceConfig
 from utils.infra.errors import RateLimitExceeded
+from utils.infra.logger import logger
 
 
-async def generate_summary(texts: List[str], cfg: Optional[MemoryServiceConfig] = None) -> str:
+async def generate_summary(texts: list[str], cfg: MemoryServiceConfig | None = None) -> str:
     """调用 LLM 对给定文本列表生成摘要。"""
     if not texts:
         return ""
@@ -39,7 +38,7 @@ async def generate_summary(texts: List[str], cfg: Optional[MemoryServiceConfig] 
 
 async def generate_narrative_summary(
     total: int, conversations: int, users: str, samples: str,
-    persona: str = "", cfg: Optional[MemoryServiceConfig] = None,
+    persona: str = "", cfg: MemoryServiceConfig | None = None,
 ) -> str:
     """调用 LLM 生成叙事风格的整体记忆摘要。"""
     _cfg = cfg or MemoryServiceConfig.from_global()
@@ -67,7 +66,7 @@ async def generate_narrative_summary(
         return ""
 
 
-async def rewrite_query(query: str, cfg: Optional[MemoryServiceConfig] = None) -> List[str]:
+async def rewrite_query(query: str, cfg: MemoryServiceConfig | None = None) -> list[str]:
     """调用 LLM 对查询进行同义改写，生成多个变体用于增强 FTS 召回。"""
     if not query or not query.strip():
         return [query]

@@ -20,6 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import asyncio
 import unittest
+
 from pipeline.message_aggregator import MessageAggregator
 
 
@@ -103,6 +104,75 @@ class TestMessageAggregatorAsync(unittest.IsolatedAsyncioTestCase):
         _, _ = await agg.push("user1", "conv1", "a")
         text, _ = await agg.push("user1", "conv1", "b")
         self.assertEqual(text, "a b")
+
+    async def test_max_segments_one_flushes_fresh_buffer(self):
+        """max_segments=1 时，新建缓冲区首条消息即立即 flush（而非等超时）。"""
+        agg = MessageAggregator(timeout=10.0, max_segments=1)
+        text, is_host = await agg.push("user1", "conv1", "solo")
+        self.assertEqual(text, "solo")
+        self.assertFalse(is_host)
+        self.assertEqual(agg.buffer_count, 0)
+
+    async def test_expired_host_cannot_steal_next_round(self):
+        """过期 host 调用 wait_for_aggregation 不会误抢新一轮缓冲区。"""
+        agg = MessageAggregator(timeout=10.0, max_segments=2)
+        _, h1 = await agg.push("user1", "conv1", "round1_a")
+        self.assertTrue(h1)
+
+        # 第 2 条触发 max_segments flush，round1 缓冲区被移除
+        text, h2 = await agg.push("user1", "conv1", "round1_b")
+        self.assertEqual(text, "round1_a\nround1_b")
+
+        # 新一轮：在独立 task 中 push，成为新一轮 host
+        async def _round2_host():
+            _, h3 = await agg.push("user1", "conv1", "round2_a")
+            self.assertTrue(h3)
+        task = asyncio.create_task(_round2_host())
+        await task
+        self.assertEqual(agg.buffer_count, 1)
+
+        # 过期 host（h1 的 handler）延迟调用 wait：应返回 None，不误删新一轮缓冲
+        result = await agg.wait_for_aggregation("user1", "conv1")
+        self.assertIsNone(result)
+        self.assertEqual(agg.buffer_count, 1)
+
+        # 新一轮缓冲仍可正常 flush
+        r = await agg.flush("user1", "conv1")
+        self.assertEqual(r, "round2_a")
+
+    async def test_wait_returns_none_when_buffer_replaced(self):
+        """等待期间缓冲被 flush 并重建后，过期 host 不误删新一轮缓冲。"""
+        agg = MessageAggregator(timeout=30.0, max_segments=3)
+        results = {}
+
+        async def _host():
+            _, h = await agg.push("user1", "conv1", "a")
+            results["h"] = h
+            results["wait_result"] = await agg.wait_for_aggregation("user1", "conv1")
+
+        host_task = asyncio.create_task(_host())
+        await asyncio.sleep(0)  # 让 host 完成 push 并进入等待循环
+
+        # 主 task 追加到 max_segments → flush round1（移除缓冲区）
+        _, _ = await agg.push("user1", "conv1", "b")
+        text, _ = await agg.push("user1", "conv1", "c")
+        self.assertEqual(text, "a\nb\nc")
+
+        # 新一轮在独立 task 建立
+        async def _new_host():
+            _, h = await agg.push("user1", "conv1", "x")
+            results["new_h"] = h
+        new_task = asyncio.create_task(_new_host())
+        await new_task
+
+        # host 的 wait 应返回 None（其缓冲已被 flush，且新缓冲归属他人）
+        await host_task
+        self.assertIsNone(results.get("wait_result"))
+        self.assertEqual(agg.buffer_count, 1)
+
+        # 新一轮缓冲可正常 flush
+        r = await agg.flush("user1", "conv1")
+        self.assertEqual(r, "x")
 
     async def test_timeout_triggers_flush_via_wait(self):
         """host handler 调用 wait_for_aggregation，超时后返回聚合文本。"""

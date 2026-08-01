@@ -6,13 +6,12 @@
 使用 mock 模拟 aiosqlite，避免对真实数据库的依赖和跨平台兼容问题。
 """
 
-import sys
-import json
-import unittest
-import tempfile
 import shutil
-from unittest.mock import patch, MagicMock, AsyncMock, call
+import sys
+import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:

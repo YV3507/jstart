@@ -340,7 +340,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
 
     async def test_placeholder_security_scan_blocks(self):
         """占位文本路径：安全扫描检测到违规应触发安全处理。"""
-        import pipeline.security  # noqa: F811 — 确保模块在 sys.modules 中
+        import pipeline.security
 
         cfg = self._make_cfg({"enable_context_security_scan": True})
         ctx = _make_mock_context()
@@ -517,7 +517,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_with_security_scan_blocks(self):
         """安全扫描检测到违规时应触发安全处理。"""
-        import pipeline.security  # noqa: F811 — 确保模块在 sys.modules 中
+        import pipeline.security
 
         cfg = self._make_cfg({"enable_context_security_scan": True})
         ctx = _make_mock_context()

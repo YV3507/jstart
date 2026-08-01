@@ -19,7 +19,6 @@
 """
 
 import asyncio
-from typing import List
 
 
 class SlidingWindowRateLimiter:
@@ -36,7 +35,7 @@ class SlidingWindowRateLimiter:
             max_per_minute: 每分钟最大请求数。<=0 表示不限制。
         """
         self._max_per_minute = max_per_minute
-        self._window: List[float] = []
+        self._window: list[float] = []
         self._lock = asyncio.Lock()
 
     @property
@@ -71,16 +70,21 @@ class SlidingWindowRateLimiter:
             self._window.append(now)
             return True
 
-    async def wait_acquire(self) -> None:
+    async def wait_acquire(self) -> bool:
         """
         阻塞等待直到获取到配额（不拒绝）。
 
         与 acquire() 不同，此方法在配额不足时会 async sleep 等待，
         直到窗口内释放出配额，然后记录并返回。
         用于替代"超出限额直接丢弃"的硬拒绝行为。
+
+        Returns:
+            True=曾因配额不足阻塞等待后才获得配额（发生过限流），
+            False=未阻塞直接通过
         """
         if self._max_per_minute <= 0:
-            return
+            return False
+        blocked = False
         while True:
             async with self._lock:
                 now = asyncio.get_event_loop().time()
@@ -88,8 +92,9 @@ class SlidingWindowRateLimiter:
                     self._window.pop(0)
                 if len(self._window) < self._max_per_minute:
                     self._window.append(now)
-                    return
+                    return blocked
                 # 计算最旧的记录还需多久过期
+                blocked = True
                 wait = self._window[0] + 60 - now
             # 在锁外 sleep，不阻塞其他协程
             await asyncio.sleep(max(wait, 0.1))

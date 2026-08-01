@@ -24,16 +24,17 @@ message.py（消息模型转换）共同构成完整的 OneBot 适配器层。
   - OneBot 消息转换：adapters/onebot_v11/message.py
 """
 
-from typing import Optional, List, Any
+from typing import Any
 
 from nonebot.adapters.onebot.v11 import Bot as OneBotBot
 from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 
-from base.bot_protocol import BotProtocol, BotSelf, ForwardNode
-from base.message import OutgoingMessage, OutgoingSegment, IncomingMessage, MessageId
+from base.bot_protocol import BotSelf, ForwardNode
+from base.message import IncomingMessage, MessageId, OutgoingMessage, OutgoingSegment
 from utils.infra.logger import logger
-from .message import outgoing_to_onebot, incoming_from_onebot, forward_nodes_to_onebot
+
+from .message import forward_nodes_to_onebot, incoming_from_onebot, outgoing_to_onebot
 
 
 def _segment_to_outgoing(seg: Any) -> OutgoingSegment:
@@ -45,7 +46,10 @@ def _segment_to_outgoing(seg: Any) -> OutgoingSegment:
     Returns:
         协议无关的出站消息段
     """
-    return OutgoingSegment(type=seg.type, data=dict(seg.data))
+    return OutgoingSegment(
+        type=seg.type,
+        data=dict(seg.data),
+    )
 
 
 class OneBotBotAdapter:
@@ -75,21 +79,30 @@ class OneBotBotAdapter:
         """获取机器人自身信息（QQ 号和昵称）。
 
         Returns:
-            BotSelf 实例，包含 user_id 和 nickname
+            BotSelf 实例，包含 user_id 和 nickname；
+            获取失败时（网络异常等）返回带自身 QQ 号、空昵称的默认值，
+            符合 BotProtocol 契约（失败不抛异常）。
         """
-        info = await self._bot.get_login_info()
-        return BotSelf(
-            user_id=str(info["user_id"]),
-            nickname=info.get("nickname", ""),
-        )
+        try:
+            info = await self._bot.get_login_info()
+            return BotSelf(
+                user_id=str(info["user_id"]),
+                nickname=info.get("nickname", ""),
+            )
+        except Exception as e:
+            logger.warning(f"获取 Bot 自身信息失败: {e}")
+            return BotSelf(
+                user_id=str(self._bot.self_id),
+                nickname="",
+            )
 
     async def send_message(
         self,
         target: str,
         message: OutgoingMessage,
         is_group: bool = False,
-        reply_to: Optional[MessageId] = None,
-    ) -> Optional[MessageId]:
+        reply_to: MessageId | None = None,
+    ) -> MessageId | None:
         """发送单条消息到指定目标。
 
         支持文本、图片、表情、@、引用回复等多种段类型。
@@ -104,15 +117,15 @@ class OneBotBotAdapter:
         Returns:
             发送成功时返回消息 ID，失败时返回 None
         """
-        onebot_msg = outgoing_to_onebot(message)
-
-        if reply_to is not None:
-            onebot_msg.insert(
-                0,
-                OneBotMessageSegment.reply(int(reply_to)),
-            )
-
         try:
+            onebot_msg = outgoing_to_onebot(message)
+
+            if reply_to is not None:
+                onebot_msg.insert(
+                    0,
+                    OneBotMessageSegment.reply(int(reply_to)),
+                )
+
             if is_group:
                 result = await self._bot.send_group_msg(
                     group_id=int(target),
@@ -131,9 +144,9 @@ class OneBotBotAdapter:
     async def send_forward(
         self,
         target: str,
-        nodes: List[ForwardNode],
+        nodes: list[ForwardNode],
         is_group: bool = False,
-    ) -> Optional[MessageId]:
+    ) -> MessageId | None:
         """发送合并转发消息。
 
         将多条消息以合并转发（聊天记录）形式发送。
@@ -147,16 +160,21 @@ class OneBotBotAdapter:
         Returns:
             发送成功时返回消息 ID，失败时返回 None
         """
-        onebot_nodes = forward_nodes_to_onebot(nodes)
-
         try:
+            # 节点转换可能因段类型异常抛出，需与 send_message 一致包裹在 try 内，
+            # 保证"失败返回 None"契约（否则异常直接传播给调用方）。
+            onebot_nodes = forward_nodes_to_onebot(nodes)
+
             if is_group:
                 result = await self._bot.send_forward_msg(
                     group_id=int(target),
                     messages=onebot_nodes,
                 )
             else:
-                result = await self._bot.send_private_forward_msg(
+                # OneBot v11 标准：send_forward_msg 通过 user_id 指定私聊目标。
+                # send_private_forward_msg 是 NapCat 私有扩展 action，
+                # go-cqhttp/Lagrange 等标准实现不支持，故统一走标准接口。
+                result = await self._bot.send_forward_msg(
                     user_id=int(target),
                     messages=onebot_nodes,
                 )
@@ -164,7 +182,7 @@ class OneBotBotAdapter:
         except Exception:
             return None
 
-    async def get_message(self, message_id: MessageId) -> Optional[IncomingMessage]:
+    async def get_message(self, message_id: MessageId) -> IncomingMessage | None:
         """根据消息 ID 获取单条消息的详细内容。
 
         Args:
@@ -183,7 +201,7 @@ class OneBotBotAdapter:
         except Exception:
             return None
 
-    async def get_forward_message(self, message_id: MessageId) -> Optional[List[ForwardNode]]:
+    async def get_forward_message(self, message_id: MessageId) -> list[ForwardNode] | None:
         """获取合并转发消息的详细内容（所有节点）。
 
         Args:
@@ -204,25 +222,40 @@ class OneBotBotAdapter:
             )
             nodes = []
             for msg in raw_list:
-                # NapCat 兼容：发送者字段差异
-                # 标准 OneBot v11：sender.nickname / sender.user_id
-                # NapCat 扩展格式：sender_name / sender_id（扁平字段）
-                sender = msg.get("sender") or {}
+                if not isinstance(msg, dict):
+                    continue
+                # 标准 OneBot v11 节点：name/uin/content 嵌套在 data 层
+                # （{"type":"node","data":{"name","uin","content"}}）；
+                # NapCat 扁平扩展结构（sender_name/sender_id/content 在顶层）一并兼容。
+                data_field = msg.get("data")
+                inner = data_field if isinstance(data_field, dict) else msg
+                sender_field = inner.get("sender")
+                sender = sender_field if isinstance(sender_field, dict) else {}
                 name = (
-                    msg.get("sender_name")
+                    inner.get("name")
+                    or inner.get("sender_name")
                     or sender.get("nickname")
                     or ""
                 )
                 uin = str(
-                    msg.get("sender_id")
+                    inner.get("uin")
+                    or inner.get("sender_id")
                     or sender.get("user_id")
                     or "0"
                 )
-                content = msg.get("content")
-                if isinstance(content, OneBotMessage):
-                    outgoing = OutgoingMessage(
-                        segments=[_segment_to_outgoing(s) for s in content]
-                    )
+                content = inner.get("content")
+                if content is None:
+                    content = msg.get("content")
+                if isinstance(content, (list, tuple)):
+                    # 段列表：构造 OutgoingMessage，供后续转发/文本化使用
+                    # 注：OneBotMessage 是 list 的子类，天然命中此分支
+                    try:
+                        onebot_msg = OneBotMessage(content)
+                        outgoing = OutgoingMessage(
+                            segments=[_segment_to_outgoing(s) for s in onebot_msg]
+                        )
+                    except Exception:
+                        outgoing = OutgoingMessage.text("")
                 elif isinstance(content, str):
                     outgoing = OutgoingMessage.text(content)
                 else:

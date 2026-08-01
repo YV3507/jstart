@@ -13,8 +13,8 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -76,8 +76,8 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         registry._services.update(self._original_services)
 
     async def test_pipeline_injection_detection(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         self.mock_llm.adaptive_router = AsyncMock(return_value=(0, "low", True))
 
@@ -133,8 +133,8 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(is_injection)
 
     async def test_pipeline_rate_limit_triggered(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         event = MagicMock()
         event.user_id = 555555
@@ -179,13 +179,13 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.initialize()
         await ctx.check_permission()
 
-        with patch('pipeline.message_context.is_rate_limited', return_value=True):
+        with patch("pipeline.message_context.is_rate_limited", return_value=True):
             has_rate_limit = await ctx.check_rate_limit()
             self.assertFalse(has_rate_limit)
 
     async def test_pipeline_blacklist_user_blocked(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         event = MagicMock()
         event.user_id = 999999
@@ -233,9 +233,10 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(has_permission)
 
     async def test_pipeline_llm_call_failure(self):
-        from pipeline.message_context import MessageContext
-        from core.config_view import MessageContextConfig
         from openai import OpenAIError
+
+        from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         self.mock_llm.call = AsyncMock(side_effect=OpenAIError("模拟 API 调用失败"))
 
@@ -291,8 +292,8 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertIn("AI服务暂时不可用", reply)
 
     async def test_pipeline_private_message_allowed(self):
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         event = MagicMock()
         event.user_id = 888888
@@ -340,8 +341,8 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
 
     async def test_generate_reply_returns_tuple_direct_mode(self):
         """普通对话模式：generate_reply 返回 (reply, None)。"""
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         event = MagicMock()
         event.user_id = 888888
@@ -398,14 +399,15 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
 
     async def test_generate_reply_agent_mode_returns_pending_history(self):
         """Agent 模式：generate_reply 返回 (reply, pending_history)，pending 不为空。"""
-        from pipeline.message_context import MessageContext
         from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
 
         self.mock_llm.call_with_tools = AsyncMock()
         # 模拟 Agent 返回最终回答（无工具调用）
         from unittest.mock import MagicMock as MM
         msg_mock = MM()
         msg_mock.tool_calls = None
+        msg_mock.role = "assistant"
         msg_mock.content = "Agent 回复"
         self.mock_llm.call_with_tools.return_value = msg_mock
 

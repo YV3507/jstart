@@ -8,8 +8,8 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -59,7 +59,7 @@ class TestSplitMemeSegments(unittest.TestCase):
         self.assertEqual(len(segs), 0)
 
     def test_complex_mixed(self):
-        segs = split_meme_segments("你好[表情:猫]再见[表情:狗]！")  # noqa: RUF001
+        segs = split_meme_segments("你好[表情:猫]再见[表情:狗]！")
         self.assertEqual(len(segs), 5)
         self.assertEqual(segs[0]["type"], "text")
         self.assertEqual(segs[1]["type"], "tag")
@@ -143,7 +143,7 @@ class TestMemeAdminCoreLogic(unittest.TestCase):
         self.assertEqual(len(args), 1)
 
     def test_update_tags_parse_args_valid(self):
-        parts = "/修改标签 1 猫,狗".split(maxsplit=2)
+        parts = ["/修改标签", "1", "猫,狗"]
         self.assertEqual(len(parts), 3)
         meme_id = int(parts[1])
         tag_str = parts[2]
@@ -153,16 +153,16 @@ class TestMemeAdminCoreLogic(unittest.TestCase):
         self.assertEqual(new_tags, ["猫", "狗"])
 
     def test_update_tags_parse_args_invalid(self):
-        parts = "/修改标签 1".split(maxsplit=2)
+        parts = ["/修改标签", "1"]
         self.assertEqual(len(parts), 2)
 
     def test_delete_meme_parse_id(self):
-        parts = "/删除表情 5".split(maxsplit=1)
+        parts = ["/删除表情", "5"]
         self.assertEqual(len(parts), 2)
         self.assertEqual(int(parts[1]), 5)
 
     def test_delete_meme_missing_id(self):
-        parts = "/删除表情".split(maxsplit=1)
+        parts = ["/删除表情"]
         self.assertEqual(len(parts), 1)
 
     def test_add_meme_parse_tags(self):
@@ -220,7 +220,7 @@ class TestHandleSendMeme(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         from base.events import MessageEvent
-        from base.message import IncomingMessage, IncomingSegment
+        from base.message import IncomingMessage
 
         self.event = MessageEvent(
             message_id=1,

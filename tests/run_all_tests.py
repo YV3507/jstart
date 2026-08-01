@@ -9,8 +9,8 @@
 """
 
 import os
-import sys
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -91,9 +91,8 @@ def main():
             if not succ:
                 print(f"   - {name}")
         return 1
-    else:
-        print(f"\n{GREEN}🎉 所有测试均通过！{RESET}")
-        return 0
+    print(f"\n{GREEN}🎉 所有测试均通过！{RESET}")
+    return 0
 
 if __name__ == "__main__":
     sys.exit(main())

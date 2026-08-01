@@ -4,12 +4,12 @@
 人格文件生成与实体提取测试
 """
 
-import sys
-import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open, call
-from pathlib import Path
 import json
+import sys
 import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:

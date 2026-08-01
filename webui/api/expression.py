@@ -10,19 +10,20 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from utils.infra.logger import logger
 from utils.text.meme_utils import (
-    get_emoji_map,
-    set_emoji_mapping,
     delete_emoji_mapping,
-    get_mface_map,
+    delete_face_mapping,
+    delete_mface_mapping,
+    get_emoji_map,
     get_face_id_map,
     get_face_preview_url,
-    set_mface_mapping,
-    delete_mface_mapping,
+    get_mface_map,
+    set_emoji_mapping,
     set_face_mapping,
-    delete_face_mapping,
+    set_mface_mapping,
 )
-from utils.infra.logger import logger
+
 from .auth import verify_admin
 
 router = APIRouter()

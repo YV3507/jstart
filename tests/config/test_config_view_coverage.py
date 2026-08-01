@@ -8,23 +8,34 @@
 container_host_home_map 的 Bug 再次发生。
 """
 
-import sys
 import re
+import sys
 import unittest
 from pathlib import Path
-from typing import Dict, List, Set, Type
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from base.config_views.system_configs import (
-    EntryConfig, HandlerConfig, MessageContextConfig, ContextManagerConfig,
-    ContextConfig, SecurityScanConfig, NetworkConfig, ToolConfig, WebUIConfig,
-)
 from base.config_views.service_configs import (
-    LLMServiceConfig, MemoryServiceConfig, OCRServiceConfig, AuditServiceConfig,
-    ImageCaptionServiceConfig, AgentServiceConfig,
+    AgentServiceConfig,
+    AuditServiceConfig,
+    ImageCaptionServiceConfig,
+    LLMServiceConfig,
+    MemoryServiceConfig,
+    OCRServiceConfig,
+)
+from base.config_views.system_configs import (
+    ContextConfig,
+    ContextManagerConfig,
+    EntryConfig,
+    HandlerConfig,
+    MessageContextConfig,
+    NetworkConfig,
+    SecurityScanConfig,
+    SkillConfig,
+    ToolConfig,
+    WebUIConfig,
 )
 
 # =============================================================================
@@ -32,7 +43,7 @@ from base.config_views.service_configs import (
 # 每个条目：ConfigView 类 → 该 ConfigView 的客户端模块文件列表（相对项目根）
 # =============================================================================
 
-CONFIG_VIEW_CLIENTS: Dict[Type, List[Path]] = {
+CONFIG_VIEW_CLIENTS: dict[type, list[Path]] = {
     NetworkConfig: [
         Path("utils/text/meme_utils.py"),
         Path("utils/media/media.py"),
@@ -45,6 +56,9 @@ CONFIG_VIEW_CLIENTS: Dict[Type, List[Path]] = {
         Path("core/tools/web_search.py"),
         Path("core/tools/search_memory.py"),
         Path("core/services/agent.py"),
+    ],
+    SkillConfig: [
+        Path("core/tools/skill_execution.py"),
     ],
     LLMServiceConfig: [
         Path("core/services/llm.py"),
@@ -104,37 +118,37 @@ CONFIG_VIEW_CLIENTS: Dict[Type, List[Path]] = {
     ],
 }
 
-ALL_CONFIG_VIEWS: List[Type] = list(CONFIG_VIEW_CLIENTS.keys())
+ALL_CONFIG_VIEWS: list[type] = list(CONFIG_VIEW_CLIENTS.keys())
 
 
-def get_declared_fields(config_view_cls: Type) -> Set[str]:
+def get_declared_fields(config_view_cls: type) -> set[str]:
     """获取 ConfigView 通过 _FIELD_NAMES 声明的所有字段名"""
     if config_view_cls._FIELD_NAMES is None:  # type: ignore[attr-defined]
         return set()
     return set(config_view_cls._FIELD_NAMES)
 
 
-def _find_get_cfg_vars(content: str) -> Set[str]:
+def _find_get_cfg_vars(content: str) -> set[str]:
     """找出所有从 _get_cfg() 或 self._get_cfg() 赋值的变量名"""
     vars_set = set()
     # 匹配: xxx = _get_cfg() 或 xxx = self._get_cfg()
     for m in re.finditer(
-        r'(?:^|\n)\s*(\w+)\s*=\s*(?:self\.)?_get_cfg\(\)',
+        r"(?:^|\n)\s*(\w+)\s*=\s*(?:self\.)?_get_cfg\(\)",
         content,
     ):
         vars_set.add(m.group(1))
     return vars_set
 
 
-def _extract_direct_fields(content: str) -> Set[str]:
+def _extract_direct_fields(content: str) -> set[str]:
     """从 _get_cfg().xxx 和 self._get_cfg().xxx 模式中提取字段名"""
     fields = set()
-    for m in re.finditer(r'(?:self\.)?_get_cfg\(\)\.(\w+)', content):
+    for m in re.finditer(r"(?:self\.)?_get_cfg\(\)\.(\w+)", content):
         fields.add(m.group(1))
     return fields
 
 
-def _extract_indirect_fields(content: str, var_names: Set[str]) -> Set[str]:
+def _extract_indirect_fields(content: str, var_names: set[str]) -> set[str]:
     """
     从间接模式中提取字段名。
     对于每个 var_name，找到所有 var_name.xxx 的访问（排除方法调用如 var_name.xxx()）。
@@ -142,12 +156,12 @@ def _extract_indirect_fields(content: str, var_names: Set[str]) -> Set[str]:
     """
     fields = set()
     for var_name in var_names:
-        for m in re.finditer(rf'(?<!from )\b{re.escape(var_name)}\.(\w+)\b(?!\s*\()', content):
+        for m in re.finditer(rf"(?<!from )\b{re.escape(var_name)}\.(\w+)\b(?!\s*\()", content):
             fields.add(m.group(1))
     return fields
 
 
-def get_accessed_fields(filepath: Path) -> Set[str]:
+def get_accessed_fields(filepath: Path) -> set[str]:
     """
     扫描模块文件，找出所有通过 _get_cfg() 的字段访问。
     包括：_get_cfg().xxx, self._get_cfg().xxx, cfg.xxx（cfg = _get_cfg()）
@@ -167,7 +181,7 @@ def get_accessed_fields(filepath: Path) -> Set[str]:
     return direct_fields | indirect_fields
 
 
-def get_all_settings_fields() -> Set[str]:
+def get_all_settings_fields() -> set[str]:
     """获取全局 Settings 的所有字段名"""
     from config.config_loader import Settings
     return set(Settings.model_fields.keys())
@@ -189,14 +203,14 @@ class TestConfigViewFieldCoverage(unittest.TestCase):
         关联 ConfigView 中声明即视为合法。
         """
         # 构建 file → [config_view_cls, ...] 的反向映射
-        file_to_views: Dict[Path, List[Type]] = {}
+        file_to_views: dict[Path, list[type]] = {}
         for config_view_cls, client_modules in CONFIG_VIEW_CLIENTS.items():
             for module_rel in client_modules:
                 if module_rel not in file_to_views:
                     file_to_views[module_rel] = []
                 file_to_views[module_rel].append(config_view_cls)
 
-        errors: List[str] = []
+        errors: list[str] = []
         for module_rel, config_view_classes in file_to_views.items():
             filepath = PROJECT_ROOT / module_rel
             if not filepath.exists():
@@ -208,7 +222,7 @@ class TestConfigViewFieldCoverage(unittest.TestCase):
                 continue
 
             # 该文件关联的所有 ConfigView 的字段并集
-            all_declared: Set[str] = set()
+            all_declared: set[str] = set()
             for cv_cls in config_view_classes:
                 all_declared |= get_declared_fields(cv_cls)
 
@@ -233,7 +247,7 @@ class TestConfigViewFieldsInSettings(unittest.TestCase):
     def test_all_configview_fields_exist_in_settings(self):
         """每个 ConfigView 字段必须在 Settings.model_fields 中存在。"""
         settings_fields = get_all_settings_fields()
-        errors: List[str] = []
+        errors: list[str] = []
 
         for config_view_cls in ALL_CONFIG_VIEWS:
             view_name = config_view_cls.__name__
@@ -285,16 +299,16 @@ class TestAllGetCfgModulesCovered(unittest.TestCase):
     def test_all_get_cfg_modules_listed(self):
         """确保不存在未被测试覆盖的 _get_cfg() 定义模块。"""
         # 收集所有已覆盖的模块路径
-        covered_modules: Set[Path] = set()
+        covered_modules: set[Path] = set()
         for modules in CONFIG_VIEW_CLIENTS.values():
             covered_modules.update(modules)
 
         # 扫描整个项目查找 _get_cfg() 定义
         pattern = re.compile(
-            r'^def _get_cfg\(\)',
+            r"^def _get_cfg\(\)",
             re.MULTILINE,
         )
-        unlisted: List[Path] = []
+        unlisted: list[Path] = []
         src_dirs = [
             PROJECT_ROOT / "config",
             PROJECT_ROOT / "core",
@@ -319,7 +333,7 @@ class TestAllGetCfgModulesCovered(unittest.TestCase):
 
         if unlisted:
             self.fail(
-                f"以下模块定义了 _get_cfg() 但未在 CONFIG_VIEW_CLIENTS 中覆盖:\n"
+                "以下模块定义了 _get_cfg() 但未在 CONFIG_VIEW_CLIENTS 中覆盖:\n"
                 + "\n".join(f"  - {p}" for p in sorted(unlisted))
             )
 

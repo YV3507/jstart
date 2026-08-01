@@ -11,17 +11,16 @@
 注意：需要 ChromaDB 服务（localhost:8000）正在运行。
 """
 
-import json
-import sys
-import os
 import argparse
+import json
+import os
+import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config_view import EntryConfig
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
-from utils.infra.logger import logger
 
 
 def export_memory(output_file: str = "memory_export.jsonl", dry_run: bool = False) -> None:
@@ -95,8 +94,7 @@ def export_memory(output_file: str = "memory_export.jsonl", dry_run: bool = Fals
         return
 
     with open(output_file, "w", encoding="utf-8") as f:
-        for line in output_lines:
-            f.write(line + "\n")
+        f.writelines(line + "\n" for line in output_lines)
 
     abs_path = os.path.abspath(output_file)
     print(f"成功导出到 {abs_path}")

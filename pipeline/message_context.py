@@ -42,35 +42,52 @@ MessageContext 保留为轻量编排器，负责：
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import (
-    Tuple, Optional, List, Dict, Any,
-    Callable, Awaitable, TYPE_CHECKING,
+    TYPE_CHECKING,
+    Any,
 )
 
 from base.service_registry import Services
 from core.config_view import MessageContextConfig
-from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq
-from utils.infra.metrics import jstart_pipeline_duration_seconds
-from utils.throttle import is_rate_limited, wait_for_capacity
-from pipeline.parser import get_enhanced_user_message
 from pipeline.message_context_data import MessageContextData
 from pipeline.message_sender import MessageSender
+from pipeline.parser import get_enhanced_user_message
+from pipeline.steps import (
+    audit_input as _audit_input,
+)
+from pipeline.steps import (
+    audit_output as _audit_output,
+)
+from pipeline.steps import (
+    build_final_text as _build_final_text,
+)
 from pipeline.steps import (
     check_permission as _check_permission,
+)
+from pipeline.steps import (
     extract_images as _extract_images,
-    process_images as _process_images,
-    build_final_text as _build_final_text,
-    audit_input as _audit_input,
-    audit_output as _audit_output,
-    route as _route,
-    store_memories as _store_memories,
+)
+from pipeline.steps import (
     generate_reply as _generate_reply,
 )
+from pipeline.steps import (
+    process_images as _process_images,
+)
+from pipeline.steps import (
+    route as _route,
+)
+from pipeline.steps import (
+    store_memories as _store_memories,
+)
+from utils.infra.logger import logger
+from utils.infra.metrics import jstart_pipeline_duration_seconds
+from utils.text.text_utils import mask_qq
+from utils.throttle import is_rate_limited, wait_for_capacity
 
 if TYPE_CHECKING:
-    from base.events import MessageEvent as BaseMessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent as BaseMessageEvent
     from base.interfaces import MemoryService
 
 
@@ -125,17 +142,17 @@ class MessageContext:
     _meme_service: Any
     _image_caption_service: Any
     _is_rate_limited: bool
-    _cleanup_tasks: List[Callable[[], Awaitable[None]]]
-    _enhance_task: Optional[asyncio.Task]
+    _cleanup_tasks: list[Callable[[], Awaitable[None]]]
+    _enhance_task: asyncio.Task | None
 
     @classmethod
     def from_base(
         cls,
         event: "BaseMessageEvent",
         bot: "BotProtocol",
-        cfg: Optional[MessageContextConfig] = None,
-        original_event: Optional[Any] = None,
-        original_bot: Optional[Any] = None,
+        cfg: MessageContextConfig | None = None,
+        original_event: Any | None = None,
+        original_bot: Any | None = None,
     ) -> "MessageContext":
         """从协议无关的抽象事件和 Bot 适配器构造上下文。
 
@@ -162,11 +179,11 @@ class MessageContext:
 
     # ── 数据属性委托 ──────────────────────────────────────────────
     @property
-    def base_event(self) -> Optional["BaseMessageEvent"]:
+    def base_event(self) -> "BaseMessageEvent | None":
         return self.data.base_event
 
     @property
-    def base_bot(self) -> Optional["BotProtocol"]:
+    def base_bot(self) -> "BotProtocol | None":
         return self.data.bot_adapter
 
     @property
@@ -308,7 +325,7 @@ class MessageContext:
         注意：无论任务是否已完成，均将 _enhance_task 置为 None，
         使状态机状态更清晰可预测。
         """
-        task = getattr(self, '_enhance_task', None)
+        task = getattr(self, "_enhance_task", None)
         if task is not None and not task.done():
             task.cancel()
         self._enhance_task = None
@@ -353,7 +370,8 @@ class MessageContext:
     # ── 步骤 1：初始化上下文 ──────────────────────────────────────
     async def initialize(self) -> bool:
         """初始化上下文：获取 Bot 昵称 + 解析引用/转发消息。"""
-        assert self.base_bot is not None
+        if self.base_bot is None:
+            raise RuntimeError("MessageContext.base_bot is None — cannot initialize")
         try:
             info = await self.base_bot.get_self_info()
             self.bot_nickname = info.nickname or "小叽"
@@ -434,7 +452,7 @@ class MessageContext:
         return await _timed_step("audit_input", _audit_input(self))
 
     # ── 步骤 8：自适应路由 ────────────────────────────────────────
-    async def route(self, send_func=None) -> Tuple[int, str, bool]:
+    async def route(self, send_func=None) -> tuple[int, str, bool]:
         return await _timed_step("route", _route(self, send_func))
 
     # ── 步骤 9：生成回复 ──────────────────────────────────────────
@@ -444,7 +462,7 @@ class MessageContext:
     # 由 handler 通过 commit_agent_history() 以 append 方式提交，确保并发安全。
     async def generate_reply(
         self, use_agent: bool, complexity: int, effort: str, send_func=None,
-    ) -> Tuple[str, Optional[List[Dict[str, Any]]]]:
+    ) -> tuple[str, list[dict[str, Any]] | None]:
         return await _timed_step("generate_reply", _generate_reply(self, use_agent, complexity, effort, send_func))
 
     # ── 步骤 10：输出审核 ─────────────────────────────────────────
@@ -458,8 +476,10 @@ class MessageContext:
         await _timed_step("store_memories", _store_memories(self, memory_reply))
 
     # ── 步骤 12：发送回复 ─────────────────────────────────────────
-    async def send_reply(self, reply: str, send_func, current_active: int = 1) -> None:
-        assert self.base_bot is not None
+    async def send_reply(self, reply: str, send_func, current_active: int = 1) -> bool:
+        """发送回复，返回是否成功送达（False 表示重试后仍失败，用户未收到回复）。"""
+        if self.base_bot is None:
+            raise RuntimeError("MessageContext.base_bot is None — cannot send reply")
         start = _time.monotonic()
         try:
             sender = MessageSender.from_base(
@@ -469,7 +489,7 @@ class MessageContext:
                 bot_adapter=self.base_bot,
                 message_id=self.message_id,
             )
-            await sender.send_reply(reply, send_func, current_active, self.meme_service)
+            return await sender.send_reply(reply, send_func, current_active, self.meme_service)
         finally:
             elapsed = _time.monotonic() - start
             jstart_pipeline_duration_seconds.labels(step="send_reply").observe(elapsed)

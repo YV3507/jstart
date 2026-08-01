@@ -13,13 +13,12 @@
     hidden      = 不可读不可写 — 安全/内部字段，完全不暴露
 """
 
-from typing import Set, Dict
 
 # =============================================================================
 # 字段可见性（唯一真实来源）
 # =============================================================================
 
-FIELD_VISIBILITY: Dict[str, str] = {
+FIELD_VISIBILITY: dict[str, str] = {
     # --- read_only: 需重启生效 ---
     "host": "read_only",
     "port": "read_only",
@@ -41,6 +40,9 @@ FIELD_VISIBILITY: Dict[str, str] = {
     # --- read_only: 微信桥接（需重启） ---
     "wechat_enable": "read_only",
     "wechat_fake_qq_base": "read_only",
+    # --- read_only: Skills 沙箱（注册表/Worker 池启动后固定，需重启） ---
+    "skill_dir": "read_only",
+    "skill_max_workers": "read_only",
     # --- write_only: API Key 类 ---
     "llm_api_key": "write_only",
     "dashscope_api_key": "write_only",
@@ -67,10 +69,10 @@ FIELD_VISIBILITY: Dict[str, str] = {
 # 从 FIELD_VISIBILITY 推导的四类集合
 # =============================================================================
 
-READ_WRITE_FIELDS: Set[str] = set()
-WRITE_ONLY_FIELDS: Set[str] = set()
-READ_ONLY_FIELDS: Set[str] = set()
-HIDDEN_FIELDS: Set[str] = set()
+READ_WRITE_FIELDS: set[str] = set()
+WRITE_ONLY_FIELDS: set[str] = set()
+READ_ONLY_FIELDS: set[str] = set()
+HIDDEN_FIELDS: set[str] = set()
 
 
 def _derive_all_from_visibility() -> None:
@@ -105,12 +107,13 @@ def _derive_all_from_visibility() -> None:
 # 需要重启才生效的字段（与可见性正交的概念，仅用于热重载差异提示）
 # =============================================================================
 
-RESTART_REQUIRED_FIELDS: Set[str] = {
+RESTART_REQUIRED_FIELDS: set[str] = {
     "host", "port", "log_level", "log_format", "command_start",
     "webui_enabled", "webui_mount_path", "webui_enable_docs",
     "webui_cors_origins",
     "wechat_enable",
     "wechat_fake_qq_base",
+    "skill_dir", "skill_max_workers",
 }
 
 # =============================================================================
@@ -118,7 +121,7 @@ RESTART_REQUIRED_FIELDS: Set[str] = {
 # =============================================================================
 
 # 所有可写字段的便捷别名（sync 后 = READ_WRITE_FIELDS ∪ WRITE_ONLY_FIELDS）
-WRITABLE_FIELDS: Set[str] = set()
+WRITABLE_FIELDS: set[str] = set()
 
 
 def sync_webui_editable_fields() -> None:
@@ -436,6 +439,8 @@ _FIELD_LABEL_OVERRIDES = {
     "enable_oni_rag_search": "缺氧RAG知识库工具",
     "enable_get_system_time": "系统时间工具",
     "enable_fetch_url": "URL获取工具",
+    "enable_get_group_msg_history": "群聊历史消息工具",
+    "enable_get_friend_msg_history": "好友历史消息工具",
     "web_search_api_type": "搜索引擎类型",
     "aliyun_iqs_api_key": "阿里云 IQS API Key",
     "aliyun_iqs_endpoint": "IQS服务端点",
@@ -451,6 +456,13 @@ _FIELD_LABEL_OVERRIDES = {
     "tavily_include_domains": "Tavily 域名白名单",
     "tavily_exclude_domains": "Tavily 域名黑名单",
     "tavily_search_country": "Tavily 搜索地区",
+    # ===== Skills 沙箱 =====
+    "enable_skill_execution": "Skill 执行工具",
+    "skill_enabled": "Skills 沙箱执行",
+    "skill_dir": "Skill 目录",
+    "skill_max_workers": "Worker 进程数",
+    "skill_worker_timeout": "Skill 执行超时(秒)",
+    "skill_worker_memory_mb": "Worker 内存限制(MB)",
     # ===== 图像描述 =====
     "image_caption_provider": "图像描述提供商",
     "aliyun_image_caption_app_id": "阿里云图像描述 App ID",
@@ -767,7 +779,16 @@ CONFIG_SECTIONS = [
                         "enable_query_oni_wiki",
                         "enable_oni_rag_search",
                         "enable_get_system_time",
-                        "enable_fetch_url"]},
+                        "enable_fetch_url",
+                        "enable_skill_execution",
+                        "enable_get_group_msg_history",
+                        "enable_get_friend_msg_history"]},
+            {"key": "skills_sandbox", "label": "Skills 沙箱执行",
+             "fields": ["skill_enabled",
+                        "skill_worker_timeout",
+                        "skill_worker_memory_mb",
+                        "skill_max_workers",
+                        "skill_dir"]},
         ]
     },
     {
@@ -808,7 +829,7 @@ CONFIG_SECTIONS = [
 # 类型转换分类（config_loader 中使用）
 # =============================================================================
 
-NUMERIC_LIST_FIELDS: Set[str] = {
+NUMERIC_LIST_FIELDS: set[str] = {
     "admin_ids",
     "allowed_group_ids",
     "allowed_friend_ids",
@@ -816,7 +837,7 @@ NUMERIC_LIST_FIELDS: Set[str] = {
     "blacklist_user_ids",
 }
 
-INT_FIELDS: Set[str] = {
+INT_FIELDS: set[str] = {
     "port", "llm_timeout", "llm_http_max_connections",
     "llm_http_max_keepalive_connections", "forward_threshold", "message_dedup_ttl", "message_dedup_maxsize", "reply_max_depth",
     "message_aggregation_max_segments",
@@ -853,7 +874,6 @@ INT_FIELDS: Set[str] = {
     "ratelimit_window", "ratelimit_max_requests",
     "meme_list_page_size", "image_download_concurrency",
     "dashscope_embedding_dimensions",
-    "llm_http_max_keepalive_connections",
     "ocr_concurrency",
     "wechat_rate_limit",
     "wechat_heartbeat_interval",
@@ -861,6 +881,7 @@ INT_FIELDS: Set[str] = {
     "warm_cache_chars_threshold",
     "cache_hit_streak_limit",
     "agent_history_max_msgs",
+    "skill_max_workers", "skill_worker_timeout", "skill_worker_memory_mb",
     "auto_blacklist_threshold",
     # Effort 级别系统
     "effort_low_max_tokens", "effort_low_memory_top_k",
@@ -869,7 +890,7 @@ INT_FIELDS: Set[str] = {
     "effort_adjust_cooldown",
 }
 
-FLOAT_FIELDS: Set[str] = {
+FLOAT_FIELDS: set[str] = {
     "routing_temperature",
     "short_term_memory_summary_temperature",
     "message_aggregation_timeout",
@@ -881,6 +902,7 @@ FLOAT_FIELDS: Set[str] = {
     "memory_rank_role_bonus",
     "llm_http_keepalive_expiry",
     "cache_hit_rate_threshold",
+    "hot_migration_score_threshold",
     # Effort 级别系统
     "effort_low_temperature",
     "effort_medium_temperature",

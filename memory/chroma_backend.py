@@ -9,24 +9,24 @@ ChromaDB 向量检索后端
 通过 core/services/memory.py 的 MemoryService 门面统一切换。
 """
 
+import asyncio
+import math
 import os
 import time
-import math
-import asyncio
-from typing import List, Dict, Any, Optional
+from typing import Any
 
-import httpx
 import chromadb
+import httpx
 from cachetools import TTLCache
 from openai import OpenAI
 
 from core.config_view import ChromaMemoryConfig
 from memory.base import MemoryBackend
 from utils.infra.cache_registry import register_cache_cleaner
-from utils.infra.logger import logger
-from utils.throttle import common_retry_with_5xx
 from utils.infra.circuit_breaker import CircuitBreaker, register_cb
 from utils.infra.errors import CircuitBreakerOpenError
+from utils.infra.logger import logger
+from utils.throttle import common_retry_with_5xx
 
 _embedding_cache = None
 
@@ -51,7 +51,10 @@ register_cache_cleaner(_clear_embedding_cache)
 
 class ChromaMemoryBackend(MemoryBackend):
     _config_cls = ChromaMemoryConfig
-    _summary_task = None
+
+    # 注：ChromaDB 后端不支持记忆摘要/备份后台循环
+    #（_memory_summary_loop 等仅存在于 FileMaintenanceMixin，未混入本类），
+    #  记忆摘要功能仅 FileMemoryBackend 提供，此处不再尝试启动不存在的任务。
 
     def __init__(self, db_path: str = "", cfg = None):
         super().__init__(cfg)
@@ -129,26 +132,21 @@ class ChromaMemoryBackend(MemoryBackend):
             timeout=30
         )
         logger.info(f"ChromaDB 后端初始化完成，向量模型：{cfg.dashscope_embedding_model}")
-        if cfg.enable_long_term_memory and cfg.memory_summary_enable and ChromaMemoryBackend._summary_task is None:
-            loop = asyncio.get_event_loop()
-            if hasattr(self, '_memory_summary_loop'):
-                ChromaMemoryBackend._summary_task = loop.create_task(self._memory_summary_loop())  # type: ignore[arg-type]
-                logger.info("ChromaDB 记忆摘要任务已启动")
 
     async def close(self):
         if not self._initialized:
             return
-        if ChromaMemoryBackend._summary_task and not ChromaMemoryBackend._summary_task.done():
-            ChromaMemoryBackend._summary_task.cancel()
+        if self._embedding_client is not None:
             try:
-                await ChromaMemoryBackend._summary_task
-            except asyncio.CancelledError:
+                # OpenAI 客户端底层持有 httpx 连接池，热重载反复创建/关闭
+                # 后端若不关闭会累积连接
+                self._embedding_client.close()
+            except Exception:
                 pass
-            ChromaMemoryBackend._summary_task = None
-            logger.info("ChromaDB 记忆摘要任务已停止")
-        if hasattr(self, '_client') and self._client:
+            self._embedding_client = None
+        if hasattr(self, "_client") and self._client:
             try:
-                if hasattr(self._client, 'close'):
+                if hasattr(self._client, "close"):
                     self._client.close()  # type: ignore[union-attr]
             except Exception:
                 pass
@@ -169,13 +167,13 @@ class ChromaMemoryBackend(MemoryBackend):
             await self._ensure_initialized()
             if self._client is None:
                 return False
-            self._client.heartbeat()
+            await asyncio.to_thread(self._client.heartbeat)
             return True
         except Exception:
             return False
 
     @common_retry_with_5xx
-    async def _get_embedding(self, text: str) -> List[float]:
+    async def _get_embedding(self, text: str) -> list[float]:
         cached = self._embedding_cache.get(text)
         if cached is not None:
             return cached
@@ -196,7 +194,9 @@ class ChromaMemoryBackend(MemoryBackend):
                 resp = await client.post(url, json=payload, headers=headers)
                 if resp.status_code != 200:
                     logger.error(f"嵌入 API 错误: {resp.status_code} - {resp.text[:200]}")
-                    raise Exception(f"嵌入失败: HTTP {resp.status_code}")
+                    # 5xx 抛 HTTPStatusError，由 @common_retry_with_5xx 自动重试；
+                    # 4xx 等终态错误同样抛出（熔断器记录失败）
+                    resp.raise_for_status()
                 result = resp.json()
                 return result["data"][0]["embedding"]
 
@@ -209,9 +209,10 @@ class ChromaMemoryBackend(MemoryBackend):
         self._embedding_cache[text] = embedding
         return embedding
 
-    async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+    async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         if not content or not content.strip():
             return
         try:
@@ -220,7 +221,7 @@ class ChromaMemoryBackend(MemoryBackend):
             meta = {
                 "conversation_id": conversation_id,
                 "role": role,
-                "type": role if role in ('user', 'assistant') else 'summary',
+                "type": role if role in ("user", "assistant") else "summary",
                 "timestamp": time.time(),
                 "importance": 0,
                 "access_count": 0,
@@ -228,12 +229,13 @@ class ChromaMemoryBackend(MemoryBackend):
                 "content_preview": content[:40] + "..." if len(content) > 40 else content
             }
             if metadata:
-                for key in ['user_id', 'user_name']:
+                for key in ["user_id", "user_name"]:
                     if key in metadata:
                         meta[key] = metadata[key]
 
             async def _add_to_collection():
-                assert self._collection is not None
+                if self._collection is None:
+                    raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
                 self._collection.add(
                     embeddings=[embedding],
                     documents=[content],
@@ -249,25 +251,33 @@ class ChromaMemoryBackend(MemoryBackend):
         except Exception as e:
             logger.error(f"添加记忆失败: {e}")
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None, sort_mode: str = "balanced") -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None, sort_mode: str = "balanced") -> list[str]:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         if not query or not query.strip():
             return []
         try:
             cfg = self._get_cfg()
             query_emb = await self._get_embedding(query)
             now = time.time()
-            where_filters = [
-                {"conversation_id": conversation_id},
-                {"type": {"$ne": "summary"}},
+            # 显式标注元素为 Any：后续 insert 的 {"conversation_id": str}、
+            # append 的 {"type": str} 与首元素 {"timestamp": {...}} 类型不同，
+            # 缺标注时 pyright 推断为 dict[str, dict[str, float]] 导致误报
+            where_filters: list[dict[str, Any]] = [
                 {"timestamp": {"$lt": now - cfg.memory_search_recent_exclude_seconds}}
             ]
+            # "*" 表示跨会话全局搜索（与 FileMemoryBackend 的 is_global 语义一致），
+            # 否则按会话过滤。此前无条件加入 conversation_id 过滤，
+            # 导致 AI 缺失检测的 "*" 补充检索对 chromadb 后端永远返回空。
+            if conversation_id != "*":
+                where_filters.insert(0, {"conversation_id": conversation_id})
             if source_type:
                 where_filters.append({"type": source_type})
 
             async def _query_collection():
-                assert self._collection is not None
+                if self._collection is None:
+                    raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
                 return self._collection.query(
                     query_embeddings=[query_emb],
                     n_results=top_k * 2,
@@ -275,9 +285,9 @@ class ChromaMemoryBackend(MemoryBackend):
                 )
 
             results = await self._chromadb_guard("检索记忆", _query_collection)
-            documents = results['documents'][0]
-            metadatas = results['metadatas'][0]
-            distances = results['distances'][0]
+            documents = results["documents"][0]
+            metadatas = results["metadatas"][0]
+            distances = results["distances"][0]
 
             combined = []
             for doc, meta, dist in zip(documents, metadatas, distances):
@@ -287,11 +297,11 @@ class ChromaMemoryBackend(MemoryBackend):
                     combined.append((sim_score, doc))
                     continue
 
-                age_days = (now - meta.get('timestamp', now)) / 86400
+                age_days = (now - meta.get("timestamp", now)) / 86400
                 time_score = math.exp(-0.1 * age_days)
-                importance = meta.get('importance', 0)
-                access_count = meta.get('access_count', 0)
-                role_bonus = cfg.memory_rank_role_bonus if meta.get('role') == 'assistant' else 0.0
+                importance = meta.get("importance", 0)
+                access_count = meta.get("access_count", 0)
+                role_bonus = cfg.memory_rank_role_bonus if meta.get("role") == "assistant" else 0.0
 
                 time_weight = cfg.memory_rank_weight_time
                 importance_weight = cfg.memory_rank_weight_importance
@@ -321,30 +331,30 @@ class ChromaMemoryBackend(MemoryBackend):
             logger.error(f"ChromaDB 检索失败: {e}")
             return []
 
-    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
         cfg = self._get_cfg()
         if not cfg.enable_long_term_memory:
             return []
         if effort == "low":
             top_k = cfg.effort_low_memory_top_k
             return await self.search(conversation_id, query, top_k)
-        elif effort == "medium":
+        if effort == "medium":
             top_k = cfg.effort_medium_memory_top_k
             return await self.search(conversation_id, query, top_k)
-        else:
-            top_k = cfg.effort_high_memory_top_k
-            if cfg.rag_enable_multi_recall:
-                all_docs = set()
-                sort_modes = ["time", "importance", "relevance"]
-                for sort_mode in sort_modes:
-                    docs = await self.search(conversation_id, query, top_k, sort_mode=sort_mode)
-                    all_docs.update(docs)
-                return list(all_docs)
-            return await self.search(conversation_id, query, top_k)
+        top_k = cfg.effort_high_memory_top_k
+        if cfg.rag_enable_multi_recall:
+            all_docs = set()
+            sort_modes = ["time", "importance", "relevance"]
+            for sort_mode in sort_modes:
+                docs = await self.search(conversation_id, query, top_k, sort_mode=sort_mode)
+                all_docs.update(docs)
+            return list(all_docs)
+        return await self.search(conversation_id, query, top_k)
 
     async def get_stats(self) -> dict:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
             count = self._collection.count()
             return {
@@ -359,7 +369,8 @@ class ChromaMemoryBackend(MemoryBackend):
 
     async def get_conversation_ids(self):
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
             all_data = self._collection.get(include=["metadatas"]) or {}
             conv_map = {}
@@ -369,16 +380,16 @@ class ChromaMemoryBackend(MemoryBackend):
                 if cid not in conv_map:
                     conv_map[cid] = {"conversation_id": cid, "count": 0, "latest_ts": 0}
                 conv_map[cid]["count"] += 1
-                if ts > conv_map[cid]["latest_ts"]:
-                    conv_map[cid]["latest_ts"] = ts
+                conv_map[cid]["latest_ts"] = max(conv_map[cid]["latest_ts"], ts)
             return sorted(conv_map.values(), key=lambda x: x["latest_ts"], reverse=True)
         except Exception as e:
             logger.error(f"ChromaDB 获取会话列表失败: {e}")
             return []
 
-    async def list_memories(self, conversation_id: Optional[str] = None, page: int = 1, page_size: int = 20, keyword: Optional[str] = None, role: Optional[str] = None, sort_order: str = "desc") -> dict:
+    async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
             where_clause = {}
             if conversation_id:
@@ -386,7 +397,7 @@ class ChromaMemoryBackend(MemoryBackend):
             if role:
                 where_clause["role"] = role
             all_data = self._collection.get(
-                where=where_clause if where_clause else None,
+                where=where_clause or None,
                 include=["documents", "metadatas"],
             ) or {}
             ids = all_data.get("ids", [])
@@ -423,7 +434,8 @@ class ChromaMemoryBackend(MemoryBackend):
 
     async def delete_memory(self, memory_id: str) -> bool:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
             self._collection.delete(ids=[memory_id])
             return True
@@ -433,17 +445,35 @@ class ChromaMemoryBackend(MemoryBackend):
 
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
-            self._collection.update(ids=[memory_id], documents=[new_content])
-            return True
+            # 内容变更后必须重新计算 embedding，否则旧向量与新内容不匹配，
+            # 导致后续语义检索相关性严重下降
+            embedding = await self._get_embedding(new_content)
+
+            async def _update_collection():
+                if self._collection is None:
+                    raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
+                self._collection.update(
+                    ids=[memory_id],
+                    documents=[new_content],
+                    embeddings=[embedding],
+                )
+                return True
+
+            return await self._chromadb_guard("更新记忆", _update_collection)
+        except CircuitBreakerOpenError:
+            logger.warning(f"[chromadb] 熔断器打开，跳过记忆更新，id={memory_id}")
+            return False
         except Exception as e:
             logger.error(f"ChromaDB 更新记忆失败 {memory_id}: {e}")
             return False
 
     async def count(self) -> int:
         await self._ensure_initialized()
-        assert self._collection is not None
+        if self._collection is None:
+            raise RuntimeError("ChromaDB collection not initialized — call _ensure_initialized() first")
         try:
             return self._collection.count()
         except Exception:
@@ -452,5 +482,5 @@ class ChromaMemoryBackend(MemoryBackend):
     async def get_personality_text(self, user_id: str = "") -> str:
         return ""
 
-    def export_all(self) -> List[Dict[str, Any]]:
+    def export_all(self) -> list[dict[str, Any]]:
         return []

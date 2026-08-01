@@ -5,23 +5,22 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from utils.parser.bwiki_api_parser import (
-    fetch_wikitext,
-    extract_title_from_wikitext,
     extract_description,
-    wikitext_to_plain_text,
+    extract_infobox_from_html,
+    extract_title_from_wikitext,
+    fetch_wikitext,
     parse_bwiki_page_by_api,
     parse_bwiki_page_from_url,
-    extract_infobox_from_html,
+    wikitext_to_plain_text,
 )
-
 
 SAMPLE_WIKITEXT = """{{Version|QLM3}}
 {{Resource infobox
@@ -95,7 +94,7 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         result = extract_infobox_from_html("")
         self.assertEqual(result, {})
 
-    @patch('utils.parser.bwiki_api_parser.httpx.AsyncClient')
+    @patch("utils.parser.bwiki_api_parser.httpx.AsyncClient")
     async def test_fetch_wikitext_success(self, mock_client_class):
         mock_client = AsyncMock()
         mock_response = MagicMock()
@@ -119,7 +118,7 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         assert isinstance(result, str)
         self.assertIn("钨", result)
 
-    @patch('utils.parser.bwiki_api_parser.httpx.AsyncClient')
+    @patch("utils.parser.bwiki_api_parser.httpx.AsyncClient")
     async def test_fetch_wikitext_page_not_found(self, mock_client_class):
         mock_client = AsyncMock()
         mock_response = MagicMock()
@@ -141,7 +140,7 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         result = await fetch_wikitext("不存在的页面")
         self.assertIsNone(result)
 
-    @patch('utils.parser.bwiki_api_parser.httpx.AsyncClient')
+    @patch("utils.parser.bwiki_api_parser.httpx.AsyncClient")
     async def test_fetch_wikitext_http_error(self, mock_client_class):
         mock_client = AsyncMock()
         mock_response = MagicMock()
@@ -154,8 +153,8 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(BWikiAPIError):
             await fetch_wikitext("钨")
 
-    @patch('utils.parser.bwiki_api_parser.fetch_wikitext')
-    @patch('utils.parser.bwiki_api_parser.fetch_page_html')
+    @patch("utils.parser.bwiki_api_parser.fetch_wikitext")
+    @patch("utils.parser.bwiki_api_parser.fetch_page_html")
     async def test_parse_bwiki_page_by_api(self, mock_fetch_html, mock_fetch_wikitext):
         mock_fetch_wikitext.return_value = SAMPLE_WIKITEXT
         mock_fetch_html.return_value = SAMPLE_HTML
@@ -164,15 +163,15 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.startswith("【钨】"))
         self.assertIn("钨", result)
 
-    @patch('utils.parser.bwiki_api_parser.fetch_wikitext')
+    @patch("utils.parser.bwiki_api_parser.fetch_wikitext")
     async def test_parse_bwiki_page_by_api_not_found(self, mock_fetch_wikitext):
         mock_fetch_wikitext.return_value = None
 
         result = await parse_bwiki_page_by_api("不存在的页面")
         self.assertIn("不存在", result)
 
-    @patch('utils.parser.bwiki_api_parser.fetch_wikitext')
-    @patch('utils.parser.bwiki_api_parser.fetch_page_html')
+    @patch("utils.parser.bwiki_api_parser.fetch_wikitext")
+    @patch("utils.parser.bwiki_api_parser.fetch_page_html")
     async def test_parse_bwiki_page_by_api_infobox_included(self, mock_fetch_html, mock_fetch_wikitext):
         mock_fetch_wikitext.return_value = SAMPLE_WIKITEXT
         mock_fetch_html.return_value = SAMPLE_HTML
@@ -181,7 +180,7 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         self.assertIn("名称", result)
         self.assertIn("钨", result)
 
-    @patch('utils.parser.bwiki_api_parser.parse_bwiki_page_by_api')
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
     async def test_parse_bwiki_page_from_url(self, mock_parse):
         mock_parse.return_value = "【钨】\n钨是一种精炼金属"
 
@@ -189,7 +188,7 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         result = await parse_bwiki_page_from_url(url)
         self.assertIn("钨", result)
 
-    @patch('utils.parser.bwiki_api_parser.parse_bwiki_page_by_api')
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
     async def test_parse_bwiki_page_from_url_with_query(self, mock_parse):
         mock_parse.return_value = "【钨】\n测试结果"
 

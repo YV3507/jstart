@@ -26,30 +26,47 @@ Agent 服务 — 工具调用循环与多步推理引擎。
 """
 
 from __future__ import annotations
-import json
-import asyncio
-from pathlib import Path  # noqa: F401 — 保留引自用测试 patch('core.services.agent.Path.cwd', ...)
-from typing import List, Dict, Any, Optional, Callable, Awaitable, Tuple
 
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import (
+    Path,  # noqa: F401 — 保留引自用测试 patch('core.services.agent.Path.cwd', ...)
+)
+from typing import Any
+
+import httpx
 from openai._exceptions import OpenAIError
 
-from core.config_view import AgentServiceConfig, ToolConfig
 from base.configurable import Configurable
 from base.service_registry import Services
-from core.tools import ToolRegistry, BaseTool, SearchMemoryTool, WebSearchTool, OniWikiTool, OniRagSearchTool, FetchUrlTool, SystemTimeTool, GetGroupMsgHistoryTool, GetFriendMsgHistoryTool
+from core.config_view import AgentServiceConfig, ToolConfig
+from core.tools import (
+    BaseTool,
+    FetchUrlTool,
+    GetFriendMsgHistoryTool,
+    GetGroupMsgHistoryTool,
+    OniRagSearchTool,
+    OniWikiTool,
+    SearchMemoryTool,
+    SystemTimeTool,
+    ToolRegistry,
+    WebSearchTool,
+)
 from core.tools.adjust_effort import AdjustEffortTool
+from core.tools.skill_execution import SkillExecutionTool
 from pipeline.steps.effort_utils import get_effort_config
-from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq
 from utils.infra.errors import RateLimitExceeded
+from utils.infra.logger import logger
 from utils.infra.token_counter import estimate_messages_tokens
-from utils.state.cache_usage import tracker as _cache_tracker
-from utils.state import compaction as _compaction
+from utils.text.text_utils import mask_qq
+
 from .agent_compaction import AgentCompactionMixin
 from .agent_hook_mixin import AgentHookMixin
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
-# 内置 8 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
+# 内置 9 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
 #   - enable_rtk: bool          — 是否启用 RTK 实时冗余裁剪（工具输出过长时自动压缩）
 #   - output_filter: callable   — RTK 裁剪函数，接受 str 返回 (str, saved_chars)
 #   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
@@ -74,19 +91,46 @@ _tool_registry.register(FetchUrlTool())
 _tool_registry.register(SystemTimeTool())
 _tool_registry.register(GetGroupMsgHistoryTool())
 _tool_registry.register(GetFriendMsgHistoryTool())
+_tool_registry.register(SkillExecutionTool())
+
+# ── fire-and-forget 后台任务追踪 ─────────────────────────────
+# 保持强引用防止任务被 GC 提前回收，完成时自动清理
+_bg_tasks: set[asyncio.Task] = set()
+
+
+def _track_bg_task(task: asyncio.Task) -> None:
+    """追踪后台任务并安全地消费结果/异常。
+
+    注意：对已取消的任务调用 t.exception() 会抛 CancelledError，
+    因此先检查 cancelled() 再取异常。
+    """
+    _bg_tasks.add(task)
+
+    def _consume(t: asyncio.Task) -> None:
+        _bg_tasks.discard(t)
+        if t.cancelled():
+            return
+        exc = t.exception()
+        if exc is not None:
+            logger.debug(f"后台任务异常: {exc}")
+
+    task.add_done_callback(_consume)
 
 
 class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
     """Agent 服务，提供工具调用循环"""
     _config_cls = AgentServiceConfig
 
-    def __init__(self, cfg: Optional[AgentServiceConfig] = None):
+    def __init__(self, cfg: AgentServiceConfig | None = None):
         super().__init__(cfg)
         self.tool_registry = _tool_registry
         # 上一轮的 prompt token 数（由 run 方法在每次 LLM 调用后更新）
+        # AgentService 是全局单例，多会话并发共享实例；水位追踪必须
+        # per-conversation 隔离，否则跨会话串扰导致水位误判。
         self.last_prompt_tokens: int = 0
+        self._prompt_tokens_by_cid: dict[str, int] = {}
 
-    def get_tools(self) -> List[Dict[str, Any]]:
+    def get_tools(self) -> list[dict[str, Any]]:
         """获取当前启用的工具列表（OpenAI 格式），已禁用的工具不返回"""
         cfg = ToolConfig.from_global()
         enable_map = {
@@ -96,6 +140,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "oni_rag_search":   cfg.enable_oni_rag_search,
             "fetch_url":        cfg.enable_fetch_url,
             "get_system_time":  cfg.enable_get_system_time,
+            "execute_skill":    cfg.enable_skill_execution,
+            "get_group_msg_history":  cfg.enable_get_group_msg_history,
+            "get_friend_msg_history": cfg.enable_get_friend_msg_history,
         }
         return [
             func for func in self.tool_registry.to_openai_functions()
@@ -122,15 +169,15 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             return f"工具 {tool_name} 执行超时，请稍后再试"
         except Exception as e:
             logger.error(f"工具 {tool_name} 执行失败: {e}")
-            return f"工具执行失败：{str(e)}"
+            return f"工具执行失败：{e!s}"
 
     async def run(
         self,
-        initial_messages: List[Dict[str, Any]],
+        initial_messages: list[dict[str, Any]],
         conversation_id: str,
-        send_func: Optional[Callable[[Any], Awaitable[None]]] = None,
-        max_iterations: Optional[int] = None,
-        timeout: Optional[int] = None,
+        send_func: Callable[[Any], Awaitable[None]] | None = None,
+        max_iterations: int | None = None,
+        timeout: int | None = None,
         initial_effort: str = "low",
     ) -> str:
         cfg = self._get_cfg()
@@ -159,7 +206,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 try:
                     await task
                 except asyncio.CancelledError:
-                    safe_cid = mask_qq(conversation_id.split('_')[-1]) if '_' in conversation_id else conversation_id
+                    safe_cid = mask_qq(conversation_id.rsplit("_", maxsplit=1)[-1]) if "_" in conversation_id else conversation_id
                     logger.warning(f"Agent 执行超时并已取消 (conversation_id={safe_cid})")
                 except Exception as e:
                     logger.error(f"Agent 取消过程中出现异常: {e}")
@@ -167,6 +214,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         except Exception as e:
             logger.error(f"Agent 执行异常: {e}", exc_info=True)
             return "Agent 处理失败，请稍后再试。"
+        finally:
+            # 会话结束清理 per-conversation 水位条目，防止 _prompt_tokens_by_cid 无限增长
+            self._prompt_tokens_by_cid.pop(conversation_id, None)
 
     # ── 核心运行循环 ──────────────────────────────────────────────
 
@@ -180,8 +230,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
         # ── Effort 自调节状态 ──
         effort = initial_effort
-        effort_cooldown = getattr(cfg, 'effort_adjust_cooldown', 3)
-        effort_max_level = getattr(cfg, 'effort_adjust_max_level', "high")
+        effort_cooldown = getattr(cfg, "effort_adjust_cooldown", 3)
+        effort_max_level = getattr(cfg, "effort_adjust_max_level", "high")
         last_effort_change_iteration = -effort_cooldown  # 首次调整总是允许
         effort_levels = ["low", "medium", "high"]
 
@@ -200,7 +250,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             )
 
             # 水位检测 + 自动压缩
-            level, score = self._calc_water_level(cfg)
+            level, score = self._calc_water_level(cfg, conversation_id)
             logger.debug(f"Agent 水位: {level} (score={score:.2%})")
 
             if level == self.WATER_LEVEL_RED:
@@ -208,15 +258,20 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 messages = await self._execute_compaction(
                     llm_service, messages, conversation_id, cfg
                 )
-                # 压缩后重置水位追踪
-                _compaction.reset_backoff()
-                self.last_prompt_tokens = 0
+                # backoff 计数由 _execute_compaction 内部按成败处理：
+                # 压缩成功时 reset_backoff 清零、失败时 record_failure 递增。
+                # 此处不再无条件重置，否则失败计数每次都被清零、保护失效。
+                self._reset_prompt_tokens(conversation_id)
             elif level == self.WATER_LEVEL_YELLOW:
                 excess = int((score - cfg.water_level_yellow_ratio) * cfg.context_window_size)
                 logger.info(f"水位黄色 ({score:.1%})，触发工具对回收")
                 messages = await self._recycle_tool_pairs_if_needed(
                     messages, conversation_id, excess
                 )
+
+            # MicroCompact: 水位绿/黄时清理过期工具结果（不阻塞 LLM 主路径）
+            if level in (self.WATER_LEVEL_GREEN, self.WATER_LEVEL_YELLOW):
+                messages = self._micro_compact(messages, conversation_id, cfg)
 
             # 防御性清理：确保消息序列中没有孤立的 tool 消息
             messages = self._sanitize_messages(messages)
@@ -227,7 +282,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 本地 token 估算
             local_estimation = estimate_messages_tokens(messages, cfg.llm_model)
             if local_estimation > 0:
-                self.last_prompt_tokens = local_estimation
+                self._set_prompt_tokens(conversation_id, local_estimation)
 
             # 插件钩子：LLM 调用前
             await self._trigger_before_llm(messages, plugin_ctx)
@@ -238,7 +293,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 "role": "system",
                 "content": f"[当前资源预算: effort={effort}] 你可以调用 _adjust_effort 工具调整下一轮的资源预算。"
             }
-            messages_with_effort = list(messages)  # 复制以防修改原始列表
+            messages_with_effort = _strip_internal_fields(messages)  # 剥离 _created_at，避免污染缓存键
             # 在第一条 system 消息之后、其他消息之前插入 effort 上下文
             insert_pos = 1 if messages_with_effort and messages_with_effort[0].get("role") == "system" else 0
             messages_with_effort.insert(insert_pos, effort_context_msg)
@@ -261,10 +316,14 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             except OpenAIError as e:
                 logger.error(f"Agent LLM 调用失败: {e}")
                 return "AI服务暂时不可用，请稍后再试。"
+            except httpx.HTTPError as e:
+                logger.error(f"Agent LLM 网络错误: {e}", exc_info=True)
+                return "AI服务网络异常，请稍后再试。"
 
             # 备选：API 返回后也更新（本地估算不可用时兜底）
-            if self.last_prompt_tokens == 0:
-                self.last_prompt_tokens = _cache_tracker.total_prompt_tokens
+            # 注意：不使用 _cache_tracker.total_prompt_tokens 作为后备，
+            # 因为是全局累加值，会导致水位检测假阳性。
+            # 兜底策略：保持 last_prompt_tokens 为 0，水位检测自动返回绿色。
 
             # 检查是否有工具调用请求
             if message.tool_calls:
@@ -275,6 +334,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 actual_calls = []
                 for tool_call in message.tool_calls:
                     if tool_call.function.name == "_adjust_effort":
+                        # 未实际调整（冷却期内 / 已是目标级别 / 非法级别降级 / 解析失败）：
+                        # 如实告知模型当前级别，避免谎报"已调整"误导后续决策。
+                        adjust_desc = f"未调整，当前仍为 {effort}"
                         try:
                             args = json.loads(tool_call.function.arguments)
                             new_level = args.get("level", "low")
@@ -299,14 +361,16 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                                     f"Agent 自主调整 effort: {old_level} → {effort} "
                                     f"(迭代#{iteration}, 原因: {reason})"
                                 )
-                        except (json.JSONDecodeError, Exception) as e:
+                                adjust_desc = f"已调整 {old_level} → {effort}"
+                        except Exception as e:
                             logger.warning(f"Agent 解析 _adjust_effort 参数失败: {e}，忽略本次调整")
 
                         # 添加 effort_adjust 工具结果到消息序列（对 AI 可见）
+                        # 内容必须以 "effort 已调整为:" 开头（状态性工具结果识别标记）
                         messages.append({
                             "tool_call_id": tool_call.id,
                             "role": "tool",
-                            "content": f"effort 已调整为: {effort} (当前迭代: #{iteration})"
+                            "content": f"effort 已调整为: {effort} ({adjust_desc}, 当前迭代: #{iteration})"
                         })
                         continue
                     actual_calls.append(tool_call)
@@ -317,7 +381,18 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                     total_result_chars = 0
                     for tool_call in actual_calls:
                         tool_name = tool_call.function.name
-                        arguments = json.loads(tool_call.function.arguments)
+                        try:
+                            arguments = json.loads(tool_call.function.arguments)
+                        except json.JSONDecodeError as e:
+                            # LLM 偶发产生非法 JSON：降级为该次工具调用的错误结果，
+                            # 让循环继续，而非整轮 Agent 对话失败
+                            logger.warning(f"Agent 工具参数 JSON 解析失败 ({tool_name}): {e}")
+                            tool_responses.append({
+                                "tool_call_id": tool_call.id,
+                                "role": "tool",
+                                "content": f"工具参数解析失败（非法 JSON），请修正后重试: {e}",
+                            })
+                            continue
                         logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
 
                         # 插件钩子：工具执行前
@@ -336,13 +411,16 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         tool_responses.append({
                             "tool_call_id": tool_call.id,
                             "role": "tool",
-                            "content": processed_result
+                            "content": processed_result,
+                            # 创建时间戳供 _micro_compact 按 CACHE_TTL_SECONDS
+                            # 判断结果是否过期（不发 Provider，见 _strip_internal_fields）
+                            "_created_at": time.time(),
                         })
                         total_result_chars += len(raw_result)
 
-                    # 累积卸载阈值检测
-                    tool_responses = self._check_cumulative_offload(
-                        tool_responses, total_result_chars, cfg
+                    # 批次预算控制（贪心卸载）
+                    tool_responses = await self._enforce_batch_budget(
+                        tool_responses, conversation_id, cfg
                     )
 
                     messages.extend(tool_responses)
@@ -350,19 +428,30 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                     # 工具结果注入量大时异步预热缓存
                     if total_result_chars > warm_chars_threshold:
                         model = cfg.agent_tool_model or cfg.llm_model
-                        asyncio.create_task(self.warm_cache(llm_service, messages.copy(), model))
+                        _bg_task = asyncio.create_task(self.warm_cache(llm_service, _strip_internal_fields(messages), model))
+                        _track_bg_task(_bg_task)
                 # 如果只有 _adjust_effort 调用（actual_calls 为空），则继续循环
             else:
-                final_answer = message.content
+                final_msg = _ensure_dict(message)
+                # 将最终回复并入 messages：插件 on_before_output 按契约
+                # （docs/plugin-development.md）修改 messages[-1]["content"]
+                # 或追加辅助消息；此前最终消息未并入且 final_answer 在钩子
+                # 前赋值，导致插件对最终回复的任何修改全部失效。
+                messages.append(final_msg)
 
                 # 插件钩子：最终输出前
-                plugin_ctx["final_answer"] = final_answer
+                plugin_ctx["final_answer"] = final_msg.get("content")
                 await self._trigger_before_output(messages, plugin_ctx)
+                # 钩子执行后重读，确保插件修改生效
+                final_answer = final_msg.get("content")
 
                 break
 
         if final_answer is None:
             final_answer = "Agent 达到最大迭代次数，未能生成回答。"
+        elif not final_answer.strip():
+            # 模型返回了空 content 且无工具调用：不误导为"达到最大迭代次数"
+            final_answer = "（模型未生成回复内容）"
         return final_answer
 
 
@@ -375,9 +464,29 @@ def _ensure_dict(msg) -> dict:
     if isinstance(msg, dict):
         return msg
     if hasattr(msg, "model_dump"):
-        return msg.model_dump()
-    # 兜底：手动构造
-    return {"role": getattr(msg, "role", "assistant"), "content": getattr(msg, "content", None)}
+        try:
+            dumped = msg.model_dump()
+            if isinstance(dumped, dict):
+                return dumped
+        except Exception:
+            pass
+    # 兜底：手动构造（model_dump 返回非 dict 时也走这里，
+    # 避免 MagicMock 等对象的 model_dump() 返回 mock 实例污染结果）
+    role = getattr(msg, "role", None)
+    return {"role": role if isinstance(role, str) else "assistant", "content": getattr(msg, "content", None)}
+
+
+def _strip_internal_fields(messages: list[dict]) -> list[dict]:
+    """剥离发往 Provider 的内部字段（`_created_at` 等），逐消息浅拷贝。
+
+    工具结果消息携带 `_created_at` 供 _micro_compact 按 TTL 判断，
+    但发送给 LLM / warm_cache 时必须移除：多余字段会污染序列化
+    与 Provider 缓存键，导致前缀缓存命中率下降。
+    """
+    return [
+        {k: v for k, v in m.items() if k != "_created_at"}
+        for m in messages
+    ]
 
 
 # 全局单例服务实例

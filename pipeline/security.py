@@ -5,11 +5,11 @@
 - 通过 SecurityScanConfig 注入配置依赖
 """
 
-from typing import Optional
 
 from core.config_view import SecurityScanConfig
 from utils.infra.logger import logger
-from .manager import conversation_context, context_lock
+
+from .manager import context_lock, conversation_context
 
 
 async def is_context_safe(
@@ -17,7 +17,7 @@ async def is_context_safe(
     llm_service,
     current_user_message: str = "",
     check_interval: int = 0,
-    cfg: Optional[SecurityScanConfig] = None,
+    cfg: SecurityScanConfig | None = None,
 ) -> tuple[bool, str]:
     """
     评估当前上下文的语义安全性（多轮攻击检测）。
@@ -56,10 +56,17 @@ async def is_context_safe(
         return True, ""
 
     if check_interval > 0:
-        if len(user_messages) - scan_count < check_interval:
+        # scan_count 可能因消息截断（manager 截断后已重置）或异常状态超过实际数量，
+        # 防御性 clamp 避免 `len - scan_count` 为负导致永久跳过扫描。
+        scanned = min(scan_count, len(user_messages))
+        if len(user_messages) - scanned < check_interval:
             return True, "未达到扫描间隔"
 
-    recent_messages = user_messages[-cfg.context_security_scan_message_count:]
+    scan_count = cfg.context_security_scan_message_count
+    if scan_count <= 0:
+        # 配置为 0 时跳过扫描（-0 切片会误返回全部用户消息）
+        return True, ""
+    recent_messages = user_messages[-scan_count:]
     messages_text = "\n".join(f"{i+1}. {msg}" for i, msg in enumerate(recent_messages))
 
     prompt = cfg.context_security_scan_prompt.format(messages=messages_text)
@@ -82,7 +89,9 @@ async def is_context_safe(
             if conversation_id in conversation_context:
                 conversation_context[conversation_id]["scan_count"] = len(user_messages)
 
-    if "1" in result.strip():
+    # LLM 返回 None 时 strip() 会抛 AttributeError，破坏整个消息管线；
+    # 防御性兜底为空串再判断（该模式在本仓库其他模块均有显式防御）
+    if "1" in (result or "").strip():
         return False, "检测到多轮语义安全风险"
     return True, ""
 
@@ -112,29 +121,36 @@ async def handle_context_security_breach(
     if getattr(cfg, "enable_auto_blacklist", False):
         await trigger_blacklist_func(
             user_id, cfg, finish_func,
-            logger_msg=f"上下文安全扫描触发",
+            logger_msg="上下文安全扫描触发",
         )
         # 若 trigger 未 finish（如未达阈值），继续执行下面的逻辑
 
-    action = getattr(cfg, "context_security_action", "block")
+    action = getattr(cfg, "context_security_action", "reset")
     if action == "reset":
         from .manager import (
-            conversation_context, context_lock,
-            clear_compressed_session, _get_history_lock,
+            _get_history_lock,
+            clear_compressed_session,
+            context_lock,
+            conversation_context,
         )
         # 在全局锁 + per-conversation 锁保护下清理并删除 entry，
         # 防止与 commit_agent_history 并发写 agent_history 后 entry 被删除导致数据丢失。
-        async with context_lock:
-            async with _get_history_lock(conversation_id):
-                clear_compressed_session(conversation_id)
-                if conversation_id in conversation_context:
-                    del conversation_context[conversation_id]
+        async with context_lock, _get_history_lock(conversation_id):
+            clear_compressed_session(conversation_id)
+            if conversation_id in conversation_context:
+                del conversation_context[conversation_id]
         reject_msg = getattr(cfg, "context_security_reject_message", "")
         if reject_msg:
             await finish_func(reject_msg)
         else:
             await finish_func()
-    elif action == "block":
+    else:
+        # "warn" / "reject"（含历史遗留的 "block"）：均拒绝当前消息并
+        # 结束请求；"warn" 额外记录告警日志，不重置上下文。
+        if action == "warn":
+            logger.warning(
+                f"上下文安全扫描触发 (action=warn, conversation_id={conversation_id})"
+            )
         reject_msg = getattr(cfg, "context_security_reject_message", "")
         if reject_msg:
             await finish_func(reject_msg)
@@ -142,4 +158,4 @@ async def handle_context_security_breach(
             await finish_func()
 
 
-__all__ = ["is_context_safe", "handle_context_security_breach"]
+__all__ = ["handle_context_security_breach", "is_context_safe"]

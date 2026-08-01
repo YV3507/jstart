@@ -5,15 +5,14 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.config_view import MemoryServiceConfig
-
 
 _MOCK_MEMORY_CFG = MemoryServiceConfig(
     enable_long_term_memory=True,
@@ -30,8 +29,8 @@ _MOCK_MEMORY_CFG = MemoryServiceConfig(
 
 class TestMemoryServiceInit(unittest.IsolatedAsyncioTestCase):
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_init_creates_chromadb_client(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_client.heartbeat.return_value = 1234567890
@@ -47,8 +46,8 @@ class TestMemoryServiceInit(unittest.IsolatedAsyncioTestCase):
             port=8000,
         )
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_init_creates_collection(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -68,10 +67,9 @@ class TestMemoryServiceInit(unittest.IsolatedAsyncioTestCase):
 
 class TestEmbeddingCache(unittest.TestCase):
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     def test_embedding_cache_created(self, mock_openai, mock_chromadb):
-        from utils.infra.cache_registry import clear_all_caches
         from memory.chroma_backend import _get_embedding_cache
 
         mock_client = MagicMock()
@@ -83,10 +81,10 @@ class TestEmbeddingCache(unittest.TestCase):
         self.assertGreater(cache.maxsize, 0)
         self.assertIsInstance(cache, type(cache))
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     def test_embedding_cache_clear_via_registry(self, mock_openai, mock_chromadb):
-        from memory.chroma_backend import _get_embedding_cache, _clear_embedding_cache
+        from memory.chroma_backend import _clear_embedding_cache, _get_embedding_cache
 
         mock_client = MagicMock()
         mock_client.heartbeat.return_value = 1234567890
@@ -103,8 +101,8 @@ class TestEmbeddingCache(unittest.TestCase):
 
 class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_search_returns_results(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -143,8 +141,8 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(results), 2)
         self.assertIn("测试结果1", results)
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_search_empty_query_returns_empty(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -161,8 +159,8 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
         results = await service.search("conv_001", "", top_k=5)
         self.assertEqual(results, [])
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_search_with_circuit_breaker_open(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -187,8 +185,8 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
 
 class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_add_stores_memory(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -207,8 +205,8 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
         await service.add("conv_001", "user", "测试消息", {"key": "val"})
         mock_collection.add.assert_called_once()
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_add_empty_content_skips(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -228,8 +226,8 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
         await service.add("conv_001", "user", "   ")
         mock_collection.add.assert_not_called()
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_add_with_circuit_breaker_open(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -259,8 +257,8 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
 
 class TestMemoryServiceClose(unittest.IsolatedAsyncioTestCase):
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_close_cleans_up(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()
@@ -278,8 +276,8 @@ class TestMemoryServiceClose(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(service._collection)
         self.assertIsNone(service._client)
 
-    @patch('memory.chroma_backend.chromadb.HttpClient')
-    @patch('memory.chroma_backend.OpenAI')
+    @patch("memory.chroma_backend.chromadb.HttpClient")
+    @patch("memory.chroma_backend.OpenAI")
     async def test_health_check_returns_bool(self, mock_openai, mock_chromadb):
         mock_client = MagicMock()
         mock_collection = MagicMock()

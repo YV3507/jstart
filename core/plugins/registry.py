@@ -28,11 +28,16 @@ import importlib
 import importlib.util
 import inspect
 import sys
+import types
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 from core.plugins.base import AgentPlugin
 from utils.infra.logger import logger
+
+# 插件统一挂载到保留命名空间下，避免：
+#   1. 裸顶层模块名（如 utils/json/config）与核心模块冲突导致静默不加载
+#   2. 将插件目录插入 sys.path[0] 劫持后续核心模块的导入
+_PLUGIN_NAMESPACE = "_jstart_plugins"
 
 
 class PluginRegistry:
@@ -49,12 +54,12 @@ class PluginRegistry:
 
     def __init__(
         self,
-        enable_list: Optional[List[str]] = None,
-        disable_list: Optional[List[str]] = None,
+        enable_list: list[str] | None = None,
+        disable_list: list[str] | None = None,
     ):
-        self._plugins: Dict[str, AgentPlugin] = {}
-        self._enable_list: Set[str] = set(enable_list or [])
-        self._disable_list: Set[str] = set(disable_list or [])
+        self._plugins: dict[str, AgentPlugin] = {}
+        self._enable_list: set[str] = set(enable_list or [])
+        self._disable_list: set[str] = set(disable_list or [])
 
     # ── 注册与发现 ──────────────────────────────────────────────
 
@@ -89,10 +94,16 @@ class PluginRegistry:
             logger.debug(f"插件目录不存在，跳过扫描: {directory}")
             return
 
-        # 将插件目录加入 sys.path，使包内相对导入正常工作
+        # 建立插件命名空间包：目录作为其 __path__，插件以 _jstart_plugins.<name>
+        # 导入，支持包内相对导入，同时避免污染 sys.path 与顶层模块命名空间
+        ns = sys.modules.get(_PLUGIN_NAMESPACE)
+        if ns is None:
+            ns = types.ModuleType(_PLUGIN_NAMESPACE)
+            ns.__path__ = []
+            sys.modules[_PLUGIN_NAMESPACE] = ns
         scan_root = str(dir_path.resolve())
-        if scan_root not in sys.path:
-            sys.path.insert(0, scan_root)
+        if scan_root not in ns.__path__:
+            ns.__path__.append(scan_root)
 
         count_before = len(self._plugins)
         entries = list(dir_path.iterdir())
@@ -136,21 +147,30 @@ class PluginRegistry:
         else:
             logger.debug(f"插件目录 {directory}: 未发现插件")
 
+    def _evict_plugin_modules(self, prefix: str) -> None:
+        """从 sys.modules 移除指定插件及其全部子模块，保证重复 discover 能加载新代码。"""
+        for mod_name in list(sys.modules):
+            if mod_name == prefix or mod_name.startswith(prefix + "."):
+                sys.modules.pop(mod_name, None)
+
     def _load_from_package(self, pkg_path: Path) -> None:
         """从包目录加载插件（data/plugins/my_plugin/__init__.py）。
 
         使用 importlib.import_module 确保包属性（__path__、__package__）
         正确设置，使插件内的相对导入（from . import utils）正常工作。
+        插件统一挂载到 _jstart_plugins 命名空间，避免与顶层模块冲突。
 
         Args:
             pkg_path: 插件包目录的 Path 对象
         """
-        pkg_name = pkg_path.stem
+        module_name = f"{_PLUGIN_NAMESPACE}.{pkg_path.stem}"
         try:
-            module = importlib.import_module(pkg_name)
+            # 先移除旧缓存，确保磁盘上的新代码被重新加载
+            self._evict_plugin_modules(module_name)
+            module = importlib.import_module(module_name)
         except Exception as e:
             logger.warning(
-                f"导入插件包 '{pkg_name}' 失败: {e}"
+                f"导入插件包 '{pkg_path.stem}' 失败: {e}"
             )
             return
         self._register_from_module(module)
@@ -164,17 +184,20 @@ class PluginRegistry:
         Args:
             filepath: .py 文件的 Path 对象
         """
-        module_name = filepath.stem
+        module_name = f"{_PLUGIN_NAMESPACE}.{filepath.stem}"
         spec = importlib.util.spec_from_file_location(module_name, filepath)
         if spec is None or spec.loader is None:
             logger.warning(f"无法解析插件文件: {filepath}")
             return
 
+        # 先移除旧缓存，确保重复 discover 时新代码生效
+        self._evict_plugin_modules(module_name)
+
         module = importlib.util.module_from_spec(spec)
         try:
             spec.loader.exec_module(module)
         except Exception as e:
-            logger.warning(f"执行插件文件 '{module_name}' 失败: {e}")
+            logger.warning(f"执行插件文件 '{filepath.stem}' 失败: {e}")
             return
         self._register_from_module(module)
 
@@ -209,7 +232,7 @@ class PluginRegistry:
 
     # ── 查询 ────────────────────────────────────────────────────
 
-    def get(self, name: str) -> Optional[AgentPlugin]:
+    def get(self, name: str) -> AgentPlugin | None:
         """根据名称获取已注册的插件。
 
         Args:
@@ -220,7 +243,7 @@ class PluginRegistry:
         """
         return self._plugins.get(name)
 
-    def get_enabled(self) -> List[AgentPlugin]:
+    def get_enabled(self) -> list[AgentPlugin]:
         """获取当前启用的插件列表。
 
         同时受 enable_list（白名单）和 disable_list（黑名单）控制：
@@ -240,7 +263,7 @@ class PluginRegistry:
 
         return plugins
 
-    def list_plugins(self) -> List[AgentPlugin]:
+    def list_plugins(self) -> list[AgentPlugin]:
         """返回所有已注册的插件。"""
         return list(self._plugins.values())
 

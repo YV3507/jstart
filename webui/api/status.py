@@ -17,17 +17,22 @@
   - 熔断器实现：utils/infra/circuit_breaker.py
 """
 
-import time
-import psutil
+import asyncio
+import os
 import platform
+import time
 from pathlib import Path
+
+import psutil
 from fastapi import APIRouter, Depends, Query
-from core.config_view import WebUIConfig
+
 from base.service_registry import Services
-from utils.text.text_utils import mask_qq
+from core.config_view import WebUIConfig
 from utils.infra.circuit_breaker import get_all_cb_stats
-from .auth import verify_admin
+from utils.text.text_utils import mask_qq
+
 from .. import get_bot, get_start_time
+from .auth import verify_admin
 
 
 def _get_cfg() -> WebUIConfig:
@@ -35,13 +40,16 @@ def _get_cfg() -> WebUIConfig:
 
 router = APIRouter()
 
+# 日志 API 无参数时的最大返回行数，防止全量读取拖垮内存与响应体积
+_MAX_LOG_LINES = 2000
+
 
 def get_cpu_info():
     try:
         # 尝试从 /proc/cpuinfo 读取型号
         model = "Unknown"
         try:
-            with open("/proc/cpuinfo", "r") as f:
+            with open("/proc/cpuinfo") as f:
                 for line in f:
                     if "model name" in line:
                         model = line.split(":")[1].strip()
@@ -82,19 +90,44 @@ def get_memory_info():
 def get_log_lines(lines: int | None = None):
     """
     读取最近的日志行。
-    若 lines 为 None 则返回日志文件中的所有行（不包括空行）；
+    若 lines 为 None 或 <=0，则返回日志文件末尾最多 _MAX_LOG_LINES 行；
     否则返回最后 lines 行。
     日志行按时间升序排列（最早行在前）。
+
+    实现采用从文件末尾反向分块读取，避免全量加载大日志文件。
     """
     log_path = Path(__file__).parent.parent.parent / "logs" / "console.log"
     if not log_path.exists():
         return ["日志文件不存在"]
     try:
-        with open(log_path, "r", encoding="utf-8") as f:
-            all_lines = [line.strip() for line in f if line.strip()]
-        if lines is None or lines <= 0:
-            return all_lines
-        return all_lines[-lines:] if len(all_lines) >= lines else all_lines
+        limit = lines if lines and lines > 0 else _MAX_LOG_LINES
+        if limit <= 0:
+            return []
+        tail_lines: list[bytes] = []
+        with open(log_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            pos = size
+            block = 8192
+            buf = b""
+            while pos > 0 and len(tail_lines) < limit:
+                read_size = min(block, pos)
+                pos -= read_size
+                f.seek(pos)
+                buf = f.read(read_size) + buf
+                if buf.count(b"\n") >= limit:
+                    # 缓冲中已有足够行数：切出末尾 limit 行
+                    tail_lines = buf.split(b"\n")[-limit - 1:]
+                    break
+            else:
+                # 文件较小，读取全部
+                tail_lines = buf.split(b"\n")
+        result = []
+        for ln in tail_lines:
+            ln = ln.decode("utf-8", errors="replace").strip()
+            if ln:
+                result.append(ln)
+        return result[:limit]
     except Exception as e:
         return [f"读取日志失败: {e}"]
 
@@ -104,7 +137,7 @@ async def get_status(
     logs_limit: int = Query(
         default=None,
         ge=0,
-        description="返回最近日志条数。不传或为0则返回全部日志。"
+        description="返回最近日志条数。不传或为0则返回最近2000条日志。"
     ),
     _=Depends(verify_admin)
 ):
@@ -119,7 +152,7 @@ async def get_status(
         bot = get_bot()
         bot_online = True
         self_id = bot.self_id
-    except Exception as e:
+    except Exception:
         bot_online = False
         self_id = None
 
@@ -138,7 +171,13 @@ async def get_status(
 
     # 系统资源
     cpu_info = get_cpu_info()
-    cpu_percent = psutil.cpu_percent(interval=0.5)
+    try:
+        # interval=0.5 是真实等待，async 端点中同步调用会阻塞事件循环 0.5s，
+        # 仪表盘轮询期间机器人消息处理会周期性卡顿 → 放入线程池
+        cpu_percent = await asyncio.to_thread(psutil.cpu_percent, 0.5)
+    except Exception:
+        # psutil 在受限环境（容器/沙箱）可能无法读取 CPU 使用率，降级为 0
+        cpu_percent = 0.0
     mem_info = get_memory_info()
 
     # 根据 logs_limit 参数决定读取日志的行数

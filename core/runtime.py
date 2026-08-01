@@ -18,18 +18,20 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Coroutine
-
-from nonebot.adapters.onebot.v11 import Adapter as ONEBOT_V11_ADAPTER
-from loguru import logger as loguru_logger
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
-from core.config_view import EntryConfig
+from loguru import logger as loguru_logger
+from nonebot.adapters.onebot.v11 import Adapter as ONEBOT_V11_ADAPTER
+
+from base.runtime import RuntimeProtocol
 from config.logging_config import setup_nonebot_log_level
+from core.config_view import EntryConfig
 from utils.infra.logger import logger
 
 
-class NoneBotRuntime:
+class NoneBotRuntime(RuntimeProtocol):
     """NoneBot2 运行时封装。
 
     管理 NoneBot 的初始化、适配器注册、生命周期钩子注册、
@@ -103,12 +105,17 @@ class NoneBotRuntime:
             async def _run(_coro=coro):
                 await _coro()
 
-    def on_bot_connect(self, callback: Callable) -> None:
+    def on_bot_connect(self, callback: Callable[[Any], Coroutine[Any, Any, None]]) -> None:
         """注册 bot 连接回调。
 
         Args:
             callback: 接收 bot 参数的异步函数
+
+        Raises:
+            RuntimeError: init() 尚未调用时抛出
         """
+        if self.driver is None:
+            raise RuntimeError("Driver not initialized — call init() first")
         @self.driver.on_bot_connect
         async def _on_bot_connect(bot):
             await callback(bot)
@@ -143,8 +150,6 @@ class NoneBotRuntime:
         import nonebot
 
         self._start_time = time.time()
-        if self.driver is not None:
-            setattr(self.driver, "_start_time", self._start_time)
         try:
             logger.info("开始启动 NoneBot2 服务...")
             nonebot.run()

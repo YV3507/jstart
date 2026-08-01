@@ -16,9 +16,9 @@
   - 消息发送策略：pipeline/message_sender.py
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Optional, Callable, Awaitable, List, Union
-
+from typing import Union
 
 MessageId = Union[str, int]
 """消息 ID 联合类型。不同平台消息 ID 类型不同（str/int），统一用此类型兼容。"""
@@ -60,7 +60,7 @@ class IncomingMessage:
     Attributes:
         segments: 消息段的有序列表
     """
-    segments: List[IncomingSegment] = field(default_factory=list)
+    segments: list[IncomingSegment] = field(default_factory=list)
 
     def get_plaintext(self) -> str:
         """提取消息中所有文本段的纯文本内容，去除非文本段。"""
@@ -70,11 +70,11 @@ class IncomingMessage:
                 texts.append(seg.data.get("text", ""))
         return "".join(texts).strip()
 
-    def get_images(self) -> List[IncomingSegment]:
+    def get_images(self) -> list[IncomingSegment]:
         """返回消息中所有图片段。"""
         return [seg for seg in self.segments if seg.type == "image"]
 
-    def get_at_targets(self) -> List[str]:
+    def get_at_targets(self) -> list[str]:
         """返回消息中所有 @ 目标的用户 ID 列表。"""
         result = []
         for seg in self.segments:
@@ -114,7 +114,7 @@ class OutgoingSegment:
         return cls(type="image", data={"file": file})
 
     @classmethod
-    def at(cls, user_id: Union[str, int]) -> "OutgoingSegment":
+    def at(cls, user_id: str | int) -> "OutgoingSegment":
         """构造 @ 段。
 
         Args:
@@ -159,7 +159,7 @@ class OutgoingMessage:
     Attributes:
         segments: 消息段的有序列表
     """
-    segments: List[OutgoingSegment] = field(default_factory=list)
+    segments: list[OutgoingSegment] = field(default_factory=list)
 
     @classmethod
     def text(cls, text: str) -> "OutgoingMessage":

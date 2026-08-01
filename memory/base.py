@@ -8,7 +8,7 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional
+from typing import Any
 
 from core.config_view import MemoryServiceConfig
 
@@ -32,16 +32,19 @@ class MemoryBackend(ABC):
             self._cfg = self._config_cls.from_global()
 
     def _get_cfg(self):
-        if self._cfg is None:
+        # self._cfg 在 __init__ 中始终被赋值，此处的防御性检查仅在子类
+        # 未调用 super().__init__() 时触发，避免 AttributeError
+        cfg = getattr(self, "_cfg", None)
+        if cfg is None:
             self._cfg = self._config_cls.from_global()
         return self._cfg
 
     @abstractmethod
-    async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+    async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         ...
 
     @abstractmethod
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None) -> list[str]:
         ...
 
     @abstractmethod
@@ -57,16 +60,16 @@ class MemoryBackend(ABC):
         ...
 
     @abstractmethod
-    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
         ...
 
-    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> List[str]:
+    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
         return []
 
-    async def get_conversation_ids(self) -> List[Dict[str, Any]]:
+    async def get_conversation_ids(self) -> list[dict[str, Any]]:
         return []
 
-    async def list_memories(self, conversation_id: Optional[str] = None, page: int = 1, page_size: int = 20, keyword: Optional[str] = None, role: Optional[str] = None, sort_order: str = "desc") -> dict:
+    async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
         return {"items": [], "total": 0, "page": page, "page_size": page_size}
 
     async def delete_memory(self, memory_id: str) -> bool:
@@ -82,7 +85,7 @@ class MemoryBackend(ABC):
     async def _append_user_fact(self, user_id: str, user_name: str, content: str) -> None:
         """追加用户事实（人格记忆后端覆写此方法）。"""
 
-    def export_all(self) -> List[Dict[str, Any]]:
+    def export_all(self) -> list[dict[str, Any]]:
         return []
 
 

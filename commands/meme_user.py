@@ -20,18 +20,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Awaitable
+from typing import TYPE_CHECKING
 
 from base.message import OutgoingMessage, OutgoingSegment
-from utils.text.meme_utils import get_container_path, split_meme_segments, resolve_meme_tag
-from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq, truncate_msg
 from utils.infra.decorators import check_whitelist
+from utils.infra.logger import logger
+from utils.text.meme_utils import (
+    get_container_path,
+    resolve_meme_tag,
+    split_meme_segments,
+)
+from utils.text.text_utils import mask_qq, truncate_msg
 
 if TYPE_CHECKING:
-    from base.events import MessageEvent
     from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -68,10 +73,15 @@ async def handle_send_meme(
     纯标签消息对所有白名单用户开放。
     包含文本的消息仅限管理员。
     """
-    from core.config_view import EntryConfig, ContextConfig
+    from core.config_view import ContextConfig, EntryConfig
 
-    user_id = int(event.user_id)
-    group_id = int(event.group_id) if event.group_id and event.is_group else None
+    try:
+        user_id = int(event.user_id)
+        group_id = int(event.group_id) if event.group_id and event.is_group else None
+    except (TypeError, ValueError):
+        # 与 meme_admin._safe_user_id 一致：非数字 ID 直接拒绝，避免 int() 异常炸命令
+        await finish_func("无法识别你的用户ID")
+        return
 
     # ── 权限检查 ──
     if not await check_whitelist(user_id, group_id, event.is_group, finish_func):

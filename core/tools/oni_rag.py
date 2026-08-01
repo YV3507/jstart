@@ -4,12 +4,10 @@
 扫描 data/oni_rag 目录下的 Markdown 文件，基于关键词匹配检索相关游戏知识。
 """
 
-import os
 import re
-import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Dict, Optional, Tuple
-from dataclasses import dataclass, field
+from typing import Any
 
 from core.tools.base import BaseTool
 from utils.infra.logger import logger
@@ -20,7 +18,7 @@ class RagChunk:
     """RAG 文档块"""
     title: str
     category: str
-    tags: List[str]
+    tags: list[str]
     source_url: str
     section: str
     content: str
@@ -35,7 +33,7 @@ class OniRagLoader:
 
     def __init__(self, data_dir: str = "data/oni_rag"):
         self.data_dir = Path(data_dir).resolve()
-        self._chunks: List[RagChunk] = []
+        self._chunks: list[RagChunk] = []
         self._last_mtime: float = 0
         self._loaded = False
 
@@ -49,7 +47,7 @@ class OniRagLoader:
                 latest = max(latest, f.stat().st_mtime)
         return latest
 
-    def _parse_yaml_header(self, header_text: str) -> Dict[str, Any]:
+    def _parse_yaml_header(self, header_text: str) -> dict[str, Any]:
         """解析 YAML 头部（简化实现，只提取关键字段）"""
         result = {
             "title": "",
@@ -58,32 +56,52 @@ class OniRagLoader:
             "source_url": "",
             "section": "",
         }
+        in_tags_list = False
         for line in header_text.strip().split("\n"):
             line = line.strip()
             if line.startswith("title:"):
                 result["title"] = line[len("title:"):].strip().strip('"').strip("'")
+                in_tags_list = False
             elif line.startswith("category:"):
                 result["category"] = line[len("category:"):].strip().strip('"').strip("'")
+                in_tags_list = False
             elif line.startswith("source:"):
                 result["source_url"] = line[len("source:"):].strip().strip('"').strip("'")
+                in_tags_list = False
             elif line.startswith("section:"):
                 result["section"] = line[len("section:"):].strip().strip('"').strip("'")
+                in_tags_list = False
             elif line.startswith("tags:"):
-                # tags 可能是内联格式或列表格式
+                # tags 支持三种格式：
+                #   1. 内联数组: tags: ["tag1", "tag2"]
+                #   2. 内联逗号: tags: tag1, tag2
+                #   3. 列表格式: tags: 后接多行 "- tagN"
                 tag_part = line[len("tags:"):].strip()
+                in_tags_list = True
+                result["tags"] = []
                 if tag_part.startswith("["):
-                    # 内联数组格式: ["tag1", "tag2"]
                     inner = tag_part.strip("[]")
                     result["tags"] = [
                         t.strip().strip('"').strip("'")
                         for t in inner.split(",") if t.strip()
                     ]
-            elif line.startswith("- ") and result["tags"]:
-                # 列表格式已经由上一行处理
-                pass
+                elif tag_part:
+                    result["tags"] = [
+                        t.strip().strip('"').strip("'")
+                        for t in tag_part.split(",") if t.strip()
+                    ]
+            elif line.startswith("- "):
+                # YAML 列表项：仅当处于 tags 列表上下文时收集
+                if in_tags_list:
+                    result["tags"].append(
+                        line[2:].strip().strip('"').strip("'")
+                    )
+            else:
+                # 其他键出现则退出 tags 列表上下文
+                in_tags_list = False
         return result
 
-    def _split_chunks(self, text: str, file_path: str) -> List[RagChunk]:
+    def _split_chunks(self, text: str, file_path: str) -> list[RagChunk]:
         """将 Markdown 文本按 YAML front-matter 边界切分为文档块"""
         chunks = []
 
@@ -123,7 +141,7 @@ class OniRagLoader:
 
         return chunks
 
-    def load(self, force: bool = False) -> List[RagChunk]:
+    def load(self, force: bool = False) -> list[RagChunk]:
         """
         加载 RAG 文档。如果文件未变更则使用缓存。
 
@@ -303,7 +321,7 @@ class OniRagSearchTool(BaseTool):
                     "疾病": ["疾病", "diseases", "09_diseases"],
                     "小行星": ["小行星", "asteroids", "11_asteroids"],
                 }
-                matched_aliases: Optional[List[str]] = None
+                matched_aliases: list[str] | None = None
                 for cat_key, aliases in category_map.items():
                     if category_lower in [a.lower() for a in aliases]:
                         matched_aliases = [cat_key, *aliases]
@@ -325,7 +343,7 @@ class OniRagSearchTool(BaseTool):
                     return f"分类「{category}」下未找到相关内容。"
 
             # 计算分数并排序
-            scored: List[Tuple[float, RagChunk]] = []
+            scored: list[tuple[float, RagChunk]] = []
             for chunk in chunks:
                 score = self._score_chunk(chunk, query)
                 if score > 0:
@@ -336,9 +354,9 @@ class OniRagSearchTool(BaseTool):
             top_results = scored[:top_k]
 
             if not top_results:
-                # 尝试更宽松的匹配：用查询词的每个单字搜索
-                retry_words = [w for w in query if len(w) > 1]
-                if retry_words and len(retry_words) < len(query):
+                # 尝试更宽松的匹配：用查询中的每个单字（CJK 场景按字符匹配）
+                retry_words = [w for w in query if w.strip()]
+                if retry_words and len(retry_words) <= len(query):
                     for chunk in chunks:
                         score = 0
                         for w in retry_words:
@@ -363,7 +381,7 @@ class OniRagSearchTool(BaseTool):
 
         except Exception as e:
             logger.error(f"[OniRagSearchTool] 搜索失败: {e}", exc_info=True)
-            return f"知识库搜索异常: {str(e)}"
+            return f"知识库搜索异常: {e!s}"
 
 
 # 模块级单例

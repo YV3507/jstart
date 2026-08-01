@@ -24,10 +24,10 @@
   - memory/file_utils.py        → 搜索/工具函数
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any
 
-from core.config_view import MemoryServiceConfig
 from base.configurable import Configurable
+from core.config_view import MemoryServiceConfig
 from utils.infra.logger import logger
 from utils.network.rerank import rerank_documents
 
@@ -46,7 +46,7 @@ class MemoryService(Configurable):
 
     _VALID_BACKENDS = frozenset({"file", "chromadb"})
 
-    def __init__(self, cfg: Optional[MemoryServiceConfig] = None):
+    def __init__(self, cfg: MemoryServiceConfig | None = None):
         super().__init__(cfg)
         _cfg = cfg or MemoryServiceConfig.from_global()
         self._backend = None
@@ -68,7 +68,7 @@ class MemoryService(Configurable):
             db_path=_cfg.file_memory_db_path,
             cfg=_cfg,
         )
-        logger.debug(f"MemoryService 使用文件后端")
+        logger.debug("MemoryService 使用文件后端")
 
     def _create_chroma_backend(self, _cfg: MemoryServiceConfig):
         from memory.chroma_backend import ChromaMemoryBackend
@@ -76,7 +76,7 @@ class MemoryService(Configurable):
             db_path=_cfg.long_term_memory_path,
             cfg=_cfg,
         )
-        logger.debug(f"MemoryService 使用 ChromaDB 后端")
+        logger.debug("MemoryService 使用 ChromaDB 后端")
 
     # ── 特性能力代理 ─────────────────────────────────────────────
     @property
@@ -91,16 +91,16 @@ class MemoryService(Configurable):
     def supports_export(self) -> bool:
         return bool(self._backend and self._backend.supports_export)
 
-    async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+    async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         if self._backend:
             await self._backend.add(conversation_id, role, content, metadata)  # type: ignore[arg-type]
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None) -> List[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None) -> list[str]:
         if not self._backend:
             return []
         return await self._backend.search(conversation_id, query, top_k, source_type)
 
-    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
         if not self._backend:
             return []
         cfg = self._get_cfg()
@@ -114,7 +114,7 @@ class MemoryService(Configurable):
 
         return documents
 
-    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> List[str]:
+    async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
         if not self._backend:
             return []
         return await self._backend.search_by_entity(query, conversation_id, top_k)
@@ -138,12 +138,12 @@ class MemoryService(Configurable):
             return 0
         return await self._backend.count()
 
-    async def get_conversation_ids(self) -> List[Dict[str, Any]]:
+    async def get_conversation_ids(self) -> list[dict[str, Any]]:
         if not self._backend:
             return []
         return await self._backend.get_conversation_ids()
 
-    async def list_memories(self, conversation_id: Optional[str] = None, page: int = 1, page_size: int = 20, keyword: Optional[str] = None, role: Optional[str] = None, sort_order: str = "desc") -> dict:
+    async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
         if not self._backend:
             return {"items": [], "total": 0, "page": page, "page_size": page_size}
         return await self._backend.list_memories(conversation_id, page, page_size, keyword, role, sort_order)
@@ -168,7 +168,7 @@ class MemoryService(Configurable):
             return
         await self._backend._append_user_fact(user_id, user_name, content)
 
-    def export_all(self) -> List[Dict[str, Any]]:
+    def export_all(self) -> list[dict[str, Any]]:
         if not self._backend or not self._backend.supports_export:
             return []
         return self._backend.export_all()

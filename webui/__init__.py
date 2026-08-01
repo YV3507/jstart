@@ -8,12 +8,13 @@ WebUI 后端模块 — 运行时上下文注入。
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 _asgi_app: Any = None
 """ASGI 应用实例，由 Application.mount_webui() 注入"""
 
-_bot_provider: Optional[Callable[[], Any]] = None
+_bot_provider: Callable[[], Any] | None = None
 """Bot 实例获取函数，返回当前机器人实例或抛出异常"""
 
 _start_time: float = 0.0

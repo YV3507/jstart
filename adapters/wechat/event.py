@@ -25,9 +25,8 @@
   - 概念注释详尽：所有"伪 QQ"相关代码都附带说明，防止新开发者困惑
 """
 
-import time
 import hashlib
-from typing import Dict, Optional
+import threading
 
 from base.events import MessageEvent
 from base.message import IncomingMessage, IncomingSegment
@@ -49,11 +48,19 @@ from .message import wechat_to_text
 #   - 碰撞概率：号段 100000 个，MD5 哈希均匀分布，碰撞概率可忽略
 #   - 可配置性：号段基址由 wechat_fake_qq_base 配置
 
-_user_to_fake_qq: Dict[str, int] = {}
+_user_to_fake_qq: dict[str, int] = {}
 """微信用户 ID (str) → 伪 QQ 号 (int) 映射缓存。"""
 
-_fake_qq_to_user: Dict[int, str] = {}
+_fake_qq_to_user: dict[int, str] = {}
 """伪 QQ 号 (int) → 微信用户 ID (str) 反向映射缓存。"""
+
+_mapping_lock = threading.Lock()
+"""保护 _user_to_fake_qq / _fake_qq_to_user 的并发访问。
+
+get_or_create_fake_qq() 是"检查-分配-写入"三步骤（check-then-act），
+并发消息到达时若不持锁，两个不同微信用户可能探测到同一个空闲伪 QQ 号，
+导致反向映射被覆盖、消息串线。
+"""
 
 _BOT_FAKE_QQ: int = 800000000
 """
@@ -90,6 +97,10 @@ def get_or_create_fake_qq(wx_user_id: str, qq_base: int = 800000000) -> int:
     每个微信用户在整个生命周期内获得同一个伪 QQ 号。
     映射关系缓存在内存字典中，重启后重新计算（确定性算法保证一致性）。
 
+    注意：MD5 号段碰撞概率并不"可忽略"（约 1000 用户时几乎必然碰撞），
+    因此分配时会做线性探测，避开已被其他用户占用的伪 QQ 号，
+    避免反向映射被覆盖导致消息串线。
+
     Args:
         wx_user_id: 微信用户 ID（由 WeChatBot SDK 提供）
         qq_base: 伪 QQ 号段基址，与配置 wechat_fake_qq_base 一致
@@ -101,15 +112,33 @@ def get_or_create_fake_qq(wx_user_id: str, qq_base: int = 800000000) -> int:
         return _user_to_fake_qq[wx_user_id]
 
     hash_val = int(hashlib.md5(wx_user_id.encode()).hexdigest()[:8], 16)
-    offset = hash_val % 100000
-    fake_qq = qq_base + offset
+    base_offset = hash_val % 100000
 
-    _user_to_fake_qq[wx_user_id] = fake_qq
-    _fake_qq_to_user[fake_qq] = wx_user_id
-    return fake_qq
+    # 双检锁：快速路径未命中后再加锁探测，避免并发分配同一空闲号段
+    with _mapping_lock:
+        if wx_user_id in _user_to_fake_qq:
+            return _user_to_fake_qq[wx_user_id]
+
+        # 线性探测：从哈希槽位向后寻找第一个空闲号段，保证唯一性
+        fake_qq = qq_base + base_offset
+        found = False
+        for step in range(100000):
+            candidate = qq_base + ((base_offset + step) % 100000)
+            if candidate not in _fake_qq_to_user:
+                fake_qq = candidate
+                found = True
+                break
+        if not found:
+            # 号段耗尽（10 万微信用户，实际几乎不可能）：回退到哈希槽位，
+            # 覆盖已有映射以保证分配可终止（避免无限探测）
+            _fake_qq_to_user.pop(fake_qq, None)
+
+        _user_to_fake_qq[wx_user_id] = fake_qq
+        _fake_qq_to_user[fake_qq] = wx_user_id
+        return fake_qq
 
 
-def get_wx_user_id(fake_qq: int) -> Optional[str]:
+def get_wx_user_id(fake_qq: int) -> str | None:
     """
     伪 QQ 号 → 微信用户 ID 反向查找。
 
@@ -160,7 +189,7 @@ def wechat_message_to_base_event(
     msg,
     fake_qq: int,
     *,
-    bot_fake_qq: Optional[int] = None,
+    bot_fake_qq: int | None = None,
     degrade_mode: str = "normal",
 ) -> MessageEvent:
     """

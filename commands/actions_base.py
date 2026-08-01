@@ -12,16 +12,15 @@
   - _has_invalid_token() — 参数校验
 """
 
-from typing import List, Tuple, Set
 
 
 def parse_poke_targets(
     plain_text: str,
-    at_targets: List[int],
+    at_targets: list[int],
     self_id: int,
     sender_id: int,
-    command_starts: Tuple[str, ...],
-) -> Tuple[List[int], str]:
+    command_starts: tuple[str, ...],
+) -> tuple[list[int], str]:
     """
     解析 /戳 命令的目标 QQ 列表。
 
@@ -59,7 +58,7 @@ def parse_poke_targets(
     return target_ids, " ".join(msg_parts)
 
 
-def _strip_command_prefix(text: str, command_name: str, prefixes: Tuple[str, ...]) -> str:
+def _strip_command_prefix(text: str, command_name: str, prefixes: tuple[str, ...]) -> str:
     """去除命令前缀，提取参数文本。
 
     处理逻辑：
@@ -86,7 +85,7 @@ def _strip_command_prefix(text: str, command_name: str, prefixes: Tuple[str, ...
     return text
 
 
-def _extract_number_targets(param_text: str) -> List[int]:
+def _extract_number_targets(param_text: str) -> list[int]:
     """从参数文本中提取数字 QQ。
 
     遍历空格分隔的 token，尝试将每个 token 转为 int。

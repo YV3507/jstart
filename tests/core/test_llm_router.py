@@ -9,15 +9,14 @@
 """
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 # 确保 core.services.llm 被加载，@patch('core.services.llm.AsyncOpenAI') 依赖它
-import core.services.llm  # noqa: E402
 from core.config_view import LLMServiceConfig
 
 _ROUTING_CFG = LLMServiceConfig(
@@ -35,7 +34,7 @@ _ROUTING_CFG = LLMServiceConfig(
 
 class TestLLMRouter(unittest.IsolatedAsyncioTestCase):
 
-    @patch('core.services.llm.AsyncOpenAI')
+    @patch("core.services.llm.AsyncOpenAI")
     async def test_router_detects_injection(self, mock_client_class):
         mock_client = mock_client_class.return_value
         mock_response = MagicMock()
@@ -48,7 +47,7 @@ class TestLLMRouter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(effort, "low")
         self.assertTrue(is_injection)
 
-    @patch('core.services.llm.AsyncOpenAI')
+    @patch("core.services.llm.AsyncOpenAI")
     async def test_router_complexity_two(self, mock_client_class):
         mock_client = mock_client_class.return_value
         mock_response = MagicMock()
@@ -61,7 +60,7 @@ class TestLLMRouter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(effort, "high")
         self.assertFalse(is_injection)
 
-    @patch('core.services.llm.AsyncOpenAI')
+    @patch("core.services.llm.AsyncOpenAI")
     async def test_router_unparsable_fallback_to_zero(self, mock_client_class):
         mock_client = mock_client_class.return_value
         mock_response = MagicMock()
@@ -74,7 +73,7 @@ class TestLLMRouter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(effort, "low")
         self.assertFalse(is_injection)
 
-    @patch('core.services.llm.AsyncOpenAI')
+    @patch("core.services.llm.AsyncOpenAI")
     async def test_router_complexity_one_effort_medium(self, mock_client_class):
         """验证 complexity=1 时 effort 映射为 medium"""
         mock_client = mock_client_class.return_value

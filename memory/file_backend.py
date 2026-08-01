@@ -16,68 +16,76 @@
   通过 FilePersonalityMixin 和 FileMaintenanceMixin 混入人格和后台维护逻辑。
 """
 
-import os
-import json
-import re
-import time
-import math
 import asyncio
+import json
+import math
+import os
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
 import aiofiles
 import aiosqlite
-import sqlite3
-from pathlib import Path
-from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
 
 from core.config_view import FileMemoryConfig
 from memory.base import MemoryBackend
-from memory.summary_utils import rewrite_query
-from memory.file_utils import (
-    expand_query, guess_importance, has_cjk,
-    _CJK_RE,
-)
-from memory.file_personality import FilePersonalityMixin
-from memory.file_maintenance import FileMaintenanceMixin
 from memory.file_admin import FileAdminMixin
+from memory.file_maintenance import FileMaintenanceMixin
+from memory.file_personality import FilePersonalityMixin
+from memory.file_utils import (
+    expand_query,
+    guess_importance,
+)
+from memory.summary_utils import rewrite_query
 from utils.infra.logger import logger
+
+
+def _log_task_exception(task: asyncio.Task) -> None:
+    """Fire-and-forget 任务的异常日志回调，防止 Task exception was never retrieved。"""
+    try:
+        exc = task.exception()
+        if exc:
+            logger.debug(f"后台任务异常: {exc}")
+    except asyncio.CancelledError:
+        pass
 
 
 class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMixin, MemoryBackend):
     _config_cls = FileMemoryConfig
-    _summary_task = None
-    _backup_task = None
-    _reconciliation_task = None
+    # fire-and-forget 短期任务追踪，防止 GC 回收（done 时自动清理）
+    _bg_tasks: set[asyncio.Task] = set()
 
     # FileMemoryBackend 支持全部可选能力
     supports_personality = True
     supports_entity_extraction = True
     supports_export = True
 
-    def __init__(self, log_dir: Optional[str] = None, db_path: Optional[str] = None, cfg: Any = None):
+    def __init__(self, log_dir: str | None = None, db_path: str | None = None, cfg: Any = None):
         super().__init__(cfg)
         _cfg = self._get_cfg()
         self._log_dir = Path(log_dir or _cfg.file_memory_log_dir or "data/raw_logs")
         self._db_path = Path(db_path or _cfg.file_memory_db_path or "data/memory_index.db")
         self._personality_dir = Path(_cfg.file_memory_personality_dir or "data/personality")
-        self._conn: Optional[aiosqlite.Connection] = None
-        self._recent_facts: Dict[str, List[str]] = {}
+        self._conn: aiosqlite.Connection | None = None
+        self._conn_lock = asyncio.Lock()
+        self._docid_lock = asyncio.Lock()
+        self._doc_seq = 0
+        self._recent_facts: dict[str, list[str]] = {}
+        self._facts_lock = asyncio.Lock()
         self._init_db()
         self._load_recent_facts()
 
-        if _cfg.enable_long_term_memory and _cfg.memory_summary_enable and FileMemoryBackend._summary_task is None:
-            loop = asyncio.get_event_loop()
-            FileMemoryBackend._summary_task = loop.create_task(self._memory_summary_loop())
-            logger.info("文件记忆摘要任务已启动")
-
-        if _cfg.enable_long_term_memory and _cfg.file_memory_auto_backup and FileMemoryBackend._backup_task is None:
-            loop = asyncio.get_event_loop()
-            FileMemoryBackend._backup_task = loop.create_task(self._backup_loop())
-            logger.info("文件记忆备份任务已启动")
-
-        if _cfg.enable_long_term_memory and FileMemoryBackend._reconciliation_task is None:
-            loop = asyncio.get_event_loop()
-            FileMemoryBackend._reconciliation_task = loop.create_task(self._reconciliation_loop())
-            logger.info("文件记忆数据一致性对账任务已启动")
+        # 后台循环任务实例属性（非类变量）：
+        # - __init__ 在同步初始化阶段被调用，无运行中事件循环，不能在此创建任务（
+        #   asyncio.get_event_loop() 会把任务绑定到永不运行的循环上）
+        # - 用类变量做"已启动"标记时，热重载后新实例误判已启动不重建任务，
+        #   旧实例 close() 后任务永久丢失
+        # 统一由 _ensure_background_loops() 在首次 async 操作时惰性启动
+        self._summary_task: asyncio.Task | None = None
+        self._backup_task: asyncio.Task | None = None
+        self._reconciliation_task: asyncio.Task | None = None
 
     def _init_db(self):
         """
@@ -111,58 +119,57 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         """
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         _cfg = self._get_cfg()
-        sync_conn = sqlite3.connect(str(self._db_path))
-        sync_conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
-        sync_conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
-        sync_conn.executescript("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-                conversation_id, role, content, timestamp, source_type,
-                tokenize='unicode61'
-            );
-            CREATE TABLE IF NOT EXISTS memory_meta (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                doc_id TEXT UNIQUE NOT NULL,
-                conversation_id TEXT NOT NULL,
-                role TEXT NOT NULL,
-                source_type TEXT NOT NULL DEFAULT 'message',
-                timestamp REAL NOT NULL,
-                user_id TEXT DEFAULT '',
-                user_name TEXT DEFAULT '',
-                importance REAL DEFAULT 0,
-                access_count INTEGER DEFAULT 0,
-                created_at TEXT DEFAULT (datetime('now'))
-            );
-            CREATE INDEX IF NOT EXISTS idx_meta_conv ON memory_meta(conversation_id);
-            CREATE INDEX IF NOT EXISTS idx_meta_type ON memory_meta(source_type);
-            CREATE INDEX IF NOT EXISTS idx_meta_time ON memory_meta(timestamp);
-            CREATE TABLE IF NOT EXISTS memory_entities (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                entity_type TEXT NOT NULL,
-                aliases TEXT DEFAULT '[]',
-                user_id TEXT DEFAULT '',
-                conversation_id TEXT DEFAULT '',
-                first_seen REAL,
-                last_seen REAL,
-                mention_count INTEGER DEFAULT 1,
-                UNIQUE(name, entity_type, user_id)
-            );
-            CREATE INDEX IF NOT EXISTS idx_entities_type ON memory_entities(entity_type);
-            CREATE INDEX IF NOT EXISTS idx_entities_name ON memory_entities(name);
-            CREATE TABLE IF NOT EXISTS memory_relations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                subject_id INTEGER REFERENCES memory_entities(id),
-                predicate TEXT NOT NULL,
-                object_id INTEGER REFERENCES memory_entities(id),
-                confidence REAL DEFAULT 1.0,
-                timestamp REAL,
-                conversation_id TEXT DEFAULT ''
-            );
-            CREATE INDEX IF NOT EXISTS idx_relations_subj ON memory_relations(subject_id);
-            CREATE INDEX IF NOT EXISTS idx_relations_pred ON memory_relations(predicate);
-        """)
-        sync_conn.commit()
-        sync_conn.close()
+        with sqlite3.connect(str(self._db_path)) as sync_conn:
+            sync_conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
+            sync_conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
+            sync_conn.executescript("""
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+                    conversation_id, role, content, timestamp, source_type,
+                    tokenize='unicode61'
+                );
+                CREATE TABLE IF NOT EXISTS memory_meta (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    doc_id TEXT UNIQUE NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    source_type TEXT NOT NULL DEFAULT 'message',
+                    timestamp REAL NOT NULL,
+                    user_id TEXT DEFAULT '',
+                    user_name TEXT DEFAULT '',
+                    importance REAL DEFAULT 0,
+                    access_count INTEGER DEFAULT 0,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_meta_conv ON memory_meta(conversation_id);
+                CREATE INDEX IF NOT EXISTS idx_meta_type ON memory_meta(source_type);
+                CREATE INDEX IF NOT EXISTS idx_meta_time ON memory_meta(timestamp);
+                CREATE TABLE IF NOT EXISTS memory_entities (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    aliases TEXT DEFAULT '[]',
+                    user_id TEXT DEFAULT '',
+                    conversation_id TEXT DEFAULT '',
+                    first_seen REAL,
+                    last_seen REAL,
+                    mention_count INTEGER DEFAULT 1,
+                    UNIQUE(name, entity_type, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_entities_type ON memory_entities(entity_type);
+                CREATE INDEX IF NOT EXISTS idx_entities_name ON memory_entities(name);
+                CREATE TABLE IF NOT EXISTS memory_relations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subject_id INTEGER REFERENCES memory_entities(id),
+                    predicate TEXT NOT NULL,
+                    object_id INTEGER REFERENCES memory_entities(id),
+                    confidence REAL DEFAULT 1.0,
+                    timestamp REAL,
+                    conversation_id TEXT DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_relations_subj ON memory_relations(subject_id);
+                CREATE INDEX IF NOT EXISTS idx_relations_pred ON memory_relations(predicate);
+            """)
+            sync_conn.commit()
         logger.info(f"文件记忆 FTS 数据库已就绪: {self._db_path}")
 
     def _load_recent_facts(self):
@@ -177,12 +184,46 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             except Exception as e:
                 logger.debug(f"读取 recent_facts.json 失败: {e}")
 
+    def _ensure_background_loops(self) -> None:
+        """在运行中的事件循环上惰性启动后台循环任务（幂等）。
+
+        原实现的问题：
+          1. __init__ 阶段用 asyncio.get_event_loop() 创建任务——服务初始化处于
+             同步阶段，任务被绑定到永不运行的循环上，三个循环全部静默失效
+          2. 用类变量做"已启动"标记——热重载后新实例不重建、旧实例 close 后
+             任务永久丢失
+        现改为实例属性 + 首次 async 操作（_get_conn）时用 get_running_loop() 创建。
+        """
+        cfg = self._get_cfg()
+        if not cfg.enable_long_term_memory:
+            return
+        loop = asyncio.get_running_loop()
+        if cfg.memory_summary_enable and self._summary_task is None:
+            self._summary_task = loop.create_task(self._memory_summary_loop())
+            logger.info("文件记忆摘要任务已启动")
+        if cfg.file_memory_auto_backup and self._backup_task is None:
+            self._backup_task = loop.create_task(self._backup_loop())
+            logger.info("文件记忆备份任务已启动")
+        if self._reconciliation_task is None:
+            self._reconciliation_task = loop.create_task(self._reconciliation_loop())
+            logger.info("文件记忆数据一致性对账任务已启动")
+
     async def _get_conn(self) -> aiosqlite.Connection:
+        self._ensure_background_loops()
         if self._conn is None:
-            _cfg = self._get_cfg()
-            self._conn = await aiosqlite.connect(str(self._db_path))
-            await self._conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
-            await self._conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
+            # 双检锁：并发首连时仅创建一个连接，避免 check-then-act 竞态导致连接泄漏
+            async with self._conn_lock:
+                if self._conn is None:
+                    _cfg = self._get_cfg()
+                    # isolation_level=None → 自动提交模式：
+                    #   sqlite3 默认隔离级别下，第一条写语句开启隐式事务，直到显式 commit/rollback。
+                    #   add() / 摘要循环 / 对账循环共享同一连接，若某一协程的 rollback() 恰好在
+                    #   另一协程的 execute 与 commit 之间执行，会把对方未提交的写入一并回滚，
+                    #   造成"已写 JSONL 但 FTS 丢失且调用方无感知"的静默数据丢失。
+                    #   自动提交使每条语句独立提交，消除了跨协程事务边界交叉。
+                    self._conn = await aiosqlite.connect(str(self._db_path), isolation_level=None)
+                    await self._conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
+                    await self._conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
         return self._conn
 
     @staticmethod
@@ -191,11 +232,75 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         iso = now.isocalendar()
         return f"{iso[0]}-W{iso[1]:02d}"
 
-    def _log_path(self, week_key: Optional[str] = None) -> Path:
+    def _log_path(self, week_key: str | None = None) -> Path:
         self._log_dir.mkdir(parents=True, exist_ok=True)
         return self._log_dir / f"{week_key or self._iso_week()}.jsonl"
 
-    async def add(self, conversation_id: str, role: str, content: str, metadata: Optional[Dict[str, Any]] = None):
+    async def _remove_from_jsonl_many(self, records: list[tuple[str, float, str]]) -> None:
+        """从 JSONL 原始日志移除指定记录，防止对账循环复活已删除/已摘要的消息。
+
+        摘要循环与 WebUI 删除只清理 FTS/meta 索引，JSONL 作为事实源仍保留原行，
+        对账循环会把这些记录当作"缺失"重新写回索引，导致：
+        - WebUI 删除的记忆被原样复活（删除静默失效）
+        - 摘要→删除→对账重建→再摘要的无限循环（重复消耗 LLM）
+
+        此处按 (conversation_id, timestamp, role) 匹配并原子重写 JSONL，
+        与 add() 的追加写入共用 _docid_lock 互斥，避免并发读写竞态。
+
+        Args:
+            records: [(conversation_id, timestamp, role), ...] 待移除的记录
+        """
+        if not records:
+            return
+        targets = {
+            (conv_id, int(ts * 1000), role)
+            for conv_id, ts, role in records
+        }
+        async with self._docid_lock:
+            for path in sorted(self._log_dir.glob("*.jsonl")):
+                try:
+                    async with aiofiles.open(path, encoding="utf-8") as f:
+                        lines = await f.readlines()
+                except Exception as e:
+                    logger.warning(f"移除 JSONL 记录: 读取 {path.name} 失败: {e}")
+                    continue
+                kept: list[str] = []
+                removed = 0
+                for line in lines:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    try:
+                        rec = json.loads(stripped)
+                    except json.JSONDecodeError:
+                        kept.append(line)
+                        continue
+                    key = (
+                        rec.get("conversation_id", ""),
+                        int(float(rec.get("timestamp", 0)) * 1000),
+                        rec.get("role", ""),
+                    )
+                    if key in targets:
+                        removed += 1
+                        continue
+                    kept.append(line)
+                if removed == 0:
+                    continue
+                # 原子写回：临时文件 + os.replace，避免写入中途损坏日志
+                tmp = path.with_name(path.name + ".tmp")
+                try:
+                    async with aiofiles.open(tmp, "w", encoding="utf-8") as f:
+                        await f.write("".join(kept))
+                    os.replace(tmp, path)
+                    logger.info(f"从 JSONL 移除 {removed} 条已删除记录（{path.name}）")
+                except Exception as e:
+                    logger.warning(f"移除 JSONL 记录: 重写 {path.name} 失败: {e}")
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
+    async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         """
         写入一条记忆记录（双写策略：JSONL 日志 + FTS5 索引）。
 
@@ -232,31 +337,57 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         }
 
         try:
-            async with aiofiles.open(self._log_path(), "a", encoding="utf-8") as f:
-                await f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        except Exception as e:
-            logger.error(f"写入记忆日志失败: {e}")
-
-        try:
             conn = await self._get_conn()
-            importance_val = guess_importance(content, role)
-            await conn.execute(
-                "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (conversation_id, role, content, record["timestamp"], record["type"]),
-            )
-            doc_id = f"{conversation_id}_{int(record['timestamp'] * 1000)}_{role}"
-            await conn.execute(
-                "INSERT OR IGNORE INTO memory_meta(doc_id, conversation_id, role, source_type, timestamp, user_id, user_name, importance) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (doc_id, conversation_id, role, record["type"], record["timestamp"],
-                 record["user_id"], record["user_name"], importance_val),
-            )
-            await conn.commit()
         except Exception as e:
-            logger.error(f"写入 FTS 索引失败: {e}")
+            logger.error(f"获取记忆数据库连接失败: {e}")
+            conn = None
 
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: Optional[str] = None, sort_mode: str = "balanced") -> List[str]:
+        if conn is None:
+            # 数据库不可用时仅保留原始日志（与旧行为一致）
+            try:
+                async with aiofiles.open(self._log_path(), "a", encoding="utf-8") as f:
+                    await f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except Exception as e:
+                logger.error(f"写入记忆日志失败: {e}")
+            return
+
+        async with self._docid_lock:
+            # 毫秒级 doc_id 冲突规避：同一毫秒内多次写入时用进程内单调序号
+            # 微调时间戳，保证 memory_meta.doc_id 唯一，避免 INSERT OR IGNORE
+            # 静默丢弃元数据。采用计数而非数据库探测：O(1)、无额外查询、
+            # 不会在 mock/异常环境下陷入死循环。JSONL / FTS / meta 三方
+            # 使用同一时间戳，保持对账一致性。
+            self._doc_seq += 1
+            offset = (self._doc_seq - 1) % 1000
+            if offset:
+                base_ms = int(record["timestamp"] * 1000)
+                record["timestamp"] = (base_ms + offset) / 1000.0
+
+            try:
+                async with aiofiles.open(self._log_path(), "a", encoding="utf-8") as f:
+                    await f.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except Exception as e:
+                logger.error(f"写入记忆日志失败: {e}")
+
+            try:
+                importance_val = guess_importance(content, role)
+                await conn.execute(
+                    "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (conversation_id, role, content, record["timestamp"], record["type"]),
+                )
+                doc_id = f"{conversation_id}_{int(record['timestamp'] * 1000)}_{role}"
+                await conn.execute(
+                    "INSERT OR IGNORE INTO memory_meta(doc_id, conversation_id, role, source_type, timestamp, user_id, user_name, importance) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (doc_id, conversation_id, role, record["type"], record["timestamp"],
+                     record["user_id"], record["user_name"], importance_val),
+                )
+                await conn.commit()
+            except Exception as e:
+                logger.error(f"写入 FTS 索引失败: {e}")
+
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None, sort_mode: str = "balanced") -> list[str]:
         """
         全文搜索记忆（三层递进搜索策略）。
 
@@ -318,9 +449,9 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             tokens = expanded_query.split()
             escaped_tokens = []
             for t in tokens:
-                sanitized = t.replace('"', ' ')
-                for ch in '[]()*^$~{}:&|!?':
-                    sanitized = sanitized.replace(ch, ' ')
+                sanitized = t.replace('"', " ")
+                for ch in "[]()*^$~{}:&|!?":
+                    sanitized = sanitized.replace(ch, " ")
                 sanitized = sanitized.strip()
                 if sanitized:
                     escaped_tokens.append(f'"{sanitized}"')
@@ -343,19 +474,31 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             if not rows and cfg.file_memory_enhanced_search:
                 like_terms = [t.strip('"') for t in raw_tokens if len(t.strip('"')) >= 2]
                 if like_terms:
-                    like_conditions = " OR ".join(f"mf.content LIKE '%{t}%'" for t in like_terms)
+                    # 每个 LIKE 单独声明 ESCAPE，确保转义对全部条件生效
+                    like_placeholders = " OR ".join(
+                        "mf.content LIKE ? ESCAPE '\\'" for _ in like_terms
+                    )
+                    # 转义 LIKE 通配符：用户查询含 % 或 _（如 "100% 完成"）时
+                    # 会被当作 SQL 通配符，导致搜索结果严重扩大/失真。
+                    # 转义后必须显式声明 ESCAPE 子句，否则 '\' 按字面字符处理。
+                    # 注意：转义计算放在 f-string 之外，f-string 表达式内不允许
+                    # 出现反斜杠转义（Python 3.10/3.11 语法限制，3.12+ PEP701 才放开），
+                    # 否则在声明支持的 Python 3.10/3.11 环境下直接 SyntaxError。
+                    like_params = []
+                    for t in like_terms:
+                        escaped = t.replace("%", "\\%").replace("_", "\\_")
+                        like_params.append(f"%{escaped}%")
                     cursor = await conn.execute(
                         f"SELECT mf.content, mf.timestamp, mf.role, "
                         f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
                         f"FROM memory_fts mf "
                         f"LEFT JOIN memory_meta mm ON mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
-                        f"WHERE ({like_conditions}) AND {conv_filter} {type_filter} AND mf.timestamp < ? "
+                        f"WHERE ({like_placeholders}) AND {conv_filter} {type_filter} AND mf.timestamp < ? "
                         f"ORDER BY mf.timestamp DESC "
                         f"LIMIT ?",
-                        tuple(conv_params + [exclude_before, top_k]),
+                        tuple(like_params + conv_params + [exclude_before, top_k]),
                     )
                     rows = await cursor.fetchall()
-
             if not rows:
                 cursor = await conn.execute(
                     f"SELECT mf.content, mf.timestamp, mf.role, "
@@ -415,7 +558,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             logger.error(f"FTS 检索失败: {e}")
             return []
 
-    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> List[str]:
+    async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
         """
         自适应 RAG 检索 — 根据 effort 级别动态调整检索策略。
 
@@ -528,33 +671,27 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             "auto_backup_enabled": cfg.file_memory_auto_backup,
         }
 
+    async def _stop_loop_task(self, task: asyncio.Task | None, name: str) -> None:
+        """取消并等待单个后台循环任务；跨事件循环时仅清引用。"""
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except RuntimeError:
+                # 任务绑定在已被关闭/更换的事件循环上（热重载/跨循环 shutdown），
+                # 无法 await，仅释放引用（任务所在循环已强制终止）
+                pass
+            logger.info(f"{name} 已停止")
+
     async def close(self):
-        if FileMemoryBackend._summary_task and not FileMemoryBackend._summary_task.done():
-            FileMemoryBackend._summary_task.cancel()
-            try:
-                await FileMemoryBackend._summary_task
-            except asyncio.CancelledError:
-                pass
-            FileMemoryBackend._summary_task = None
-            logger.info("文件记忆摘要任务已停止")
-
-        if FileMemoryBackend._backup_task and not FileMemoryBackend._backup_task.done():
-            FileMemoryBackend._backup_task.cancel()
-            try:
-                await FileMemoryBackend._backup_task
-            except asyncio.CancelledError:
-                pass
-            FileMemoryBackend._backup_task = None
-            logger.info("文件记忆备份任务已停止")
-
-        if FileMemoryBackend._reconciliation_task and not FileMemoryBackend._reconciliation_task.done():
-            FileMemoryBackend._reconciliation_task.cancel()
-            try:
-                await FileMemoryBackend._reconciliation_task
-            except asyncio.CancelledError:
-                pass
-            FileMemoryBackend._reconciliation_task = None
-            logger.info("文件记忆数据一致性对账任务已停止")
+        await self._stop_loop_task(self._summary_task, "文件记忆摘要任务")
+        self._summary_task = None
+        await self._stop_loop_task(self._backup_task, "文件记忆备份任务")
+        self._backup_task = None
+        await self._stop_loop_task(self._reconciliation_task, "文件记忆数据一致性对账任务")
+        self._reconciliation_task = None
 
         if self._conn:
             try:
@@ -572,24 +709,35 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         facts = extract_facts(content)
         if not facts:
             return
-        if user_id not in self._recent_facts:
-            self._recent_facts[user_id] = []
-        for fact in facts:
-            if fact not in self._recent_facts[user_id]:
-                self._recent_facts[user_id].append(fact)
-        max_buffer = self._get_cfg().effort_high_memory_top_k * 2
-        if len(self._recent_facts[user_id]) > max_buffer:
-            self._recent_facts[user_id] = self._recent_facts[user_id][-max_buffer:]
-        asyncio.create_task(self._persist_recent_facts())
+        async with self._facts_lock:
+            if user_id not in self._recent_facts:
+                self._recent_facts[user_id] = []
+            for fact in facts:
+                if fact not in self._recent_facts[user_id]:
+                    self._recent_facts[user_id].append(fact)
+            max_buffer = self._get_cfg().effort_high_memory_top_k * 2
+            if len(self._recent_facts[user_id]) > max_buffer:
+                self._recent_facts[user_id] = self._recent_facts[user_id][-max_buffer:]
+        task = asyncio.create_task(self._persist_recent_facts())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        task.add_done_callback(_log_task_exception)
 
     async def _persist_recent_facts(self):
-        if not self._recent_facts:
-            return
+        async with self._facts_lock:
+            if not self._recent_facts:
+                return
+            snapshot = dict(self._recent_facts)
         self._personality_dir.mkdir(parents=True, exist_ok=True)
         tmp = self._personality_dir / "recent_facts.json.tmp"
-        try:
-            tmp.write_text(json.dumps(self._recent_facts, ensure_ascii=False), encoding="utf-8")
+
+        def _write():
+            tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
             os.replace(str(tmp), str(self._personality_dir / "recent_facts.json"))
+
+        try:
+            # 同步磁盘 IO 放入线程池，避免阻塞事件循环（异步协程内同步写盘）
+            await asyncio.to_thread(_write)
         except Exception as e:
             logger.debug(f"持久化 recent_facts 失败: {e}")
 
@@ -610,14 +758,14 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                     section = content[idx:next_section] if next_section != -1 else content[idx:]
                     parts.append(section.strip())
 
-            recent = self._recent_facts.get(user_id, [])
+            recent = list(self._recent_facts.get(user_id, []))
             if recent:
                 recent_block = "## 近期发现\n\n" + "\n".join(f"- {f}" for f in recent)
                 parts.append(recent_block)
 
         return "\n\n---\n\n".join(parts) if parts else ""
 
-    async def _load_all_records(self, conn: Optional[aiosqlite.Connection] = None) -> List[dict]:
+    async def _load_all_records(self, conn: aiosqlite.Connection | None = None) -> list[dict]:
         if conn is None:
             conn = await self._get_conn()
         cursor = await conn.execute(

@@ -23,7 +23,6 @@ NapCat OneBot V11 实现差异隔离层。
   - 适配器配置：base/config_views/system_configs.py (OneBotConfig)
 """
 
-from typing import Optional, List
 
 from base.message import IncomingSegment, OutgoingSegment
 from utils.infra.logger import logger
@@ -43,7 +42,7 @@ def _is_napcat_mode() -> bool:
         return False
 
 
-def apply_napcat_segment_fallback(seg: OutgoingSegment) -> Optional[OutgoingSegment]:
+def apply_napcat_segment_fallback(seg: OutgoingSegment) -> OutgoingSegment | None:
     """NapCat 模式下处理不受支持的出站段类型。
 
     对于 NapCat 明确不支持发送的段类型，返回文本替换段；
@@ -125,7 +124,7 @@ def apply_napcat_inbound_image(seg: IncomingSegment) -> IncomingSegment:
     return seg
 
 
-def apply_napcat_forward_nodes(nodes: List[dict]) -> List[dict]:
+def apply_napcat_forward_nodes(nodes: list[dict]) -> list[dict]:
     """NapCat 模式下修正合并转发节点的字段类型。
 
     NapCat 底层使用 protobuf 协议通信，要求合并转发节点中的 user_id

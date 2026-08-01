@@ -6,10 +6,9 @@
 由于模块级 on_message 装饰器等代码在导入时执行，
 此处测试从模块中提取出的核心逻辑片段。
 """
-import sys
 import asyncio
+import sys
 import unittest
-from unittest.mock import patch, MagicMock
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -48,8 +47,9 @@ class TestMessageDedupLogic(unittest.TestCase):
 
     def test_ttl_cache_expiry(self):
         try:
-            from cachetools import TTLCache
             import time
+
+            from cachetools import TTLCache
             cache = TTLCache(maxsize=100, ttl=0.1)
             cache["test"] = "value"
             self.assertIn("test", cache)

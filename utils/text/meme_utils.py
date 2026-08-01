@@ -10,11 +10,10 @@
   - 三张映射表（emoji / face / mface）由 JSON 文件驱动，WebUI 可运行时修改
 """
 
-import re
 import hashlib
 import json
+import re
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 from core.config_view import NetworkConfig
 from utils.infra.logger import logger
@@ -43,8 +42,8 @@ def init_meme_storage() -> Path:
 def calculate_file_hash(file_path: Path) -> str:
     try:
         sha256 = hashlib.sha256()
-        with open(file_path, 'rb') as f:
-            for chunk in iter(lambda: f.read(4096), b''):
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(4096), b""):
                 sha256.update(chunk)
         return sha256.hexdigest()
     except Exception as e:
@@ -54,7 +53,7 @@ def calculate_file_hash(file_path: Path) -> str:
 
 # ==================== 表情包标签解析 ====================
 
-_MEME_TAG_PATTERN = re.compile(r'\[表情:(.*?)\]')
+_MEME_TAG_PATTERN = re.compile(r"\[表情:(.*?)\]")
 
 
 # =============================================================================
@@ -151,7 +150,7 @@ def _load_json_map(name: str, default: dict) -> dict:
     path = _map_path(name)
     if path.exists():
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             logger.debug(f"表情映射 {name}: 从 {path} 加载了 {len(data)} 条")
             return data
@@ -194,7 +193,7 @@ def extract_meme_tags(text: str) -> tuple[str, list[str]]:
         tag = m.group(1).strip()
         if tag:
             tags.append(tag)
-    clean_text = _MEME_TAG_PATTERN.sub('', text).strip()
+    clean_text = _MEME_TAG_PATTERN.sub("", text).strip()
     return clean_text, tags
 
 
@@ -237,7 +236,7 @@ def tag_to_emoji(tag: str) -> str | None:
 # 回退链解析：标签 → 最佳可用表情资源
 # =============================================================================
 
-MemeResolution = Tuple[Optional[str], Optional[dict]]
+MemeResolution = tuple[str | None, dict | None]
 
 
 async def resolve_meme_tag(tag: str, meme_service=None) -> MemeResolution:
@@ -273,7 +272,7 @@ async def resolve_meme_tag(tag: str, meme_service=None) -> MemeResolution:
     return None, None
 
 
-def _resolve_tag_fuzzy(tag_lower: str, mapping: dict) -> Optional[dict]:
+def _resolve_tag_fuzzy(tag_lower: str, mapping: dict) -> dict | None:
     if tag_lower in mapping:
         return mapping[tag_lower]
     for key, value in mapping.items():
@@ -282,7 +281,7 @@ def _resolve_tag_fuzzy(tag_lower: str, mapping: dict) -> Optional[dict]:
     return None
 
 
-def _resolve_tag_fuzzy_int(tag_lower: str, mapping: dict) -> Optional[int]:
+def _resolve_tag_fuzzy_int(tag_lower: str, mapping: dict) -> int | None:
     if tag_lower in mapping:
         return mapping[tag_lower]
     for key, value in mapping.items():

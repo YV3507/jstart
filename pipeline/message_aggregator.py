@@ -22,8 +22,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Sequence
-from typing import Dict, List, Optional, Tuple
 
 from utils.infra.logger import logger
 
@@ -37,20 +37,30 @@ class _AggregationBuffer:
         text_segments: 消息片段列表
         host_task_id: 当前正在等待聚集的 handler 的 task id
         completed: 当聚集提前完成时（max_segments），用于唤醒 host handler
+        updated: 有新消息 push 时置位，host 据此重新计算剩余等待时间
+        last_push_time: 最后一条消息的到达时间（monotonic）
         result: 聚集完成后的聚合文本
     """
 
     __slots__ = (
-        "user_id", "conversation_id", "text_segments",
-        "host_task_id", "completed", "result",
+        "completed",
+        "conversation_id",
+        "host_task_id",
+        "last_push_time",
+        "result",
+        "text_segments",
+        "updated",
+        "user_id",
     )
 
     def __init__(self, user_id: str, conversation_id: str):
         self.user_id = user_id
         self.conversation_id = conversation_id
-        self.text_segments: List[str] = []
-        self.host_task_id: Optional[int] = None
+        self.text_segments: list[str] = []
+        self.host_task_id: int | None = None
         self.completed = asyncio.Event()
+        self.updated = asyncio.Event()  # 有新消息 push 时置位，用于重置 host 的等待计时
+        self.last_push_time: float = time.monotonic()  # 最后一条消息的到达时间
         self.result: str = ""
 
     def __repr__(self) -> str:
@@ -84,7 +94,7 @@ class MessageAggregator:
         self._timeout = timeout
         self._max_segments = max_segments
         self._separator = separator
-        self._buffers: Dict[str, _AggregationBuffer] = {}
+        self._buffers: dict[str, _AggregationBuffer] = {}
 
     # ── 属性 ───────────────────────────────────────────────────────
 
@@ -153,7 +163,7 @@ class MessageAggregator:
 
     async def push(
         self, user_id: str, conversation_id: str, text: str,
-    ) -> Tuple[Optional[str], bool]:
+    ) -> tuple[str | None, bool]:
         """追加消息片段，触发条件满足时返回聚合文本。
 
         行为逻辑：
@@ -179,6 +189,10 @@ class MessageAggregator:
 
         if buf is not None:
             buf.text_segments.append(text)
+            # 刷新"最后一条消息"时间，并唤醒等待中的 host 重新计时
+            buf.last_push_time = time.monotonic()
+            if buf.host_task_id is not None:
+                buf.updated.set()
 
             # 达到最大片段数 → 立即 flush
             if len(buf.text_segments) >= self._max_segments:
@@ -192,20 +206,27 @@ class MessageAggregator:
             buf.host_task_id = current_task_id
             return (None, True)
 
-        # 无缓冲区 → 创建新缓冲区并成为 host
+        # 无缓冲区 → 创建新缓冲区
         new_buf = _AggregationBuffer(user_id, conversation_id)
         new_buf.text_segments.append(text)
-        new_buf.host_task_id = current_task_id
         self._buffers[key] = new_buf
+        # 达到最大片段数 → 立即 flush（与已有缓冲区路径保持一致，
+        # 否则 max_segments=1 时首条消息永远不会立即 flush，只能等超时）
+        if len(new_buf.text_segments) >= self._max_segments:
+            return (self._do_flush(key, new_buf), False)
+        # 未满 → 成为 host
+        new_buf.host_task_id = current_task_id
         return (None, True)
 
     async def wait_for_aggregation(
         self, user_id: str, conversation_id: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         """等待消息聚集完成（由 host handler 调用）。
 
         行为逻辑：
-          - 等待 self._timeout 秒，或等待 completed Event 被 set（max_segments 提前触发）
+          - 从"最后一条消息"开始计时，等待 self._timeout 秒；
+            窗口期内新消息 push 会刷新 deadline 并唤醒本等待重新计时
+          - 或等待 completed Event 被 set（max_segments 提前触发）
           - 超时后直接 flush 缓冲区并返回聚合文本
           - 如果缓冲区已被其他 handler flush，返回 None
 
@@ -221,19 +242,54 @@ class MessageAggregator:
         if buf is None:
             return None
 
-        # 等待超时或被其他 handler 提前唤醒（max_segments）
-        try:
-            await asyncio.wait_for(
-                buf.completed.wait(), timeout=self._timeout,
+        # 归属校验：仅当前缓冲的 host handler（任务）可等待并 flush 该缓冲。
+        # 过期 host 的 push 缓冲可能已被他人 flush 并重建为新一轮缓冲，
+        # 若此时按 key 直接接管，会误抢新一轮缓冲导致其消息静默丢失。
+        # （与 cancel() 的归属校验语义一致）
+        current_task_id = id(asyncio.current_task())
+        if buf.host_task_id is not None and buf.host_task_id != current_task_id:
+            logger.debug(
+                f"消息聚集等待被忽略: key={key}, 缓冲归其他 host 所有"
+                f"(host={buf.host_task_id}, current={current_task_id})"
             )
-        except asyncio.TimeoutError:
-            pass
-
-        # 超时后尝试 flush
-        buf = self._buffers.pop(key, None)
-        if buf is None:
-            # 已被其他 handler flush（max_segments 路径）
             return None
+
+        # 从最后一条消息开始计时：每次有新消息 push 都会延长 deadline
+        deadline = buf.last_push_time + self._timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            updated_task = asyncio.create_task(buf.updated.wait())
+            completed_task = asyncio.create_task(buf.completed.wait())
+            try:
+                done, _ = await asyncio.wait(
+                    {updated_task, completed_task},
+                    timeout=remaining,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if completed_task in done:
+                    # 已被其他 handler flush（max_segments 路径）
+                    break
+                # updated 被置位：有新消息，重新基于新 deadline 计时
+                buf.updated.clear()
+                deadline = buf.last_push_time + self._timeout
+            except asyncio.TimeoutError:
+                break
+            finally:
+                updated_task.cancel()
+                completed_task.cancel()
+                # await 取消完成：避免 Task was destroyed but pending 警告
+                #（CancelledError 被 return_exceptions 吞掉）
+                await asyncio.gather(updated_task, completed_task, return_exceptions=True)
+
+        # 超时后尝试 flush：仅当缓冲区仍是本 host 等待的那一个对象时才 pop。
+        # 等待期间缓冲区可能已被其他路径 flush（max_segments）后由新消息
+        # 重建为新一轮缓冲；此时按 key pop 会误删新一轮缓冲，
+        # 导致新一轮消息被 join 后丢失、其 host 等到空（无回复）。
+        if self._buffers.get(key) is not buf:
+            return None
+        del self._buffers[key]
 
         result = self._join_segments(buf.text_segments)
         logger.debug(
@@ -261,7 +317,12 @@ class MessageAggregator:
         if buf is None:
             return ""
 
-        return self._join_segments(buf.text_segments)
+        result = self._join_segments(buf.text_segments)
+        # 与 _do_flush 保持一致：写入结果并通过 completed 事件唤醒等待中的 host handler，
+        # 防止 host 在 wait_for_aggregation 中一直等到超时后因缓冲区已被移除而返回 None
+        buf.result = result
+        buf.completed.set()
+        return result
 
     def cancel(self, user_id: str, conversation_id: str) -> None:
         """取消指定会话的待处理聚集任务。
@@ -274,8 +335,19 @@ class MessageAggregator:
             conversation_id: 会话标识
         """
         key = self._make_key(user_id, conversation_id)
-        buf = self._buffers.pop(key, None)
+        buf = self._buffers.get(key)
         if buf is None:
             return
+        # 归属校验：仅允许缓冲区当前的 host handler（任务）取消自己的缓冲。
+        # 防止上一轮 host 的 finally 清理误杀新一轮已建立的聚集缓冲，
+        # 导致新一轮消息被 pop 后无 host 处理，消息静默丢失（无回复）。
+        current_task_id = id(asyncio.current_task())
+        if buf.host_task_id is not None and buf.host_task_id != current_task_id:
+            logger.debug(
+                f"消息聚集取消被忽略: key={key}, 缓冲归其他 host 所有"
+                f"(host={buf.host_task_id}, current={current_task_id})"
+            )
+            return
+        self._buffers.pop(key, None)
         buf.completed.set()
         logger.debug(f"消息聚集已取消: key={key}, segments={len(buf.text_segments)}")

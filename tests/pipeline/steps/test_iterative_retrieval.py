@@ -10,19 +10,12 @@
 
 import sys
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
-from typing import List
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from pipeline.steps.memory_steps import (
-    _is_sufficient,
-    _extract_gap_description,
-    _build_sufficiency_prompt,
-)
 
 
 class TestIterativeUtils(unittest.TestCase):

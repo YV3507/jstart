@@ -26,40 +26,40 @@
   微信用户被分配伪 QQ 号，详见 adapters/wechat/event.py 中的详细注释。
 """
 
-from .message import (
-    wechat_to_text,
-    onebot_message_to_text,
-)
+from .bot import WeChatBotAdapter
+from .degrade import degrade_reply
 from .event import (
-    wechat_message_to_base_event,
+    compute_fake_qq,
     get_or_create_fake_qq,
     get_wx_user_id,
     set_bot_fake_qq,
-    compute_fake_qq,
+    wechat_message_to_base_event,
 )
-from .degrade import degrade_reply
-from .rate_limiter import SlidingWindowRateLimiter
-from .bot import WeChatBotAdapter
 from .heartbeat import (
-    update_last_active,
     get_expired_users,
-    mark_no_reply,
     is_passive,
+    mark_no_reply,
+    update_last_active,
 )
+from .message import (
+    onebot_message_to_text,
+    wechat_to_text,
+)
+from .rate_limiter import SlidingWindowRateLimiter
 
 __all__ = [
-    "wechat_to_text",
-    "onebot_message_to_text",
-    "wechat_message_to_base_event",
-    "get_or_create_fake_qq",
-    "get_wx_user_id",
-    "set_bot_fake_qq",
-    "compute_fake_qq",
-    "degrade_reply",
     "SlidingWindowRateLimiter",
     "WeChatBotAdapter",
-    "update_last_active",
+    "compute_fake_qq",
+    "degrade_reply",
     "get_expired_users",
-    "mark_no_reply",
+    "get_or_create_fake_qq",
+    "get_wx_user_id",
     "is_passive",
+    "mark_no_reply",
+    "onebot_message_to_text",
+    "set_bot_fake_qq",
+    "update_last_active",
+    "wechat_message_to_base_event",
+    "wechat_to_text",
 ]

@@ -13,18 +13,27 @@ Agent 工具包。
 使用 ToolRegistry 统一管理和注册。
 """
 
-from .base import ToolRegistry, BaseTool
-from .search_memory import SearchMemoryTool
-from .web_search import WebSearchTool
-from .oni_wiki import OniWikiTool
-from .oni_rag import OniRagSearchTool
+from .base import BaseTool, ToolRegistry
 from .fetch_url import FetchUrlTool
+from .msg_history import GetFriendMsgHistoryTool, GetGroupMsgHistoryTool
+from .oni_rag import OniRagSearchTool
+from .oni_wiki import OniWikiTool
+from .search_memory import SearchMemoryTool
+from .skill_execution import SkillExecutionTool, skill_execution_tool
 from .system_time import SystemTimeTool
-from .msg_history import GetGroupMsgHistoryTool, GetFriendMsgHistoryTool
+from .web_search import WebSearchTool
 
 __all__ = [
-    "ToolRegistry", "BaseTool",
-    "SearchMemoryTool", "WebSearchTool",
-    "OniWikiTool", "OniRagSearchTool", "FetchUrlTool", "SystemTimeTool",
-    "GetGroupMsgHistoryTool", "GetFriendMsgHistoryTool",
+    "BaseTool",
+    "FetchUrlTool",
+    "GetFriendMsgHistoryTool",
+    "GetGroupMsgHistoryTool",
+    "OniRagSearchTool",
+    "OniWikiTool",
+    "SearchMemoryTool",
+    "SkillExecutionTool",
+    "SystemTimeTool",
+    "ToolRegistry",
+    "WebSearchTool",
+    "skill_execution_tool",
 ]
