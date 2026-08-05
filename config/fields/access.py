@@ -16,7 +16,7 @@ ALLOWED_FRIEND_IDS = {987654321, 123456789}
 """允许机器人响应的好友/用户 ID 集合。结合 PRIVATE_CHAT_LIST_MODE 控制私聊访问。"""
 
 PRIVATE_CHAT_LIST_MODE = "whitelist"
-"""私聊列表模式。"whitelist" — 仅允许 ALLOWED_FRIEND_IDS 中的用户,"blacklist" — 禁止 BLACKLIST_USER_IDS 中的用户。"""
+"""私聊列表模式。"whitelist" — 仅允许 ALLOWED_FRIEND_IDS 中的用户；"blacklist" — 禁止 ALLOWED_FRIEND_IDS 中的用户（名单取反）。"""
 
 BLACKLIST_USER_IDS = []
 """用户黑名单列表。此列表中的用户（私聊或群聊）将被机器人忽略。"""
@@ -33,7 +33,7 @@ KEYWORD_LIST = ["Jia", "小叽"]
 """触发关键词列表。消息中包含任一关键词（匹配模式由 KEYWORD_MATCH_MODE 决定）即触发机器人。"""
 
 KEYWORD_MATCH_MODE = "contain"
-"""关键词匹配模式："contain" — 消息包含关键词即触发；"exact" — 消息完全等于关键词才触发。"""
+"""关键词匹配模式："contain" — 消息包含关键词即触发；"exact" — 消息完全等于关键词才触发；"regex" — 关键词按正则表达式匹配。"""
 
 KEYWORD_AT_PRIORITY = True
 """@优先于关键词。启用后，@机器人的消息即使不含关键词也触发；禁用后，必须同时满足 @ 和关键词条件。"""

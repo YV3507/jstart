@@ -95,7 +95,7 @@ async def _iterative_retrieval(
     max_rounds = getattr(cfg, "memory_iterative_retrieval_max_rounds", 2)
 
     for round_idx in range(max_rounds + 1):
-        # 检索（top_k 逐轮递减）
+        # 检索（后续轮将 effort 降为 medium）
         if not ctx.memory_service:
             break
         adjusted_effort = effort if round_idx == 0 else "medium"

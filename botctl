@@ -46,11 +46,11 @@ case "$1" in
         tail -f $BOT_ERR_LOG
         ;;
     export-memory)
-        echo "导出长期记忆..."
+        echo "导出文件后端长期记忆..."
         cd $PROJECT_DIR
         source $VENV_DIR/bin/activate
         output="${2:-memory_export.jsonl}"
-        python scripts/export_memory.py "$output"
+        python scripts/export_file_memory.py "$output"
         ;;
 
     # ==================== ChromaDB 容器管理（可选后端）====================

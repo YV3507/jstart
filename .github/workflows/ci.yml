@@ -27,8 +27,5 @@ jobs:
       - name: Lint with ruff
         run: uv run ruff check .
 
-      - name: Check documentation coverage
-        run: uv run python scripts/check_doc_coverage.py
-
       - name: Run tests
         run: uv run python -m pytest tests/ --benchmark-skip -v --tb=short

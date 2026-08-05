@@ -95,8 +95,8 @@ PLUGIN_HOOK_TIMEOUT = 5.0
 # Agent 历史与压缩
 # =============================================================================
 
-AGENT_HISTORY_MAX_MSGS = 50
-"""Agent 历史消息最大条数。超过时截断最早的消息。"""
+# 注意：AGENT_HISTORY_MAX_MSGS 唯一定义于 config/fields/message.py（短期上下文段），
+# 本文件不再重复定义，避免因导入顺序产生静默覆盖。
 
 COMPRESSION_SUMMARY_MODEL = ""
 """压缩摘要所用模型名称。留空时使用默认对话模型。"""
@@ -137,7 +137,7 @@ ENABLE_GET_FRIEND_MSG_HISTORY = True
 """是否启用好友历史消息工具。启用后 Agent 可查询与指定好友的近期聊天记录。"""
 
 WEB_SEARCH_API_TYPE = "aliyun_iqs"
-"""联网搜索 API 类型。可选值: "aliyun_iqs" — 阿里云智能开放搜索；"brave" — Brave Search；"tavily" — Tavily Search。"""
+"""联网搜索 API 类型。可选值: "aliyun_iqs" — 阿里云智能开放搜索；"duckduckgo" — DuckDuckGo；"brave" — Brave Search；"tavily" — Tavily Search。配置为空时回退 duckduckgo。"""
 
 ALIYUN_IQS_API_KEY = "your-aliyun-iqs-api-key"
 """阿里云 IQS（智能开放搜索）API 密钥。用于调用阿里云 AI 搜索服务。"""

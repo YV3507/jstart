@@ -25,7 +25,7 @@
 
 | 类别 | 技术 |
 |------|------|
-| 框架 | 协议前置抽象层 + NoneBot2 绑定薄层（仅在 `core/event_bindings.py` 直接依赖） |
+| 框架 | 协议前置抽象层 + NoneBot2 绑定层（命令绑定层 `core/event_bindings.py`、`core/runtime.py` 与 OneBot 适配器 `adapters/onebot_v11/` 直接依赖 nonebot，业务逻辑经 `base/` 抽象） |
 | 适配器 | `adapters/onebot_v11/`（QQ）+ `adapters/wechat/`（微信）|
 | LLM | OpenAI Python SDK（兼容 DeepSeek、通义千问等）|
 | 记忆 | 文件记忆（JSONL + FTS5 + 实体关系表），可选 ChromaDB |
@@ -42,7 +42,7 @@
 | 机器人不回复 | 群不在白名单、未 @ | 检查 `ALLOWED_GROUP_IDS` |
 | 百度 OCR 报错 | 密钥无效、配额用尽 | 搜索日志 `baidu_error_handler` |
 | 记忆无检索结果 | 未启用或数据量少 | 确认 `ENABLE_LONG_TERM_MEMORY=True` |
-| WebUI 空白 | 静态文件未构建 | `cd webui-frontend && npm run build` |
+| WebUI 空白 | 静态文件未构建 | `cd webui-frontend && npm run build`，并将 `dist/` 复制到 `webui/static/` |
 
 ---
 
@@ -56,8 +56,3 @@
 | **开发者** | [架构设计](docs/architecture.md) → [二次开发指南](docs/dev-guide.md) |
 | **运维** | [架构设计](docs/architecture.md) → [`config/fields/`](config/fields/) |
 
----
-
-## 📜 许可证
-
-MIT License. 详见 [LICENSE](LICENSE) 文件。

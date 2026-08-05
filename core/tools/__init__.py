@@ -3,14 +3,17 @@
 Agent 工具包。
 
 公开的工具有：
-  - SearchMemoryTool : 长期记忆检索
-  - WebSearchTool    : 联网搜索（阿里云 IQS）
-  - OniWikiTool      : 《缺氧》Wiki 查询
-  - OniRagSearchTool : 《缺氧》本地 RAG 知识库搜索
-  - FetchUrlTool     : URL 原始 HTML 获取
-  - SystemTimeTool   : 服务器系统时间查询
+  - SearchMemoryTool        : 长期记忆检索（需 conversation_id）
+  - WebSearchTool           : 联网搜索（阿里云 IQS / DuckDuckGo / Brave / Tavily）
+  - OniWikiTool             : 《缺氧》Wiki 查询
+  - OniRagSearchTool        : 《缺氧》本地 RAG 知识库搜索
+  - FetchUrlTool            : URL 内容获取与可读文本提取
+  - SystemTimeTool          : 服务器系统时间查询
+  - GetGroupMsgHistoryTool  : 群聊历史消息查询
+  - GetFriendMsgHistoryTool : 好友历史消息查询
+  - SkillExecutionTool      : Skill 执行（沙箱隔离）
 
-使用 ToolRegistry 统一管理和注册。
+使用 ToolRegistry 统一管理和注册（实例见 core/services/agent.py）。
 """
 
 from .base import BaseTool, ToolRegistry

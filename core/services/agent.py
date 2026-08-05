@@ -21,7 +21,7 @@ Agent 服务 — 工具调用循环与多步推理引擎。
 关联文档：
   - 工具系统基类：core/tools/base.py
   - Agent 压缩逻辑：core/services/agent_compaction.py
-  - Agent 配置：config/fields/llm.py（AGENT_* 系列）
+  - Agent 配置：config/fields/agent.py（AGENT_* 系列）
   - RTK 裁剪：core/tools/rtk_filter.py
 """
 
@@ -73,16 +73,19 @@ from .agent_hook_mixin import AgentHookMixin
 #   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
 #   - warm_cache: bool          — 是否支持缓存预热（Agent 在工具结果注入量大时预填充 LLM 缓存）
 #
-# 工具的启用/禁用由 ToolConfig 控制（config/fields/llm.py 的 TOOL_ENABLE_* 系列），
+# 工具的启用/禁用由 ToolConfig 控制（config/fields/agent.py 的 ENABLE_* 系列），
 # 在 get_tools() 中根据配置过滤返回。新增工具只需在此注册 + 在 ToolConfig 加开关。
 #
 # 当前注册的工具列表：
-#   SearchMemoryTool  — 语义检索长期记忆（需 conversation_id）
-#   WebSearchTool     — 联网搜索（阿里云 IQS / Brave / Tavily 多供应商）
-#   OniWikiTool       — 缺氧 Wiki 知识库查询（通过 MediaWiki API）
-#   OniRagSearchTool  — 缺氧 RAG 检索增强查询（结合向量库）
-#   FetchUrlTool      — 通用 URL 内容获取
-#   SystemTimeTool    — 获取当前系统时间（零外部依赖）
+#   SearchMemoryTool       — 语义检索长期记忆（需 conversation_id）
+#   WebSearchTool          — 联网搜索（阿里云 IQS / DuckDuckGo / Brave / Tavily 多引擎）
+#   OniWikiTool            — 缺氧 Wiki 知识库查询（通过 MediaWiki API）
+#   OniRagSearchTool       — 缺氧 RAG 检索增强查询（结合向量库）
+#   FetchUrlTool           — 通用 URL 内容获取
+#   SystemTimeTool         — 获取当前系统时间（零外部依赖）
+#   GetGroupMsgHistoryTool — 查询指定群的近期聊天记录
+#   GetFriendMsgHistoryTool— 查询与指定好友的近期聊天记录
+#   SkillExecutionTool     — 执行用户自定义 Skills（沙箱隔离）
 _tool_registry = ToolRegistry()
 _tool_registry.register(SearchMemoryTool())
 _tool_registry.register(WebSearchTool())

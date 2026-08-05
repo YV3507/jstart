@@ -4,7 +4,7 @@ URL 获取与内容提取工具。
 根据提供的 URL 获取网页内容并提取结构化可读文本。
 
 使用 curl_cffi 模拟真实浏览器 TLS 指纹以绕过 Cloudflare 等反爬保护，
-若 curl_cffi 不可用则降级至 httpx。
+按 curl_cffi → cloudscraper → httpx 顺序逐级降级。
 使用 BeautifulSoup 从 HTML 中提取结构化可读文本（去除脚本、样式等噪音）。
 """
 

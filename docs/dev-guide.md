@@ -28,13 +28,15 @@
 - [ ] 在 `config/fields/*.py` 中添加了新的配置常量及其注释（类型、默认值、作用描述）
 - [ ] 在 `base/config_views/` 中添加了对应的 ConfigView（`_FIELD_NAMES` 引用新字段）
 - [ ] 如果新配置项影响 WebUI 展示，检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
-- [ ] 如果新配置项是敏感字段（API Key 等），在 ConfigView 中标记 `write_only=True`
+- [ ] 如果新配置项是敏感字段（API Key 等），在 `config/constants.py` 的 `FIELD_VISIBILITY` 字典中为其添加 `write_only` 分类（ConfigView 不处理可见性，WebUI 按该字典过滤）
 
 ### 1.1 Mermaid 图表渲染扩展
 
 `utils/text/mermaid_renderer.py` 提供了 Mermaid 图表渲染能力，流程如下：
 
-1. **回复生成** (`reply_generation.py`): `markdown_to_text()` 保护 ` ```mermaid ` 块不被剥离，然后 `process_mermaid_blocks()` 渲染每个块为 PNG
+1. **回复生成** (`reply_generation.py`): `markdown_to_text()` 保护 Mermaid 块不被剥离，然后 `process_mermaid_blocks()` 渲染每个块为 PNG。支持两种输入格式：
+   - Markdown 围栏：```` ```mermaid \n...\n``` ````
+   - 自定义标签：`[Mermaid 图表]\n...\n[/Mermaid]`（也接受短闭合 `[/M图表]`；渲染失败/禁用时统一回退为 `[Mermaid 图表]...[/Mermaid]` 纯文本）
 2. **渲染服务**：默认使用 `mermaid.ink` API（零依赖），可通过 `MERMAID_RENDER_SERVICE` 切换到自建服务
 3. **缓存机制**：渲染结果按 SHA256 哈希缓存到 `data/mermaid_cache/`，相同代码不重复请求
 4. **消息发送** (`message_sender.py`): `[mermaid:UUID]` 标签在 `send_reply()` 中被自动转换为图片段发送
@@ -42,12 +44,12 @@
 
 ### 图片发送协议
 
-发送 Mermaid 渲染后的 PNG 图片时，采用 `file://` URI 方案而非 `base64://` 内嵌：
+发送 Mermaid 渲染后的 PNG 图片时，将本地绝对路径（经 `get_container_path()` 容器路径映射）直接作为 `MessageSegment.image(file=...)` 的参数传入，由 OneBot 实现层从磁盘读取，而非 `base64://` 内嵌：
 
-- **分段发送** (`_ProtocolSendStrategy._do_send_segment`): 使用 `Path(seg["content"]).as_uri()` 构造 `file://` URI 传给 `MessageSegment.image(file=...)`
-- **合并转发** (`_ProtocolSendStrategy._do_send_forward`): 同理使用 `file://` URI 构造转发节点
+- **分段发送** (`_ProtocolSendStrategy._do_send_segment`): 图片段直接传绝对路径给 `OutgoingMessage.image()`
+- **合并转发** (`_ProtocolSendStrategy._do_send_forward`): 同理以绝对路径构造 `ForwardNode` 转发节点
 
-**选择原因**：部分 OneBot 实现（如 NapCat、go-cqhttp）在合并转发节点中对 `base64://` 图片渲染支持不佳，导致图片静默丢失。`file://` URI 方案让 OneBot 后端直接从磁盘读取文件，绕过了 base64 解码的兼容性问题。
+**选择原因**：部分 OneBot 实现（如 NapCat、go-cqhttp）在合并转发节点中对 `base64://` 图片渲染支持不佳，导致图片静默丢失。绝对路径直传方案让 OneBot 后端直接从磁盘读取文件，绕过了 base64 解码的兼容性问题。
 
 ### Docker 部署适配
 
@@ -99,7 +101,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 | 步骤 | 文件 | 职责 | 失败处理 |
 |------|------|------|---------|
-| 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 昵称获取失败 fallback 为 "Bot" |
+| 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 空昵称 fallback "小叽"；获取失败 fallback "Bot" |
 | 2. check_permission | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 权限检查（黑名单/白名单/@触发/关键词） | 无权限时静默忽略 |
 | 3. wait_rate_limit | `message_context.py` | 用户级限流：阻塞等待窗口配额 | 等待直至配额释放，不拒绝消息 |
 | 4. extract_images | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 下载消息中的图片 | 下载失败跳过该图片 |
@@ -114,7 +116,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 > **⚡ `is_context_safe()`** 由 `pipeline/runner.py` 以 `asyncio.create_task` 创建，与 `route()` 并行执行，在 `route()` 返回后 await 结果。非 `MessageContext` 的独立顺序步骤。
 
-**事务性回滚**：步骤 2/3 失败时通过 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）。
+**事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
 ---
 
@@ -219,8 +221,8 @@ dispatcher.register_notice_handler(handle_my_notice,
 
 | 工具 | 用途 |
 |------|------|
-| `check_admin(user_id, send_func=None) → bool` | 检查是否为管理员 |
-| `check_whitelist(user_id, group_id, is_group, send_func=None) → bool` | 检查白名单/黑名单：群聊检查 `allowed_group_ids`，私聊由 `private_chat_list_mode` 决定（`whitelist`/`blacklist`）|
+| `await check_admin(user_id, send_func=None) → bool` | 检查是否为管理员（`async`） |
+| `await check_whitelist(user_id, group_id, is_group, send_func=None) → bool` | 检查白名单/黑名单：群聊检查 `allowed_group_ids`，私聊由 `private_chat_list_mode` 决定（`whitelist`/`blacklist`）|
 
 **私聊名单模式**（`private_chat_list_mode`）的行为详见[命令参考 - 权限机制](commands.md#三权限机制)。
 
@@ -273,7 +275,7 @@ register_cache_cleaner(_clear)
 
 ## 七、提示词扩展
 
-系统提示词通过 [`config/prompts.py`](../config/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词只需在 `PromptRegistry` 中注册模板，服务中通过 `PROMPT_REGISTLER.render(name, **kwargs)` 获取。
+系统提示词通过 [`config/prompts.py`](../config/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词通过 `get_prompt_registry()` 获取全局注册表，再 `register(PromptSection(...))` 注册，最终由 `assemble()` 组装为完整系统提示词。
 
 ---
 
@@ -290,10 +292,10 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 服务 | 实现文件 | 配置字段 |
 |------|---------|---------|
 | LLM API（OpenAI 兼容） | [`core/services/llm.py`](../core/services/llm.py) | `config/fields/llm.py` |
-| 百度云 OCR | [`core/services/ocr.py`](../core/services/ocr.py) | `config/fields/core.py` |
-| 百度云内容审核 | [`core/services/audit.py`](../core/services/audit.py) | `config/fields/core.py` |
-| DashScope Rerank | [`utils/network/rerank.py`](../utils/network/rerank.py) | `config/fields/llm.py` |
-| 阿里云 IQS（联网搜索） | [`utils/network/aliyun_iqs.py`](../utils/network/aliyun_iqs.py) | `config/fields/llm.py` |
+| 百度云 OCR | [`core/services/ocr.py`](../core/services/ocr.py) | `config/fields/vision.py` |
+| 百度云内容审核 | [`core/services/audit.py`](../core/services/audit.py) | `config/fields/security.py` |
+| DashScope Rerank | [`utils/network/rerank.py`](../utils/network/rerank.py) | `config/fields/memory.py` |
+| 阿里云 IQS（联网搜索） | [`utils/network/aliyun_iqs.py`](../utils/network/aliyun_iqs.py) | `config/fields/agent.py` |
 
 ### 9.1 内部工具模块
 
@@ -317,9 +319,9 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 短期上下文管理 | [`pipeline/manager.py`](../pipeline/manager.py) | 短期上下文 CRUD、Agent 历史提交 `commit_agent_history()` |
 | 消息发送器 | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
 | 上下文安全扫描 | [`pipeline/security.py`](../pipeline/security.py) | 多轮渐进式攻击检测（`is_context_safe()`） |
-| 事件处理器入口 | [`handlers/message.py`](../handlers/message.py) | **唯一**使用 NoneBot `on_message` 的地方 |
+| 事件处理器入口 | [`handlers/message.py`](../handlers/message.py) | 唯一直接使用 NoneBot `on_message` **装饰器**的文件（`core/event_bindings.py` 亦调用 `on_message` 做命令/通知绑定） |
 | 配置注入 | [`base/configurable.py`](../base/configurable.py) | `Configurable` 混入类，提供统一 `_get_cfg()` |
-| ConfigView 基类 | [`base/config_view_base.py`](../base/config_view_base.py) | `ConfigViewBase` + `_SettingsMeta` 元类
+| ConfigView 基类 | [`base/config_view_base.py`](../base/config_view_base.py) | `ConfigViewBase`；字段映射元类 `_SettingsMeta` 在 [`config/config_loader.py`](../config/config_loader.py#L118)
 
 ### 10.2 事件处理器（handlers/）
 
@@ -327,7 +329,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 | 处理器 | 文件 | 触发条件 | 职责 |
 |--------|------|---------|------|
-| 主消息处理器 | [`handlers/message.py`](../handlers/message.py) | 任何非命令的群/私聊消息 | 消息去重 → 协议前置转换 → 委托 `pipeline/runner.py::run_message_pipeline` 执行 12 步管线（项目**唯一**直接使用 NoneBot `on_message` 装饰器的文件） |
+| 主消息处理器 | [`handlers/message.py`](../handlers/message.py) | 任何非命令的群/私聊消息 | 消息去重 → 协议前置转换 → 委托 `pipeline/runner.py::run_message_pipeline` 执行 12 步管线（项目中唯一以 `on_message` 装饰器形式注册的处理器文件；`core/event_bindings.py` 亦调用 `on_message()` 做命令/通知动态绑定） |
 | 戳一戳通知 | [`handlers/poke.py`](../handlers/poke.py) | 机器人被戳一戳 | 根据配置回戳或回复消息 |
 | 表情包收集 | [`handlers/collector.py`](../handlers/collector.py) | 群聊中的图片消息 | 自动将图片添加至表情包库 |
 | 微信桥接 | [`handlers/wechat_bridge.py`](../handlers/wechat_bridge.py) | 启动时（`on_startup` 事件） | 注册微信消息回调，将微信消息转交 `pipeline/runner.py::run_message_pipeline` 走同一 12 步管线 |

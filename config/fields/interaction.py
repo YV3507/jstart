@@ -10,7 +10,7 @@ POKE_RESPONSE_MODE = "poke_back"
 """戳一戳回复模式。"poke_back" — 回戳用户；"reply_message" — 回复文字消息。"""
 
 POKE_RESPONSE_MESSAGE = "怎么了吗"
-"""戳一戳回复文字内容。POKE_RESPONSE_MODE 为 "text" 时发送此文本。"""
+"""戳一戳回复文字内容。POKE_RESPONSE_MODE 为 "reply_message" 时发送此文本。"""
 
 ENABLE_AUTO_COLLECT_MEME = False
 """是否自动收集表情包。启用后自动下载并存储群聊中出现的自定义表情（非 QQ 官方表情）。"""

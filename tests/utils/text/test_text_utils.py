@@ -230,3 +230,33 @@ class TestMarkdownToText:
         assert "graph LR; A;" in result
         assert "x = 1" in result  # 代码内容保留
         assert "```python" not in result  # fence 移除
+
+    def test_mermaid_tag_block_preserved_in_output(self):
+        """[Mermaid 图表]...[/Mermaid] 块应保留不被 markdown_to_text 剥离。"""
+        text = "说明\n[Mermaid 图表]\nflowchart LR\n    A --> B\n[/Mermaid]\n结束"
+        result = markdown_to_text(text)
+        assert "[Mermaid 图表]" in result
+        assert "flowchart LR" in result
+        assert "A --> B" in result
+        assert "[/Mermaid]" in result
+        assert "说明" in result
+        assert "结束" in result
+
+    def test_mermaid_tag_block_short_close_preserved(self):
+        """[Mermaid 图表]...[/M图表] 短闭合块应保留。"""
+        text = "A\n[Mermaid 图表]\ngraph TD\n    X --> Y\n[/M图表]\nB"
+        result = markdown_to_text(text)
+        assert "[Mermaid 图表]" in result
+        assert "graph TD" in result
+        assert "X --> Y" in result
+        assert "[/M图表]" in result
+        assert "A" in result
+        assert "B" in result
+
+    def test_mermaid_tag_block_content_not_mangled_by_markdown(self):
+        """标签块内疑似 Markdown 的内容（如 * 号）不应被清理。"""
+        text = "[Mermaid 图表]\nflowchart LR\n    A[值 *1] --> B[值 *2]\n[/Mermaid]"
+        result = markdown_to_text(text)
+        assert "[Mermaid 图表]" in result
+        assert "A[值 *1] --> B[值 *2]" in result
+        assert "[/Mermaid]" in result

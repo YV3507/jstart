@@ -162,6 +162,65 @@ class TestProcessMermaidBlocks:
         assert "Mid" in result
         assert "End" in result
 
+    @pytest.mark.asyncio
+    async def test_disabled_tag_block_normalized(self):
+        """禁用时 [Mermaid 图表] 标签块保留为纯文本，短闭合 [/M图表] 归一化为 [/Mermaid]。"""
+        text = "说明\n[Mermaid 图表]\nflowchart LR\n    A --> B\n[/M图表]\n结束"
+        result = await process_mermaid_blocks(text, enabled=False)
+        assert "[Mermaid 图表]" in result
+        assert "flowchart LR" in result
+        assert "A --> B" in result
+        assert "[/Mermaid]" in result
+        assert "[/M图表]" not in result
+        assert "说明" in result
+        assert "结束" in result
+
+    @pytest.mark.asyncio
+    async def test_enabled_tag_block_creates_tag_when_cache_exists(self, tmp_path):
+        """启用时 [Mermaid 图表] 标签块同样替换为 [mermaid:UUID]。"""
+        _cache.clear()
+        code = "flowchart LR\n    A --> B"
+        text = f"Before\n[Mermaid 图表]\n{code}\n[/Mermaid]\nAfter"
+        uuid = _mermaid_code_to_uuid(code)
+
+        cache_dir = tmp_path / "mermaid_cache"
+        cache_dir.mkdir(parents=True)
+        (cache_dir / f"{uuid}.png").write_bytes(b"fake_png_data")
+
+        result = await process_mermaid_blocks(
+            text, enabled=True, cache_dir=str(cache_dir),
+        )
+
+        assert f"[mermaid:{uuid}]" in result
+        assert "flowchart LR" not in result
+        assert "Before" in result
+        assert "After" in result
+
+    @pytest.mark.asyncio
+    async def test_enabled_mixed_formats(self, tmp_path):
+        """两种格式共存时均被识别。"""
+        _cache.clear()
+        code1 = "graph LR; A-->B;"
+        code2 = "graph TD; X-->Y;"
+        text = (
+            f"```mermaid\n{code1}\n```\n"
+            f"[Mermaid 图表]\n{code2}\n[/Mermaid]"
+        )
+        uuid1 = _mermaid_code_to_uuid(code1)
+        uuid2 = _mermaid_code_to_uuid(code2)
+
+        cache_dir = tmp_path / "mermaid_cache3"
+        cache_dir.mkdir(parents=True)
+        (cache_dir / f"{uuid1}.png").write_bytes(b"img1")
+        (cache_dir / f"{uuid2}.png").write_bytes(b"img2")
+
+        result = await process_mermaid_blocks(
+            text, enabled=True, cache_dir=str(cache_dir),
+        )
+
+        assert f"[mermaid:{uuid1}]" in result
+        assert f"[mermaid:{uuid2}]" in result
+
 
 class TestMermaidTagsToCode:
     def test_unknown_uuid_removed(self):
@@ -226,6 +285,25 @@ class TestRegexPatterns:
         match = _MERMAID_BLOCK_RE.search(text)
         assert match is not None
         assert "sequenceDiagram" in match.group(1)
+
+    def test_mermaid_block_re_tag_format(self):
+        text = "[Mermaid 图表]\nflowchart LR\n    J((J)) --> A1[与门1]\n[/Mermaid]"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is not None
+        assert match.group(1).strip() == "flowchart LR\n    J((J)) --> A1[与门1]"
+
+    def test_mermaid_block_re_tag_format_short_close(self):
+        text = "[Mermaid 图表]\ngraph TD\n    A --> B\n[/M图表]"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is not None
+        assert match.group(1).strip() == "graph TD\n    A --> B"
+
+    def test_mermaid_block_re_tag_format_indented(self):
+        text = "说明\n[Mermaid 图表]\nflowchart LR\n    A --> B\n [/Mermaid]\n结束"
+        match = _MERMAID_BLOCK_RE.search(text)
+        assert match is not None
+        assert "flowchart LR" in match.group(1)
+        assert "A --> B" in match.group(1)
 
     def test_mermaid_tag_re_simple(self):
         text = "Before [mermaid:abc123def4567890] After"

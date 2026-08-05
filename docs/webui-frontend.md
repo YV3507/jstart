@@ -8,7 +8,8 @@
 cd webui-frontend
 npm install
 npm run dev    # 开发服务器 http://localhost:3000
-npm run build  # 生产构建（输出到 dist/）
+npm run build  # 生产构建（输出到 webui-frontend/dist/）
+# 后端仅托管 webui/static/，构建后需将 dist/* 复制到 ../webui/static/
 ```
 
 ## 路由与页面
@@ -20,7 +21,7 @@ npm run build  # 生产构建（输出到 dist/）
 | `/memes` | 表情包管理 | 分页表格、上传、标签编辑、删除 |
 | `/logs` | 实时日志 | 结构化解析、列宽拖拽、正序/倒序 |
 | `/memory` | 记忆管理 | 会话列表 + 记忆表格 |
-| `/expression` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
+| `/expressions` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
 | `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
 | `/settings` | 系统配置 | 后端驱动渲染的配置管理 |
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/百度服务 |
@@ -73,7 +74,7 @@ npm run build  # 生产构建（输出到 dist/）
 | [`webui/api/expression.py`](../webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
 | [`webui/api/wechat.py`](../webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
 | [`webui/api/test_endpoints.py`](../webui/api/test_endpoints.py) | `/api/config/` | LLM / Embedding / Rerank / 代理 / 百度服务连通性测试 |
-| [`webui/api/metrics.py`](../webui/api/metrics.py) | `/api/` | Prometheus 指标端点（`/metrics`，供外部采集） |
+| [`webui/api/metrics.py`](../webui/api/metrics.py) | `/api/` | Prometheus 指标端点（`/metrics`，受 `verify_admin` JWT 鉴权保护，外部采集需代理层绕过） |
 
 > 完整 OpenAPI 文档：启动 WebUI 后访问 `{WEBUI_MOUNT_PATH}/docs`（需 `WEBUI_ENABLE_DOCS=true`）。
 

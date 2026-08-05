@@ -33,7 +33,7 @@ ENABLE_VISION = False
 # =============================================================================
 
 ENABLE_MERMAID_RENDER = False
-"""是否启用 Mermaid 图表渲染。启用后将 ```mermaid 代码块渲染为 PNG 图片后发送。"""
+"""是否启用 Mermaid 图表渲染。启用后将 ```mermaid 围栏块或 [Mermaid 图表] 标签块渲染为 PNG 图片后发送。"""
 
 MERMAID_RENDER_SERVICE = "https://mermaid.ink/img/"
 """Mermaid 渲染服务 API 地址。使用兼容 mermaid.ink API 格式的服务。"""

@@ -300,7 +300,7 @@ async def _get_message_text_recursive(
     """获取消息文本（递归），带整体超时保护。
 
     Args:
-        bot: Bot 实例
+        bot_adapter: Bot 适配器实例
         message_id: 消息 ID
         depth: 当前递归深度
         max_depth: 最大递归深度

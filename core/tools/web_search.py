@@ -1,7 +1,7 @@
 # core/tools/web_search.py
 """
 联网搜索工具，支持阿里云 IQS、DuckDuckGo、Brave、Tavily 等引擎。
-默认使用阿里云 IQS 以提供国内稳定的搜索结果。
+默认配置使用阿里云 IQS 以提供国内稳定的搜索结果；配置为空时回退 DuckDuckGo。
 """
 
 import re

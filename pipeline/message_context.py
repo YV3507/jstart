@@ -7,7 +7,7 @@
   这是整个机器人消息处理的核心编排器。
 
 重构说明（2026-05）：
-  各步骤的具体实现已提取到 utils/context/steps/ 下的独立模块中。
+  各步骤的具体实现已提取到 pipeline/steps/ 下的独立模块中。
 """
 
 from __future__ import annotations
@@ -20,11 +20,11 @@ MessageContext 保留为轻量编排器，负责：
     - 服务惰性加载（通过 ServiceRegistry）
     - 流程编排（按顺序调用步骤函数）
 
-消息处理管线（共 12 步，Agent 模式下步骤 9 和 12 之间新增延迟提交）：
+消息处理管线（共 12 步，Agent 模式下步骤 9 之后新增延迟提交）：
 
    1. initialize()       - 获取 Bot 昵称，解析引用/转发消息
    2. check_permission() - 权限检查（黑名单/白名单/@触发/关键词）
-   3. check_rate_limit() - 用户级限流检查
+   3. wait_rate_limit()  - 用户级限流：阻塞等待窗口配额（不拒绝消息）
    4. extract_images()   - 下载消息中的图片
    5. process_images()   - 图片处理（OCR / 图像描述 / 多模态）
    6. build_final_text() - 组装最终发送给 LLM 的文本
@@ -32,12 +32,12 @@ MessageContext 保留为轻量编排器，负责：
    8. route()            - 自适应路由（复杂度评估 + 注入检测）
    9. generate_reply()   - 生成回复（Agent 模式返回本地历史，不写全局）
   10. audit_output()     - 输出审核
-  11. store_memories()   - 存储记忆（短期 + 长期）
-  12. send_reply()       - 发送回复（委托 MessageSender）
+  11. send_reply()       - 发送回复（委托 MessageSender）
+  12. store_memories()   - send_reply 成功后后台存储记忆（短期 + 长期）
   [13]. commit_agent_history()  - ③ send_reply 成功后提交 Agent 历史（由 handler 调用）
 
   ③ 并发安全设计：Agent 模式在步骤 9 中仅返回本地历史副本，不写入全局。
-  步骤 12 发送成功后，handler 调用 commit_agent_history()（per-conversation 锁保护下的 append 操作），
+  步骤 11 发送成功后，handler 调用 commit_agent_history()（per-conversation 锁保护下的 append 操作），
   避免同一会话的并发消息相互覆盖 agent_history。
 """
 
@@ -458,7 +458,7 @@ class MessageContext:
     # ── 步骤 9：生成回复 ──────────────────────────────────────────
     #
     # 在 Agent 模式下，generate_reply() 返回 (reply, pending_agent_history) 元组。
-    # pending_agent_history 不会立即写入全局 agent_history，而是在步骤 12 发送成功后，
+    # pending_agent_history 不会立即写入全局 agent_history，而是在步骤 11 发送成功后，
     # 由 handler 通过 commit_agent_history() 以 append 方式提交，确保并发安全。
     async def generate_reply(
         self, use_agent: bool, complexity: int, effort: str, send_func=None,
@@ -469,13 +469,13 @@ class MessageContext:
     async def audit_output(self, reply: str) -> bool:
         return await _timed_step("audit_output", _audit_output(self, reply))
 
-    # ── 步骤 11：存储记忆 ─────────────────────────────────────────
+    # ── 步骤 12：存储记忆 ─────────────────────────────────────────
     async def store_memories(self, reply: str) -> None:
         """存储对话到记忆。若有 reply_for_memory 则优先使用（如 mermaid 代码文本）。"""
         memory_reply = self.data.reply_for_memory or reply
         await _timed_step("store_memories", _store_memories(self, memory_reply))
 
-    # ── 步骤 12：发送回复 ─────────────────────────────────────────
+    # ── 步骤 11：发送回复 ─────────────────────────────────────────
     async def send_reply(self, reply: str, send_func, current_active: int = 1) -> bool:
         """发送回复，返回是否成功送达（False 表示重试后仍失败，用户未收到回复）。"""
         if self.base_bot is None:

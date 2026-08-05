@@ -7,7 +7,7 @@
 ## 前提条件
 
 - **Python 3.10+** 环境，建议使用虚拟环境。
-- **Node.js 18+** (如需本地构建前端)。
+- **Node.js 20+** (如需本地构建前端，Vite 8 要求 Node ≥ 20.19)。
 - 一个已运行的 **OneBot 实现**（如 [NapCat](https://github.com/NapNeko/NapCatQQ)、[LLOneBot](https://github.com/LLOneBot/LLOneBot)），并且已经登录你的 QQ 账号。
 - （可选）**systemd** 系统（用于生产环境自动重启）。
 
@@ -70,9 +70,9 @@ ALLOWED_GROUP_IDS=987654321,123456789
 # ---------- LLM 服务 ----------
 LLM_API_BASE=https://api.deepseek.com/v1
 LLM_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxx
-LLM_MODEL=deepseek-chat
+LLM_MODEL=deepseek-v4-flash           # 与 config/fields/llm.py 默认值一致
 
-# ---------- 长期记忆（默认使用文件方案，无需额外服务）----------
+# ---------- 长期记忆（文件方案无需部署额外服务如 ChromaDB，但仍需配置嵌入模型密钥）----------
 ENABLE_LONG_TERM_MEMORY=true
 
 # ---------- 百度 OCR（可选，但推荐）----------
@@ -140,13 +140,16 @@ cd webui-frontend
 # 安装依赖
 npm install
 
-# 构建（输出到 ../webui/static/）
+# 构建（输出到 webui-frontend/dist/）
 npm run build
+
+# 将构建产物复制到后端托管的静态目录
+cp -r dist/* ../webui/static/
 ```
 
 构建完成后重启 bot，访问 `http://<服务器IP>:8080/webui` 即可看到登录页。使用 **管理员QQ号** 和（如果设置了）**WebUI 密码** 登录。
 
-> 开发调试时也可 `npm run dev` 启动前端开发服务器（默认 `http://localhost:3000`），它会自动代理后端接口。
+> 开发调试时也可 `npm run dev` 启动前端开发服务器（默认 `http://localhost:3000`），它会代理 `/api` 到后端。注意 `vite.config.ts` 中 proxy target 当前硬编码为远程后端地址，本地调试需按实际后端修改。
 
 ---
 
@@ -160,6 +163,7 @@ npm run build
 [Unit]
 Description=Jstart QQ Bot (NoneBot2 + OneBot V11)
 After=network.target
+Wants=docker.service
 
 [Service]
 User=ecs-user
@@ -170,12 +174,13 @@ ExecStartPre=/bin/mkdir -p /home/ecs-user/jstart/logs
 ExecStart=/home/ecs-user/jstart/venv/bin/python bot.py
 Restart=always
 RestartSec=5
-StandardOutput=append:/home/ecs-user/jstart/logs/console.log
 StandardError=append:/home/ecs-user/jstart/logs/console.error.log
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+> 模板与 `bot.py` 末尾注释中的 jstart.service 备份完全一致（含 `Wants=docker.service`、仅追加 `StandardError`）。
 
 请根据你的实际路径替换 `User`、`Group`、`WorkingDirectory`、`ExecStart` 中的 Python 解释器路径。
 
@@ -227,11 +232,14 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 项目根目录下的 [`botctl`](botctl) 脚本封装了常用操作：
 
 ```bash
-./botctl start          # 启动机器人
-./botctl stop           # 停止机器人
-./botctl restart        # 重启机器人
-./botctl logs           # 实时日志
-./botctl wechat-start   # 启动微信桥接（可选）
+./botctl start              # 启动机器人
+./botctl stop               # 停止机器人
+./botctl restart            # 重启机器人
+./botctl status             # 查看运行状态
+./botctl logs               # 实时日志
+./botctl errlogs            # 实时错误日志
+./botctl export-memory [输出文件]  # 导出文件后端长期记忆（内部调用 scripts/export_file_memory.py）
+./botctl chroma-start|stop|restart|status|logs   # ChromaDB 容器管理（可选后端）
 ```
 
 脚本内部的 `SERVICE_NAME` 等变量指向对应的 systemd 单元名和日志路径，修改端口或目录时同步修改脚本顶部变量即可。
@@ -254,7 +262,7 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 | `/etc/nginx/sites-available/jstart-webui` | Nginx 站点配置（静态文件 + API 代理 + SPA fallback） |
 | `/etc/nginx/sites-enabled/jstart-webui` | 指向 `sites-available/jstart-webui` 的软链接 |
 
-> 配置模板详见 [`webui-frontend/`](../webui-frontend/) 目录下的部署说明，或在 `docs/` 中搜索 Nginx 相关配置。
+> 配置模板暂未随仓库提供（`webui-frontend/` 与 `docs/` 中均无 Nginx 站点配置），需按上表自行编写：静态托管 `webui-frontend/dist/` 构建产物 + `/webui/api` 反向代理到后端 + SPA fallback 到 `index.html`。
 
 启用：
 
@@ -326,7 +334,7 @@ WECHAT_FAKE_QQ_BASE=800000000
 WECHAT_ALLOW_USERS=user_abc123,user_def456
 ```
 
-**注意**：映射后的伪 QQ 号需加入 `ALLOWED_FRIEND_IDS` 才能被机器人响应。伪 QQ 号由 `WECHAT_FAKE_QQ_BASE + hash(wx_user_id) % 100000` 计算得出，确定性映射。
+**注意**：映射后的伪 QQ 号需加入 `ALLOWED_FRIEND_IDS` 才能被机器人响应。伪 QQ 号由 `wechat_fake_qq_base + MD5(wx_user_id)[:8] % 100000`（MD5 十六进制摘要前 8 位）计算得出，确定性映射。
 
 ### 11.3 完整配置项
 
@@ -334,12 +342,9 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ### 11.4 降级模式
 
-微信仅支持纯文本消息。降级模式控制回复内容处理方式：
+微信仅支持纯文本消息，发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）**恒定执行降级**：所有非文本消息段（图片/语音/视频/表情等）统一替换为 `[图片]`、`[语音]`、`[表情]` 等文字标记。
 
-| 模式 | 行为 |
-|------|------|
-| `normal` | 保留 `[表情:标签]` 标记，非文本替换为文字描述 |
-| `text_only` | 所有 CQ 码替换为 `[图片]`、`[语音]` 等文字标记 |
+> 注意：`WECHAT_DEGRADE_MODE` 配置项（`normal` / `text_only`）当前仅用于 WebUI 状态展示，两种取值暂不改变发送行为。若需实现模式差异，需在发送链路补充模式门控。
 
 ---
 
@@ -358,11 +363,11 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 | | QPS 超限 | 降低 `OCR_CONCURRENCY` |
 | **记忆检索无结果** | 长期记忆关闭 | 启用 `ENABLE_LONG_TERM_MEMORY` |
 | **WebUI 无法访问** | WebUI 未启用 | 设置 `WEBUI_ENABLED=true` 并重启 |
-| | 静态文件未构建 | 执行 `cd webui-frontend && npm run build` |
+| | 静态文件未构建 | 执行 `cd webui-frontend && npm run build` 并将 `dist/` 复制到 `webui/static/` |
 | **热重载后行为异常** | 需重启字段未重启 | 修改 `HOST`/`PORT`/`LOG_LEVEL` 等需重启 |
 | **微信桥接不工作** | `WECHAT_ENABLE=false` | 设置 `WECHAT_ENABLE=true` 并重启 |
 
-> 完整故障排查（日志关键词定位、硬件建议、容量规划）见 [quick-start.md 附录](#)，或在 [`docs/`](README.md) 中搜索相关模块文档。
+> 完整故障排查（日志关键词定位、硬件建议、容量规划）见 [docs/](README.md) 中相关模块文档。
 
 ---
 

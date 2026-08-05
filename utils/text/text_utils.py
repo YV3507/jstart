@@ -88,13 +88,16 @@ def _restore_meme_tags(text: str, tags: list[str]) -> str:
 # ── Mermaid 代码块占位符（防止被代码块正则剥离） ─────────────
 _MERMAID_PLACEHOLDER = "\x00MERMAID_BLOCK_"
 _MERMAID_BLOCK_PATTERN = re.compile(
-    r"```mermaid\s*\n([\s\S]*?)\n```",
+    r"(?:```mermaid\s*\n|^\s*\[Mermaid 图表\]\s*\n)"
+    r"([\s\S]*?)"
+    r"(?:\n```|\n\s*\[/M(?:ermaid|图表)\])",
     re.MULTILINE,
 )
 
 
 def _protect_mermaid_blocks(text: str) -> tuple[str, list[str]]:
-    """将 ```mermaid\n...\n``` 替换为占位符并返回原始代码块。"""
+    """将 ```mermaid\n...\n``` 或 [Mermaid 图表]\n...\n[/Mermaid|/M图表]
+    替换为占位符并返回原始代码块。"""
     blocks = []
     def _replace(m: re.Match) -> str:
         blocks.append(m.group(0))
@@ -137,7 +140,8 @@ def _code_fence_repl(m: re.Match) -> str:
 def markdown_to_text(text: str) -> str:
     """
     将 Markdown 格式文本转换为纯文本，保留 [表情:XX] 标识符不变。
-    同时保留 ```mermaid ... ``` 代码块不被剥离，供下游 mermaid_renderer 处理。
+    同时保留 ```mermaid ... ``` 及 [Mermaid 图表] ... [/Mermaid|/M图表]
+    代码块不被剥离，供下游 mermaid_renderer 处理。
 
     处理的 Markdown 元素：
       - 代码块、行内代码
@@ -161,7 +165,7 @@ def markdown_to_text(text: str) -> str:
     # Step 1: 保护 [表情:XX] 标签
     text, meme_tags = _protect_meme_tags(text)
 
-    # Step 1.5: 保护 ```mermaid 代码块（防止被代码块正则剥离）
+    # Step 1.5: 保护 mermaid 代码块（```mermaid 围栏 和 [Mermaid 图表] 标签，防止被代码块正则剥离）
     text, mermaid_blocks = _protect_mermaid_blocks(text)
 
     # Step 2: 按顺序清理 Markdown 语法
@@ -186,7 +190,7 @@ def markdown_to_text(text: str) -> str:
     # Step 4: 首尾空白
     text = text.strip()
 
-    # Step 4.5: 恢复 ```mermaid 代码块
+    # Step 4.5: 恢复 mermaid 代码块
     text = _restore_mermaid_blocks(text, mermaid_blocks)
 
     # Step 5: 恢复 [表情:XX] 标签

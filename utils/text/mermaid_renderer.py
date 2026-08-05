@@ -3,11 +3,12 @@
 Mermaid 图表渲染模块
 
 职责：
-  将 LLM 回复中的 ```mermaid ... ``` 代码块标记为 [mermaid:UUID] 占位符，
+  将 LLM 回复中的 ```mermaid ... ``` 代码块或
+  [Mermaid 图表] ... [/Mermaid|/M图表] 标签块标记为 [mermaid:UUID] 占位符，
   后台异步渲染为 PNG 图片（通过 mermaid.ink API），支持本地缓存和故障回退。
 
 流程：
-  1. 从文本中提取 ```mermaid\n...\n``` 块
+  1. 从文本中提取 mermaid 块（两种格式）
   2. 禁用时 → 移除所有 mermaid 块（静默降级）
   3. 启用时 → 立即标记为 [mermaid:UUID] 占位符（不阻塞主流程）
      - 缓存命中：立即可用，send_reply 直接发送图片
@@ -28,10 +29,15 @@ from utils.state import bg_tasks
 
 # ── 正则 ─────────────────────────────────────────────────────────
 _MERMAID_BLOCK_RE = re.compile(
-    r"```mermaid\s*\n([\s\S]*?)\n```",
+    r"(?:```mermaid\s*\n|^\s*\[Mermaid 图表\]\s*\n)"
+    r"([\s\S]*?)"
+    r"(?:\n```|\n\s*\[/M(?:ermaid|图表)\])",
     re.MULTILINE,
 )
-"""匹配 ```mermaid\n...\n``` 代码块。"""
+"""匹配两种格式的 mermaid 代码块：
+  1. Markdown 围栏： ```mermaid\n...\n```
+  2. 自定义标签：   [Mermaid 图表]\n...\n[/Mermaid]（或 [/M图表]）
+"""
 
 _MERMAID_TAG_RE = re.compile(r"\[mermaid:([a-f0-9]{16})\]")
 """匹配 [mermaid:UUID] 占位符标签。"""
@@ -121,10 +127,10 @@ async def process_mermaid_blocks(
     timeout: int = 15,
 ) -> str:
     """
-    处理文本中的 ```mermaid 块。
+    处理文本中的 mermaid 块（```mermaid 围栏 或 [Mermaid 图表] 标签 两种格式）。
 
     Args:
-        text: 可能包含 ```mermaid 块的文本（已通过 markdown_to_text 处理）
+        text: 可能包含 mermaid 块的文本（已通过 markdown_to_text 处理）
         enabled: 是否启用渲染。False 时直接移除所有 mermaid 块。
         cache_dir: 缓存图片的目录（相对项目根或绝对路径）。
         render_service: mermaid.ink 类 API 的基础 URL。

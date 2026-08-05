@@ -196,8 +196,8 @@ class StatsPlugin(AgentPlugin):
 
 ## 五、配置与热重载
 
-插件系统配置项定义在 [`config/fields/llm.py`](../config/fields/llm.py) 中，
-通过 `PluginConfig` ConfigView 暴露。
+插件系统配置项定义在 [`config/fields/agent.py`](../config/fields/agent.py)（`ENABLE_PLUGIN_SYSTEM`、`PLUGIN_EXTERNAL_DIR`、`PLUGIN_ENABLE_LIST` 等）中，
+通过 `PluginConfig` ConfigView（[`base/config_views/system_configs.py`](../base/config_views/system_configs.py)）暴露，也可经 `AgentServiceConfig` 读取。
 
 ```python
 # 获取插件配置
@@ -207,7 +207,7 @@ if cfg.enable_plugin_system:
 ```
 
 配置热重载会自动生效（参见 [`base/configurable.py`](../base/configurable.py#L59)）。
-注意：**插件注册表在 AgentService 实例化时初始化一次**，
+注意：**插件注册表在首次触发钩子时惰性初始化（类属性共享）**，
 如果要让新增的插件文件生效，需要重启 Agent。
 
 ---

@@ -1,6 +1,6 @@
 # 命令参考手册
 
-所有命令必须使用配置中定义的命令前缀（默认 `#`，例如 `#重载服务`）。命令前缀由 `config.command_start` 定义。
+所有命令必须使用配置中定义的命令前缀（默认 `#`，例如 `#重载服务`）。命令前缀由 `config.command_start` 定义。以下表格中的示例前缀统一写作 `/`，仅为展示。
 
 所有命令的定义和注册详见 [`core/event_bindings.py`](../core/event_bindings.py)（dispatcher 注册），权限工具定义见 [`utils/infra/decorators.py`](../utils/infra/decorators.py)，帮助文本在 [`commands/__init__.py`](../commands/__init__.py) 的 `COMMAND_HELP` 常量中。
 
@@ -72,4 +72,4 @@
 
 ## 五、命令帮助
 
-在聊天中发送任意命令（或使用命令帮助）可查看帮助文本。
+帮助文本集中维护在 [`commands/__init__.py`](../commands/__init__.py) 的 `COMMAND_HELP` 常量中，当前未接入任何命令入口（发送"帮助/help"暂无响应），后续可经命令或 WebUI 展示。

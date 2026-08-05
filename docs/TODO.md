@@ -353,3 +353,34 @@ Round 3  （LLM 调用 #3，携 Tool 结果）
 | 上下文裁剪 | Numen 的 agent loop 上下文由 Numen 自行管理，Jstart 不做裁剪 |
 | SSE 事件改写/过滤 | 流式透传保持原样，不在 chunk 级别做内容修改或过滤 |
 | 多 provider 动态路由（一期） | API Key → provider 映射为静态配置；动态根据 `model` 字段路由留作二期 |
+
+---
+
+## 三、技术债待办（2026-08-05）
+
+### 3.1 WECHAT_DEGRADE_MODE 门控实现
+
+**现状**：`config/fields/wechat.py` 定义了 `WECHAT_DEGRADE_MODE`（`normal` / `text_only`）两种模式，
+但发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）**恒定执行降级**，
+该配置当前仅用于 WebUI 状态展示，两种取值不改变发送行为（文档已按此如实描述，见 quick-start.md §11.4）。
+
+**待办**：在发送链路按 `wechat_degrade_mode` 分支门控：
+
+| 模式 | 预期行为 |
+|------|----------|
+| `normal` | 保留 `[表情:标签]` 标记，非文本段替换为文字描述 |
+| `text_only` | 所有 CQ 码替换为 `[图片]`、`[语音]`、`[表情]` 等文字标记 |
+
+**涉及文件**：`adapters/wechat/bot.py`、`adapters/wechat/degrade.py`、`config/fields/wechat.py`
+（完成后同步回写 quick-start.md §11.4 与 wechat.py docstring）。
+
+### 3.2 ruff 基线 lint 错误治理
+
+**现状**：HEAD 基线 `ruff check .` 存在约 1099 个错误（多为 E501 长中文 docstring、ANN 缺失类型标注等），
+CI 的 `Lint with ruff` 步骤实际处于失败状态。
+
+**待办（二选一或结合）**：
+- **修复**：按模块渐进清理（`config/fields/` → `pipeline/` → `core/` → `utils/` → `adapters/`），
+  优先处理非 E501 的实质问题（未使用变量、未定义名称等）。
+- **忽略**：在 `pyproject.toml` 的 `[tool.ruff.lint]` 中配置 `ignore` / `per-file-ignores`，
+  对中文长 docstring 类 E501 与存量类型标注缺口统一豁免，使 CI 恢复绿色，再渐进清零。

@@ -32,9 +32,11 @@ WECHAT_FAKE_QQ_BASE = 800000000
 
 WECHAT_DEGRADE_MODE = "normal"
 """
-降级模式，控制回复内容的丰富程度：
-  "normal"    : 完整功能（文本 + 表情包文本标签）
-  "text_only" : 强制纯文本（CQ 码全部替换为文字描述）
+降级模式配置项（normal / text_only）。
+
+注意：当前发送链路恒执行降级——非文本消息段统一替换为文字描述
+（[图片]/[语音]/[表情] 等），本配置仅用于 WebUI 状态展示，
+两种取值暂不改变发送行为。
 """
 
 WECHAT_MEME_DB_PATH = ""
