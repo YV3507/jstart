@@ -61,6 +61,9 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.mock_image_caption = MagicMock()
         self.mock_image_caption.describe = AsyncMock(return_value="")
 
+        self.mock_agent = MagicMock()
+        self.mock_agent.run = AsyncMock(return_value="Agent 回复")
+
         from base.service_registry import Services
         registry._services.clear()
         registry.register(Services.LLM, self.mock_llm)
@@ -69,6 +72,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         registry.register(Services.OCR, self.mock_ocr)
         registry.register(Services.MEME, self.mock_meme)
         registry.register(Services.IMAGE_CAPTION, self.mock_image_caption)
+        registry.register(Services.AGENT, self.mock_agent)
 
     def tearDown(self):
         from base.service_registry import registry
@@ -179,9 +183,73 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.initialize()
         await ctx.check_permission()
 
-        with patch("pipeline.message_context.is_rate_limited", return_value=True):
+        with patch(
+            "pipeline.message_context.is_rate_limited",
+            return_value=True,
+        ) as mock_rate_limited:
             has_rate_limit = await ctx.check_rate_limit()
-            self.assertFalse(has_rate_limit)
+        self.assertFalse(has_rate_limit)
+        # 自校验：patch 必须真正命中（若运行环境存在陈旧模块缓存导致
+        # patch 失效，此处会先失败并给出明确诊断，而非含糊的 assertFalse）
+        mock_rate_limited.assert_awaited_once_with(555555)
+        self.assertTrue(ctx._is_rate_limited)
+
+    async def test_pipeline_rate_limit_passed(self):
+        """未触发限流时 check_rate_limit 返回 True"""
+        from core.config_view import MessageContextConfig
+        from pipeline.message_context import MessageContext
+
+        event = MagicMock()
+        event.user_id = 555555
+        event.group_id = 123456
+        event.message_id = 1003
+        event.is_group = True
+        event.self_id = "123456789"
+        event.user_name = "测试用户"
+        event.extra = {}
+        event.is_mentioned = MagicMock(return_value=False)
+        event.get_plaintext.return_value = "小叽 你好"
+        event.sender = MagicMock(card="测试用户", nickname="测试")
+        event.message = MagicMock()
+        event.reply = None
+
+        bot = MagicMock()
+        bot.self_id = "123456789"
+        bot.get_self_info = AsyncMock(return_value={"nickname": "测试机器人"})
+
+        cfg = MessageContextConfig(
+            allowed_group_ids={123456},
+            allowed_friend_ids=set(),
+            enable_keyword_trigger=True,
+            keyword_list=["小叽"],
+            keyword_match_mode="contain",
+            keyword_at_priority=False,
+            enable_reply_context=False,
+            enable_forward_context=False,
+            enable_vision=False,
+            enable_input_audit=False,
+            enable_output_audit=False,
+            enable_long_term_memory=False,
+            system_prompt="",
+            llm_model="test-model",
+            llm_timeout=60,
+            agent_max_iterations=10,
+            agent_timeout=300,
+            blacklist_user_ids=[],
+        )
+
+        ctx = MessageContext.from_base(event, bot, cfg=cfg, original_event=event, original_bot=bot)
+        await ctx.initialize()
+        await ctx.check_permission()
+
+        with patch(
+            "pipeline.message_context.is_rate_limited",
+            return_value=False,
+        ) as mock_rate_limited:
+            has_rate_limit = await ctx.check_rate_limit()
+        self.assertTrue(has_rate_limit)
+        mock_rate_limited.assert_awaited_once_with(555555)
+        self.assertFalse(ctx._is_rate_limited)
 
     async def test_pipeline_blacklist_user_blocked(self):
         from core.config_view import MessageContextConfig
@@ -402,14 +470,8 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         from core.config_view import MessageContextConfig
         from pipeline.message_context import MessageContext
 
-        self.mock_llm.call_with_tools = AsyncMock()
-        # 模拟 Agent 返回最终回答（无工具调用）
-        from unittest.mock import MagicMock as MM
-        msg_mock = MM()
-        msg_mock.tool_calls = None
-        msg_mock.role = "assistant"
-        msg_mock.content = "Agent 回复"
-        self.mock_llm.call_with_tools.return_value = msg_mock
+        # Agent 服务已在 setUp 注册（mock_agent.run → "Agent 回复"）
+        self.mock_agent.run = AsyncMock(return_value="Agent 回复")
 
         event = MagicMock()
         event.user_id = 888888

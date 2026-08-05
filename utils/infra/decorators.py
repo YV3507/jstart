@@ -68,23 +68,23 @@ async def check_whitelist(
         True = 通过, False = 已拒绝
     """
     from core.config_view import HandlerConfig
+    from utils.infra.permissions import is_group_allowed, is_private_chat_allowed
     cfg = HandlerConfig.from_global()
 
     if is_group:
-        if group_id not in cfg.allowed_group_ids:
-            return False
-    else:
-        in_list = user_id in cfg.allowed_friend_ids
+        return is_group_allowed(group_id, cfg.allowed_group_ids)
+
+    # 私聊：按 private_chat_list_mode 名单模式判定
+    if is_private_chat_allowed(
+        user_id, cfg.allowed_friend_ids, cfg.private_chat_list_mode
+    ):
+        return True
+    if send_func is not None:
         if cfg.private_chat_list_mode == "blacklist":
-            if in_list:
-                if send_func is not None:
-                    await send_func("你已被禁止使用此功能")
-                return False
-        elif not in_list:
-            if send_func is not None:
-                await send_func("你没有权限执行此操作")
-            return False
-    return True
+            await send_func("你已被禁止使用此功能")
+        else:
+            await send_func("你没有权限执行此操作")
+    return False
 
 
 # ══════════════════════════════════════════════════════════════════

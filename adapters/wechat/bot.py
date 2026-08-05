@@ -34,10 +34,12 @@ from base.bot_protocol import BotSelf, ForwardNode
 from base.events import MessageEvent
 from base.message import MessageId, OutgoingMessage
 from utils.infra.logger import logger
+from utils.throttle import common_retry_with_5xx
 
 from . import message as _wechat_message
 from .degrade import degrade_reply
 from .event import (
+    _next_message_id,
     _user_to_fake_qq,
     get_or_create_fake_qq,
     get_wx_user_id,
@@ -51,20 +53,7 @@ from .heartbeat import (
     update_last_active,
 )
 from .message import onebot_message_to_text
-from .rate_limiter import SlidingWindowRateLimiter
-
-# ── 出站消息 ID 计数器 ──────────────────────────────────────────────
-# 微信 SDK 不返回消息 ID，这里用进程内单调计数器伪造。
-# 不使用 hash(text)：hash() 受 PYTHONHASHSEED 随机化影响跨进程不稳定，
-# 且不同文本可能哈希碰撞，无法保证 ID 唯一。
-_MSG_ID_SEQ = 0
-
-
-def _next_outgoing_message_id() -> int:
-    """生成单调递增的出站消息 ID。"""
-    global _MSG_ID_SEQ
-    _MSG_ID_SEQ += 1
-    return _MSG_ID_SEQ
+from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
 
 class WeChatBotAdapter:
@@ -279,25 +268,23 @@ class WeChatBotAdapter:
         text = degrade_reply(text)
         text = text[:2048]
 
-        # 重试发送：最多 3 次，指数退避
-        last_exception = None
-        for attempt in range(3):
-            try:
-                await self._bot.send(wx_user_id, text)  # type: ignore[union-attr]
-                return _next_outgoing_message_id()
-            except Exception as e:
-                last_exception = e
-                if attempt < 2:
-                    wait = 1.0 * (2 ** attempt)
-                    logger.warning(f"微信消息发送失败 (第{attempt + 1}次)，{wait:.0f}秒后重试: {e}")
-                    await asyncio.sleep(wait)
-
-        logger.error(f"微信消息发送失败（已重试3次）: {last_exception}")
+        # 重试发送：由 common_retry_with_5xx 提供指数退避（最多 3 次尝试）。
+        # 微信 SDK 的 ApiError 以 http_status 属性携带状态码，5xx 亦被判定为可重试。
         try:
-            await self._bot.send_typing(wx_user_id)  # type: ignore[union-attr]
-        except Exception:
-            pass
-        return None
+            await self._send_with_retry(wx_user_id, text)
+            return _next_message_id()
+        except Exception as e:
+            logger.error(f"微信消息发送失败（已重试3次）: {e}")
+            try:
+                await self._bot.send_typing(wx_user_id)  # type: ignore[union-attr]
+            except Exception:
+                pass
+            return None
+
+    @common_retry_with_5xx
+    async def _send_with_retry(self, wx_user_id: str, text: str) -> None:
+        """发送微信消息（指数退避重试，最多 3 次，由 common_retry_with_5xx 提供）。"""
+        await self._bot.send(wx_user_id, text)  # type: ignore[union-attr]
 
     async def send_forward(
         self,
@@ -415,7 +402,6 @@ class WeChatBotAdapter:
             msg,
             fake_qq,
             bot_fake_qq=self._cfg.wechat_fake_qq_base,
-            degrade_mode=self._cfg.wechat_degrade_mode,
         )
 
         # ── 记录接收日志 ──────────────────────────────────────────

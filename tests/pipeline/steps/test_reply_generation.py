@@ -324,7 +324,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
              patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
              patch("config.prompts.setup_default_sections"), \
              patch("config.prompts.get_prompt_registry") as mock_registry, \
-             patch("core.services.agent.agent_service") as mock_agent, \
+             patch("base.service_registry.Services.agent") as mock_agent, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 
             mock_get_ctx.return_value = []
@@ -332,7 +332,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
             mock_compressed.return_value = []
             mock_registry.return_value.section_count = 5
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
-            mock_agent.run = AsyncMock(return_value="Agent回复内容")
+            mock_agent.return_value.run = AsyncMock(return_value="Agent回复内容")
             mock_md.side_effect = lambda x: x
 
             result, pending = await generate_reply(ctx, use_agent=True, complexity=1, effort="medium")
@@ -350,7 +350,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
              patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
              patch("config.prompts.setup_default_sections"), \
              patch("config.prompts.get_prompt_registry") as mock_registry, \
-             patch("core.services.agent.agent_service") as mock_agent, \
+             patch("base.service_registry.Services.agent") as mock_agent, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 
             mock_get_ctx.return_value = []
@@ -358,7 +358,7 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
             mock_compressed.return_value = []
             mock_registry.return_value.section_count = 5
             mock_registry.return_value.assemble.return_value = "enhanced prompt"
-            mock_agent.run = AsyncMock(side_effect=Exception("agent error"))
+            mock_agent.return_value.run = AsyncMock(side_effect=Exception("agent error"))
             mock_md.side_effect = lambda x: x
 
             result, pending = await generate_reply(ctx, use_agent=True, complexity=0, effort="low")

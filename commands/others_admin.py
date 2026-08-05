@@ -15,13 +15,11 @@ from typing import TYPE_CHECKING
 
 from utils.infra.decorators import check_admin
 from utils.infra.logger import logger
+from utils.state import bg_tasks
 
 if TYPE_CHECKING:
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
-
-# 后台任务追踪集：防止 /重启 的延迟退出任务被 GC 回收（任务含 sleep）
-_bg_tasks: set[asyncio.Task] = set()
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -64,20 +62,15 @@ async def handle_hot_reload(
         logger.info("重启命令触发，机器人主动退出")
         sys.exit(0)
 
-    _exit_task = asyncio.create_task(_exit())
-    _bg_tasks.add(_exit_task)
-    _exit_task.add_done_callback(_bg_tasks.discard)
-
-    def _log_exit_task(t: asyncio.Task) -> None:
-        # 先检查取消，避免 CancelledError 从 t.exception() 传播到事件循环异常处理器；
+    def _log_exit_error(exc: BaseException) -> None:
         # sys.exit(0) 抛出的 SystemExit 是正常退出信号，不算异常
-        if t.cancelled():
+        if isinstance(exc, SystemExit):
             return
-        exc = t.exception()
-        if exc is not None and not isinstance(exc, SystemExit):
-            logger.error(f"重启退出任务异常: {exc}")
+        logger.error(f"重启退出任务异常: {exc}")
 
-    _exit_task.add_done_callback(_log_exit_task)
+    _exit_task = asyncio.create_task(_exit())
+    # 持有强引用防 GC 回收（任务含 sleep）；done 时自动清理
+    bg_tasks.track(_exit_task, on_error=_log_exit_error)
 
 
 # ══════════════════════════════════════════════════════════════════

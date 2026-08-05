@@ -223,6 +223,96 @@ class _CompactionDomain:
         return count
 
 
+class _WechatMappingDomain:
+    """微信伪 QQ 映射域（代理到 adapters.wechat.event 模块级状态）
+
+    微信 SDK 不返回消息 ID 与稳定用户 ID，运行期维护双向映射缓存。
+    热重载时由 clear_mappings 清理，伪 QQ 号可确定性重建。
+    延迟导入避免 utils.state ↔ adapters 的循环依赖。
+    """
+
+    @property
+    def user_to_fake_qq(self) -> dict[str, int]:
+        from adapters.wechat.event import _user_to_fake_qq
+        return _user_to_fake_qq
+
+    @property
+    def fake_qq_to_user(self) -> dict[int, str]:
+        from adapters.wechat.event import _fake_qq_to_user
+        return _fake_qq_to_user
+
+    def reset(self) -> dict[str, int]:
+        from adapters.wechat.event import clear_mappings
+        count = clear_mappings()
+        return {"user_to_fake_qq": count, "fake_qq_to_user": count}
+
+    @property
+    def count(self) -> int:
+        return len(self.user_to_fake_qq)
+
+
+class _MermaidCacheDomain:
+    """Mermaid 渲染缓存域（代理到 utils.text.mermaid_renderer 模块级状态）"""
+
+    @property
+    def cache(self) -> dict[str, str]:
+        from utils.text.mermaid_renderer import _cache
+        return _cache
+
+    @property
+    def code_cache(self) -> dict[str, str]:
+        from utils.text.mermaid_renderer import _code_cache
+        return _code_cache
+
+    def reset(self) -> dict[str, int]:
+        from utils.text.mermaid_renderer import _cache, _code_cache
+        counts = {"cache": len(_cache), "code_cache": len(_code_cache)}
+        _cache.clear()
+        _code_cache.clear()
+        return counts
+
+    @property
+    def count(self) -> int:
+        return len(self.cache) + len(self.code_cache)
+
+
+class _MemeMapDomain:
+    """表情映射表域（代理到 utils.text.meme_utils 模块级状态）
+
+    三张映射表以 data/memes/*.json 为持久化源，热重载时从磁盘重载
+    （保留 WebUI 运行时编辑），而非清空。
+    """
+
+    @property
+    def emoji_map(self) -> dict[str, str]:
+        from utils.text.meme_utils import _TAG_EMOJI_MAP
+        return _TAG_EMOJI_MAP
+
+    @property
+    def face_id_map(self) -> dict[str, int]:
+        from utils.text.meme_utils import _TAG_FACE_ID_MAP
+        return _TAG_FACE_ID_MAP
+
+    @property
+    def mface_map(self) -> dict[str, dict[str, str]]:
+        from utils.text.meme_utils import _TAG_MFACE_MAP
+        return _TAG_MFACE_MAP
+
+    def reset(self) -> dict[str, int]:
+        from utils.text.meme_utils import reload_meme_maps
+        counts = {
+            "emoji": len(self.emoji_map),
+            "face": len(self.face_id_map),
+            "mface": len(self.mface_map),
+        }
+        reload_meme_maps()
+        return counts
+
+    @property
+    def count(self) -> int:
+        return len(self.emoji_map) + len(self.face_id_map) + len(self.mface_map)
+
+
 class GlobalState:
     """全局可变状态容器（单例），通过域对象组合管理各类状态"""
 
@@ -242,6 +332,9 @@ class GlobalState:
         self.circuit_breaker_domain = _CircuitBreakerDomain()
         self.cache_usage_domain = _CacheUsageDomain()
         self.compaction_domain = _CompactionDomain()
+        self.wechat_mapping_domain = _WechatMappingDomain()
+        self.mermaid_cache_domain = _MermaidCacheDomain()
+        self.meme_map_domain = _MemeMapDomain()
 
     # ── 向后兼容属性委托 ──────────────────────────────────────────
 
@@ -349,6 +442,9 @@ class GlobalState:
         self.circuit_breaker_domain.reset()
         self.cache_usage_domain.reset()
         self.compaction_domain.reset()
+        self.wechat_mapping_domain.reset()
+        self.mermaid_cache_domain.reset()
+        self.meme_map_domain.reset()
         gc.collect()
         return sizes
 
@@ -383,4 +479,7 @@ class GlobalState:
             "cache_hit_rate_pct": round(self.cache_usage_domain.hit_rate, 1),
             "compaction_count": len(self.compaction_domain.history),
             "compaction_backoff": self.compaction_domain.backoff_count,
+            "wechat_fake_qq_mappings": self.wechat_mapping_domain.count,
+            "mermaid_cache_entries": self.mermaid_cache_domain.count,
+            "meme_map_entries": self.meme_map_domain.count,
         }

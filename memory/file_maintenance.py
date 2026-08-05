@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import aiofiles
 
-from memory.file_utils import guess_importance
+from memory.base import make_doc_id
+from memory.file_utils import FTS_INSERT_SQL, META_INSERT_SQL, guess_importance
 from memory.summary_utils import generate_summary
 from utils.infra.logger import logger
 
@@ -83,7 +84,7 @@ class FileMaintenanceMixin:
                         conv_id = record.get("conversation_id", "")
                         ts = record.get("timestamp", 0)
                         role = record.get("role", "user")
-                        doc_id = f"{conv_id}_{int(ts * 1000)}_{role}"
+                        doc_id = make_doc_id(conv_id, ts, role)
 
                         conn = await self._get_conn()
                         cursor = await conn.execute(
@@ -106,14 +107,12 @@ class FileMaintenanceMixin:
                             fts_exists = await cursor.fetchone()
                             if not fts_exists:
                                 await conn.execute(
-                                    "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
-                                    "VALUES (?, ?, ?, ?, ?)",
+                                    FTS_INSERT_SQL,
                                     (conv_id, role, content, ts, source_type),
                                 )
                             importance_val = guess_importance(content, role)
                             await conn.execute(
-                                "INSERT OR IGNORE INTO memory_meta(doc_id, conversation_id, role, source_type, timestamp, user_id, user_name, importance) "
-                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                META_INSERT_SQL,
                                 (doc_id, conv_id, role, source_type, ts,
                                  record.get("user_id", ""), record.get("user_name", ""), importance_val),
                             )
@@ -163,9 +162,8 @@ class FileMaintenanceMixin:
                                 continue
                             now = time.time()
                             await conn.execute(
-                                "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
-                                "VALUES (?, 'assistant', ?, ?, 'summary')",
-                                (conv_id, summary, now),
+                                FTS_INSERT_SQL,
+                                (conv_id, "assistant", summary, now, "summary"),
                             )
                             # 删除本批次已摘要的原始消息（FTS 按 rowid、meta 按 doc_id），
                             # 防止同一批消息被重复摘要导致数据库无界膨胀、旧摘要被再次摘要
@@ -178,7 +176,7 @@ class FileMaintenanceMixin:
                                 rowids,
                             )
                             doc_ids = [
-                                f"{conv_id}_{int(row[4] * 1000)}_{row[2]}"
+                                make_doc_id(conv_id, row[4], row[2])
                                 for row in conv_rows
                             ]
                             doc_id_placeholders = ",".join("?" for _ in doc_ids)

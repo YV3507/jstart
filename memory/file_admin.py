@@ -16,6 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from memory.base import make_doc_id
 from utils.infra.logger import logger
 
 
@@ -29,6 +30,21 @@ class FileAdminMixin:
         def _get_cfg(self) -> Any: ...
         async def _get_conn(self) -> Any: ...
         async def _remove_from_jsonl_many(self, records: list[tuple[str, float, str]]) -> None: ...
+    @staticmethod
+    def _parse_memory_id(memory_id: str) -> tuple[str, float, str] | None:
+        """解析 memory_id（格式 {conv_id}_{ts_ms}_{role}）→ (conv_id, ts 秒, role)。
+
+        返回 None 表示格式非法（delete/update 直接拒绝）。
+        """
+        parts = memory_id.rsplit("_", 2)
+        if len(parts) < 3:
+            return None
+        ts_part = parts[-2]
+        if not ts_part.isdigit():
+            return None
+        role_part = parts[-1]
+        conv_part = memory_id[:-(len(ts_part) + len(role_part) + 2)]
+        return conv_part, int(ts_part) / 1000.0, role_part
     async def get_conversation_ids(self) -> list[dict[str, Any]]:
         try:
             conn = await self._get_conn()
@@ -108,7 +124,7 @@ class FileAdminMixin:
             content_preview = content[:40] + "..." if len(content) > 40 else content
             ts = float(row[4]) if row[4] is not None else 0.0
             items.append({
-                "id": f"{row[1]}_{int(ts * 1000)}_{row[2]}",
+                "id": make_doc_id(row[1], ts, row[2]),
                 "content": content,
                 "metadata": {
                     "conversation_id": row[1],
@@ -124,13 +140,10 @@ class FileAdminMixin:
     async def delete_memory(self, memory_id: str) -> bool:
         try:
             conn = await self._get_conn()
-            parts = memory_id.rsplit("_", 2)
-            if len(parts) < 3:
+            parsed = self._parse_memory_id(memory_id)
+            if parsed is None:
                 return False
-            ts_part = parts[-2]
-            role_part = parts[-1]
-            conv_part = memory_id[:-(len(ts_part) + len(role_part) + 2)]
-            ts_sec = int(ts_part) / 1000.0 if ts_part.isdigit() else 0
+            conv_part, ts_sec, role_part = parsed
             cursor = await conn.execute(
                 "SELECT rowid, timestamp FROM memory_fts WHERE conversation_id = ? "
                 "AND abs(timestamp - ?) < 0.001 AND role = ? LIMIT 1",
@@ -142,7 +155,7 @@ class FileAdminMixin:
             fts_rowid, row_ts = row
             await conn.execute("DELETE FROM memory_fts WHERE rowid = ?", (fts_rowid,))
             # 同步清理 memory_meta 中对应的元数据行，避免孤立数据
-            doc_id = f"{conv_part}_{int(row_ts * 1000)}_{role_part}"
+            doc_id = make_doc_id(conv_part, row_ts, role_part)
             await conn.execute("DELETE FROM memory_meta WHERE doc_id = ?", (doc_id,))
             await conn.commit()
             # 同步从 JSONL 移除：否则对账循环会把删除的记忆从日志中复活
@@ -158,13 +171,10 @@ class FileAdminMixin:
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
         try:
             conn = await self._get_conn()
-            parts = memory_id.rsplit("_", 2)
-            if len(parts) < 3:
+            parsed = self._parse_memory_id(memory_id)
+            if parsed is None:
                 return False
-            ts_part = parts[-2]
-            role_part = parts[-1]
-            conv_part = memory_id[:-(len(ts_part) + len(role_part) + 2)]
-            ts_sec = int(ts_part) / 1000.0 if ts_part.isdigit() else 0
+            conv_part, ts_sec, role_part = parsed
             cursor = await conn.execute(
                 "SELECT rowid FROM memory_fts WHERE conversation_id = ? "
                 "AND abs(timestamp - ?) < 0.001 AND role = ? LIMIT 1",
@@ -200,7 +210,7 @@ class FileAdminMixin:
             result = []
             for row in rows:
                 result.append({
-                    "id": f"{row[1]}_{int(float(row[4]) * 1000)}_{row[2]}",
+                    "id": make_doc_id(row[1], float(row[4]), row[2]),
                     "conversation_id": row[1],
                     "role": row[2],
                     "type": row[3],

@@ -60,6 +60,7 @@ from pipeline.steps.effort_utils import get_effort_config
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
 from utils.infra.token_counter import estimate_messages_tokens
+from utils.state import bg_tasks
 from utils.text.text_utils import mask_qq
 
 from .agent_compaction import AgentCompactionMixin
@@ -94,27 +95,7 @@ _tool_registry.register(GetFriendMsgHistoryTool())
 _tool_registry.register(SkillExecutionTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
-# 保持强引用防止任务被 GC 提前回收，完成时自动清理
-_bg_tasks: set[asyncio.Task] = set()
-
-
-def _track_bg_task(task: asyncio.Task) -> None:
-    """追踪后台任务并安全地消费结果/异常。
-
-    注意：对已取消的任务调用 t.exception() 会抛 CancelledError，
-    因此先检查 cancelled() 再取异常。
-    """
-    _bg_tasks.add(task)
-
-    def _consume(t: asyncio.Task) -> None:
-        _bg_tasks.discard(t)
-        if t.cancelled():
-            return
-        exc = t.exception()
-        if exc is not None:
-            logger.debug(f"后台任务异常: {exc}")
-
-    task.add_done_callback(_consume)
+# 保持强引用防止任务被 GC 提前回收，完成时自动清理（统一设施见 utils/state/bg_tasks.py）
 
 
 class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
@@ -221,7 +202,14 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
     # ── 核心运行循环 ──────────────────────────────────────────────
 
     async def _run_loop(self, llm_service, messages, tools, conversation_id, max_iterations, initial_effort="low"):
-        """实际的 Agent 循环，集成了水位检测、自动压缩与 effort 自调节"""
+        """实际的 Agent 循环，集成了水位检测、自动压缩与 effort 自调节。
+
+        单次迭代的职责已拆分到独立方法（保持循环骨架可读）：
+          - _manage_water_level     — 水位检测后的压缩/回收/MicroCompact
+          - _build_messages_with_effort — 注入当前 effort 上下文
+          - _apply_effort_adjust    — 处理 _adjust_effort 工具调用
+          - _execute_actual_tools   — 执行实际工具调用（含结果卸载/预算/预热）
+        """
         iteration = 0
         final_answer = None
         cfg = self._get_cfg()
@@ -252,26 +240,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 水位检测 + 自动压缩
             level, score = self._calc_water_level(cfg, conversation_id)
             logger.debug(f"Agent 水位: {level} (score={score:.2%})")
-
-            if level == self.WATER_LEVEL_RED:
-                logger.info(f"水位红色 ({score:.1%})，触发自动压缩")
-                messages = await self._execute_compaction(
-                    llm_service, messages, conversation_id, cfg
-                )
-                # backoff 计数由 _execute_compaction 内部按成败处理：
-                # 压缩成功时 reset_backoff 清零、失败时 record_failure 递增。
-                # 此处不再无条件重置，否则失败计数每次都被清零、保护失效。
-                self._reset_prompt_tokens(conversation_id)
-            elif level == self.WATER_LEVEL_YELLOW:
-                excess = int((score - cfg.water_level_yellow_ratio) * cfg.context_window_size)
-                logger.info(f"水位黄色 ({score:.1%})，触发工具对回收")
-                messages = await self._recycle_tool_pairs_if_needed(
-                    messages, conversation_id, excess
-                )
-
-            # MicroCompact: 水位绿/黄时清理过期工具结果（不阻塞 LLM 主路径）
-            if level in (self.WATER_LEVEL_GREEN, self.WATER_LEVEL_YELLOW):
-                messages = self._micro_compact(messages, conversation_id, cfg)
+            messages = await self._manage_water_level(
+                llm_service, messages, conversation_id, cfg, level, score
+            )
 
             # 防御性清理：确保消息序列中没有孤立的 tool 消息
             messages = self._sanitize_messages(messages)
@@ -289,14 +260,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
             # 注入当前 effort 上下文到消息序列（作为系统级提示）
             # 让 AI 知道当前资源预算级别
-            effort_context_msg = {
-                "role": "system",
-                "content": f"[当前资源预算: effort={effort}] 你可以调用 _adjust_effort 工具调整下一轮的资源预算。"
-            }
-            messages_with_effort = _strip_internal_fields(messages)  # 剥离 _created_at，避免污染缓存键
-            # 在第一条 system 消息之后、其他消息之前插入 effort 上下文
-            insert_pos = 1 if messages_with_effort and messages_with_effort[0].get("role") == "system" else 0
-            messages_with_effort.insert(insert_pos, effort_context_msg)
+            messages_with_effort = self._build_messages_with_effort(messages, effort)
 
             try:
                 # 使用 effort 对应的模型和参数调用 LLM
@@ -334,102 +298,27 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 actual_calls = []
                 for tool_call in message.tool_calls:
                     if tool_call.function.name == "_adjust_effort":
-                        # 未实际调整（冷却期内 / 已是目标级别 / 非法级别降级 / 解析失败）：
-                        # 如实告知模型当前级别，避免谎报"已调整"误导后续决策。
-                        adjust_desc = f"未调整，当前仍为 {effort}"
-                        try:
-                            args = json.loads(tool_call.function.arguments)
-                            new_level = args.get("level", "low")
-                            reason = args.get("reason", "")
-
-                            # 冷却期检查
-                            can_adjust = (iteration - last_effort_change_iteration) >= effort_cooldown
-                            # 上限检查（含非法 level 降级）
-                            try:
-                                level_idx = effort_levels.index(new_level)
-                            except ValueError:
-                                new_level = "low"
-                                level_idx = 0
-                            if level_idx > effort_levels.index(effort_max_level):
-                                new_level = effort_max_level
-
-                            if can_adjust and new_level != effort:
-                                old_level = effort
-                                effort = new_level
-                                last_effort_change_iteration = iteration
-                                logger.info(
-                                    f"Agent 自主调整 effort: {old_level} → {effort} "
-                                    f"(迭代#{iteration}, 原因: {reason})"
-                                )
-                                adjust_desc = f"已调整 {old_level} → {effort}"
-                        except Exception as e:
-                            logger.warning(f"Agent 解析 _adjust_effort 参数失败: {e}，忽略本次调整")
-
-                        # 添加 effort_adjust 工具结果到消息序列（对 AI 可见）
-                        # 内容必须以 "effort 已调整为:" 开头（状态性工具结果识别标记）
-                        messages.append({
-                            "tool_call_id": tool_call.id,
-                            "role": "tool",
-                            "content": f"effort 已调整为: {effort} ({adjust_desc}, 当前迭代: #{iteration})"
-                        })
+                        effort, last_effort_change_iteration = self._apply_effort_adjust(
+                            tool_call, messages,
+                            effort=effort,
+                            iteration=iteration,
+                            effort_cooldown=effort_cooldown,
+                            effort_max_level=effort_max_level,
+                            effort_levels=effort_levels,
+                            last_change_iteration=last_effort_change_iteration,
+                        )
                         continue
                     actual_calls.append(tool_call)
 
                 if actual_calls:
-                    # 执行实际工具调用
-                    tool_responses = []
-                    total_result_chars = 0
-                    for tool_call in actual_calls:
-                        tool_name = tool_call.function.name
-                        try:
-                            arguments = json.loads(tool_call.function.arguments)
-                        except json.JSONDecodeError as e:
-                            # LLM 偶发产生非法 JSON：降级为该次工具调用的错误结果，
-                            # 让循环继续，而非整轮 Agent 对话失败
-                            logger.warning(f"Agent 工具参数 JSON 解析失败 ({tool_name}): {e}")
-                            tool_responses.append({
-                                "tool_call_id": tool_call.id,
-                                "role": "tool",
-                                "content": f"工具参数解析失败（非法 JSON），请修正后重试: {e}",
-                            })
-                            continue
-                        logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
-
-                        # 插件钩子：工具执行前
-                        await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
-
-                        raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
-
-                        # 插件钩子：工具执行后
-                        raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
-
-                        # 工具结果卸载
-                        processed_result = await self._tool_result_for_llm(
-                            raw_result, tool_call.id, conversation_id, cfg
-                        )
-
-                        tool_responses.append({
-                            "tool_call_id": tool_call.id,
-                            "role": "tool",
-                            "content": processed_result,
-                            # 创建时间戳供 _micro_compact 按 CACHE_TTL_SECONDS
-                            # 判断结果是否过期（不发 Provider，见 _strip_internal_fields）
-                            "_created_at": time.time(),
-                        })
-                        total_result_chars += len(raw_result)
-
-                    # 批次预算控制（贪心卸载）
-                    tool_responses = await self._enforce_batch_budget(
-                        tool_responses, conversation_id, cfg
+                    await self._execute_actual_tools(
+                        actual_calls, messages,
+                        conversation_id=conversation_id,
+                        cfg=cfg,
+                        plugin_ctx=plugin_ctx,
+                        warm_chars_threshold=warm_chars_threshold,
+                        llm_service=llm_service,
                     )
-
-                    messages.extend(tool_responses)
-
-                    # 工具结果注入量大时异步预热缓存
-                    if total_result_chars > warm_chars_threshold:
-                        model = cfg.agent_tool_model or cfg.llm_model
-                        _bg_task = asyncio.create_task(self.warm_cache(llm_service, _strip_internal_fields(messages), model))
-                        _track_bg_task(_bg_task)
                 # 如果只有 _adjust_effort 调用（actual_calls 为空），则继续循环
             else:
                 final_msg = _ensure_dict(message)
@@ -453,6 +342,177 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 模型返回了空 content 且无工具调用：不误导为"达到最大迭代次数"
             final_answer = "（模型未生成回复内容）"
         return final_answer
+
+    # ── _run_loop 拆分出的独立方法 ──────────────────────────────
+
+    async def _manage_water_level(self, llm_service, messages, conversation_id, cfg, level, score):
+        """按水位执行自动压缩/工具对回收/MicroCompact，返回更新后的消息序列。
+
+        - 红色水位：触发自动压缩（_execute_compaction 内部按成败维护 backoff）
+        - 黄色水位：触发工具对回收
+        - 绿/黄水位：MicroCompact 清理过期工具结果（不阻塞 LLM 主路径）
+        """
+        if level == self.WATER_LEVEL_RED:
+            logger.info(f"水位红色 ({score:.1%})，触发自动压缩")
+            messages = await self._execute_compaction(
+                llm_service, messages, conversation_id, cfg
+            )
+            # backoff 计数由 _execute_compaction 内部按成败处理：
+            # 压缩成功时 reset_backoff 清零、失败时 record_failure 递增。
+            # 此处不再无条件重置，否则失败计数每次都被清零、保护失效。
+            self._reset_prompt_tokens(conversation_id)
+        elif level == self.WATER_LEVEL_YELLOW:
+            excess = int((score - cfg.water_level_yellow_ratio) * cfg.context_window_size)
+            logger.info(f"水位黄色 ({score:.1%})，触发工具对回收")
+            messages = await self._recycle_tool_pairs_if_needed(
+                messages, conversation_id, excess
+            )
+
+        # MicroCompact: 水位绿/黄时清理过期工具结果（不阻塞 LLM 主路径）
+        if level in (self.WATER_LEVEL_GREEN, self.WATER_LEVEL_YELLOW):
+            messages = self._micro_compact(messages, conversation_id, cfg)
+        return messages
+
+    @staticmethod
+    def _build_messages_with_effort(messages: list[dict], effort: str) -> list[dict]:
+        """注入当前 effort 上下文到消息序列（作为系统级提示），让 AI 知道当前资源预算级别。
+
+        剥离 _created_at 避免污染缓存键，并在第一条 system 消息之后、其他消息之前插入。
+        """
+        effort_context_msg = {
+            "role": "system",
+            "content": f"[当前资源预算: effort={effort}] 你可以调用 _adjust_effort 工具调整下一轮的资源预算。"
+        }
+        messages_with_effort = _strip_internal_fields(messages)  # 剥离 _created_at，避免污染缓存键
+        # 在第一条 system 消息之后、其他消息之前插入 effort 上下文
+        insert_pos = 1 if messages_with_effort and messages_with_effort[0].get("role") == "system" else 0
+        messages_with_effort.insert(insert_pos, effort_context_msg)
+        return messages_with_effort
+
+    def _apply_effort_adjust(
+        self,
+        tool_call,
+        messages: list[dict],
+        *,
+        effort: str,
+        iteration: int,
+        effort_cooldown: int,
+        effort_max_level: str,
+        effort_levels: list[str],
+        last_change_iteration: int,
+    ) -> tuple[str, int]:
+        """处理 _adjust_effort 工具调用，返回调整后的 (effort, last_change_iteration)。
+
+        未实际调整（冷却期内 / 已是目标级别 / 非法级别降级 / 解析失败）时
+        如实告知模型当前级别，避免谎报"已调整"误导后续决策。
+        工具结果会追加到 messages（内容以 "effort 已调整为:" 开头，
+        状态性工具结果识别标记）。
+        """
+        adjust_desc = f"未调整，当前仍为 {effort}"
+        try:
+            args = json.loads(tool_call.function.arguments)
+            new_level = args.get("level", "low")
+            reason = args.get("reason", "")
+
+            # 冷却期检查
+            can_adjust = (iteration - last_change_iteration) >= effort_cooldown
+            # 上限检查（含非法 level 降级）
+            try:
+                level_idx = effort_levels.index(new_level)
+            except ValueError:
+                new_level = "low"
+                level_idx = 0
+            if level_idx > effort_levels.index(effort_max_level):
+                new_level = effort_max_level
+
+            if can_adjust and new_level != effort:
+                old_level = effort
+                effort = new_level
+                last_change_iteration = iteration
+                logger.info(
+                    f"Agent 自主调整 effort: {old_level} → {effort} "
+                    f"(迭代#{iteration}, 原因: {reason})"
+                )
+                adjust_desc = f"已调整 {old_level} → {effort}"
+        except Exception as e:
+            logger.warning(f"Agent 解析 _adjust_effort 参数失败: {e}，忽略本次调整")
+
+        # 添加 effort_adjust 工具结果到消息序列（对 AI 可见）
+        messages.append({
+            "tool_call_id": tool_call.id,
+            "role": "tool",
+            "content": f"effort 已调整为: {effort} ({adjust_desc}, 当前迭代: #{iteration})"
+        })
+        return effort, last_change_iteration
+
+    async def _execute_actual_tools(
+        self,
+        actual_calls,
+        messages: list[dict],
+        *,
+        conversation_id: str,
+        cfg,
+        plugin_ctx: dict,
+        warm_chars_threshold: int,
+        llm_service,
+    ) -> None:
+        """执行实际工具调用（非 _adjust_effort）：参数解析/插件钩子/结果卸载/预算控制/缓存预热。
+
+        工具结果直接追加到 messages；注入量大时异步预热 LLM 缓存。
+        """
+        tool_responses = []
+        total_result_chars = 0
+        for tool_call in actual_calls:
+            tool_name = tool_call.function.name
+            try:
+                arguments = json.loads(tool_call.function.arguments)
+            except json.JSONDecodeError as e:
+                # LLM 偶发产生非法 JSON：降级为该次工具调用的错误结果，
+                # 让循环继续，而非整轮 Agent 对话失败
+                logger.warning(f"Agent 工具参数 JSON 解析失败 ({tool_name}): {e}")
+                tool_responses.append({
+                    "tool_call_id": tool_call.id,
+                    "role": "tool",
+                    "content": f"工具参数解析失败（非法 JSON），请修正后重试: {e}",
+                })
+                continue
+            logger.debug(f"Agent 调用工具: {tool_name}, 参数: {arguments}")
+
+            # 插件钩子：工具执行前
+            await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
+
+            raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+
+            # 插件钩子：工具执行后
+            raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
+
+            # 工具结果卸载
+            processed_result = await self._tool_result_for_llm(
+                raw_result, tool_call.id, conversation_id, cfg
+            )
+
+            tool_responses.append({
+                "tool_call_id": tool_call.id,
+                "role": "tool",
+                "content": processed_result,
+                # 创建时间戳供 _micro_compact 按 CACHE_TTL_SECONDS
+                # 判断结果是否过期（不发 Provider，见 _strip_internal_fields）
+                "_created_at": time.time(),
+            })
+            total_result_chars += len(raw_result)
+
+        # 批次预算控制（贪心卸载）
+        tool_responses = await self._enforce_batch_budget(
+            tool_responses, conversation_id, cfg
+        )
+
+        messages.extend(tool_responses)
+
+        # 工具结果注入量大时异步预热缓存
+        if total_result_chars > warm_chars_threshold:
+            model = cfg.agent_tool_model or cfg.llm_model
+            _bg_task = asyncio.create_task(self.warm_cache(llm_service, _strip_internal_fields(messages), model))
+            bg_tasks.track(_bg_task)
 
 
 def _ensure_dict(msg) -> dict:

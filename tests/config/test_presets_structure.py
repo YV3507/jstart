@@ -41,7 +41,9 @@ class TestPresetsImport(unittest.TestCase):
         self.assertFalse(minimal["ENABLE_LONG_TERM_MEMORY"])
         self.assertFalse(minimal["ENABLE_AGENT"])
         self.assertFalse(minimal["WEBUI_ENABLED"])
-        self.assertFalse(minimal["ENABLE_VISION"])
+        # ENABLE_VISION 默认即为 False，已被从 minimal 覆盖中清理（no-op），
+        # 语义仍成立：显式覆盖或依赖默认值都关闭视觉
+        self.assertFalse(minimal.get("ENABLE_VISION", False))
 
     def test_full_enables_everything(self):
         full = CONFIG_PRESETS["full"]["suggested_overrides"]

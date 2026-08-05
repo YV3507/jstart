@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 
 from openai import OpenAIError
 
+from base.service_registry import Services
 from pipeline.manager import (
     get_agent_history,
     get_compressed_session,
@@ -303,7 +304,12 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
         pending_history = [user_msg, {"role": "assistant", "content": result}]
         或 None（Agent 执行失败时）
     """
-    from core.services.agent import agent_service
+    # 通过 ServiceRegistry 获取当前 Agent 实例（蓝绿热重载后为最新实例）。
+    # 不使用模块级 agent_service 单例——它会绕过注册表，导致热重载后仍引用旧实例。
+    agent_service = Services.agent()
+    if agent_service is None:
+        logger.error("Agent 服务未注册，无法执行 Agent 模式回复")
+        return "Agent 处理失败，请稍后再试", None
 
     # P0: 消息序列稳定化 — 按 [system][memory][compressed][history][user] 顺序构建
     agent_messages = await _build_agent_messages(

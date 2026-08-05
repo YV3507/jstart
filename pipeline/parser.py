@@ -17,6 +17,7 @@ from typing import Any
 
 from cachetools import TTLCache
 
+from base.config_view_base import get_config_view
 from core.config_view import ContextConfig
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
@@ -93,7 +94,7 @@ register_cache_cleaner(_state.clear_cache)
 
 
 def _get_cfg() -> ContextConfig:
-    return ContextConfig.from_global()
+    return get_config_view(ContextConfig)
 
 
 def _dedup_and_truncate(parts: list[str]) -> str:
@@ -178,7 +179,7 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
             logger.warning(
                 f"[熔断] 连续 {s.consecutive_timeouts} 次超时，跳过 message_id={message_id}"
             )
-            raise TimeoutError("get_msg 连续超时，已熔断")
+            raise asyncio.TimeoutError("get_msg 连续超时，已熔断")
         # 冷却期结束：复位熔断，允许一次试探性请求
         logger.info("[熔断] 冷却期结束，自动恢复熔断状态")
         s.consecutive_timeouts = 0
@@ -208,7 +209,7 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
                     f"[超时] get_msg(message_id={message_id}) 超时 "
                     f"({_GET_MSG_TIMEOUT}s)，连续超时计数={s.consecutive_timeouts}"
                 )
-                exc = TimeoutError(f"get_msg timeout after {_GET_MSG_TIMEOUT}s")
+                exc = asyncio.TimeoutError(f"get_msg timeout after {_GET_MSG_TIMEOUT}s")
                 future.set_exception(exc)
                 raise
             except Exception as e:
@@ -221,7 +222,7 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
         # 捕获），future 不会由 set_result/set_exception 结束；此时必须主动 resolve，
         # 否则复用了该 future 的其他等待者会永久挂起。
         if not future.done():
-            future.set_exception(TimeoutError(f"get_msg cancelled for message_id={message_id}"))
+            future.set_exception(asyncio.TimeoutError(f"get_msg cancelled for message_id={message_id}"))
         # 消费未来被其他协程 await 的 Future 异常：
         # 如果 Future 设置了异常但没有任何并发等待者通过 await 检索，
         # 事件循环会发出 "Future exception was never retrieved" 警告。

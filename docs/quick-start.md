@@ -330,7 +330,7 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ### 11.3 完整配置项
 
-完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/message.py`](../config/fields/message.py) 中的常量及其注释。
+完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/wechat.py`](../config/fields/wechat.py) 中的常量及其注释。
 
 ### 11.4 降级模式
 

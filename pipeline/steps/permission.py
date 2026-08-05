@@ -18,6 +18,7 @@ import re
 from typing import TYPE_CHECKING
 
 from utils.infra.logger import logger
+from utils.infra.permissions import is_group_allowed, is_private_chat_allowed
 from utils.text.text_utils import mask_qq
 
 if TYPE_CHECKING:
@@ -78,11 +79,9 @@ async def _check_private_permission(ctx: "MessageContext") -> bool:
         True = 允许交互，False = 拒绝响应
     """
     cfg = ctx._cfg
-    in_list = ctx.user_id in cfg.allowed_friend_ids
-    if cfg.private_chat_list_mode == "blacklist":
-        allowed = not in_list
-    else:
-        allowed = in_list
+    allowed = is_private_chat_allowed(
+        ctx.user_id, cfg.allowed_friend_ids, cfg.private_chat_list_mode
+    )
     if not allowed:
         logger.info(
             f"私聊权限拒绝 user={mask_qq(ctx.user_id)} "
@@ -115,7 +114,7 @@ async def _check_group_permission(ctx: "MessageContext") -> bool:
         True = 允许交互，False = 拒绝响应
     """
     cfg = ctx._cfg
-    if ctx.group_id not in cfg.allowed_group_ids:
+    if not is_group_allowed(ctx.group_id, cfg.allowed_group_ids):
         logger.info(f"群聊权限拒绝 group={ctx.group_id} (白名单: {cfg.allowed_group_ids})")
         return False
 

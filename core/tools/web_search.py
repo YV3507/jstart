@@ -5,18 +5,17 @@
 """
 
 import re
-from typing import Any
 
-import httpx
-
+from base.config_view_base import get_config_view
 from core.config_view import ToolConfig
 from core.tools.base import BaseTool
 from utils.infra.logger import logger
 from utils.network.aliyun_iqs import search_aliyun_iqs
+from utils.network.http_client import build_async_client
 
 
 def _get_cfg() -> ToolConfig:
-    return ToolConfig.from_global()
+    return get_config_view(ToolConfig)
 
 class WebSearchTool(BaseTool):
     """联网搜索工具，从互联网检索实时信息"""
@@ -73,20 +72,6 @@ class WebSearchTool(BaseTool):
         """调用阿里云 IQS 统一搜索 API（使用独立模块）"""
         return await search_aliyun_iqs(query)
 
-    def _parse_aliyun_iqs_response(self, data: dict[str, Any]) -> list[dict[str, str]]:
-        """解析阿里云 IQS 返回的 JSON 数据"""
-        results = []
-        # 响应结构：{"pageItems": [{"title": "...", "link": "...", "snippet": "...", ...}]}
-        page_items = data.get("pageItems", [])
-        for item in page_items[:_get_cfg().web_search_max_results]:
-            results.append({
-                "title": item.get("title", ""),
-                "url": item.get("link", item.get("url", "")),
-                "snippet": item.get("snippet", ""),
-                "authority_score": item.get("websiteAuthorityScore")
-            })
-        return results
-
     # ------------------- DuckDuckGo (免费备用) -------------------
     async def _search_duckduckgo(self, query: str) -> list[dict[str, str]] | None:
         """DuckDuckGo HTML 搜索（免费，无需 API Key）"""
@@ -98,7 +83,7 @@ class WebSearchTool(BaseTool):
         data = {"q": query}
 
         try:
-            async with httpx.AsyncClient(timeout=_get_cfg().web_search_request_timeout) as client:
+            async with build_async_client(timeout=_get_cfg().web_search_request_timeout) as client:
                 resp = await client.post(url, headers=headers, data=data)
                 if resp.status_code != 200:
                     logger.error(f"DuckDuckGo 返回非200状态码: {resp.status_code}")
@@ -141,7 +126,7 @@ class WebSearchTool(BaseTool):
         params = {"q": query, "count": cfg.web_search_max_results}
 
         try:
-            async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout) as client:
+            async with build_async_client(timeout=cfg.web_search_request_timeout) as client:
                 resp = await client.get(url, headers=headers, params=params)
                 if resp.status_code != 200:
                     logger.error(f"Brave API 错误: {resp.status_code}")
@@ -193,7 +178,7 @@ class WebSearchTool(BaseTool):
         payload = {k: v for k, v in payload.items() if v not in [None, "", []]}
 
         try:
-            async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout) as client:
+            async with build_async_client(timeout=cfg.web_search_request_timeout) as client:
                 resp = await client.post(url, headers=headers, json=payload)
 
                 # 检查HTTP状态

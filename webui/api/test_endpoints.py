@@ -17,14 +17,16 @@ import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
 from openai import AsyncOpenAI, OpenAIError
 
+from base.config_view_base import get_config_view
 from core.config_view import WebUIConfig
+from utils.network.http_client import DEFAULT_TIMEOUT, build_async_client
 from utils.throttle import check_global_rate_limit
 
 from .auth import verify_admin
 
 
 def _get_cfg() -> WebUIConfig:
-    return WebUIConfig.from_global()
+    return get_config_view(WebUIConfig)
 
 test_router = APIRouter()
 
@@ -136,7 +138,7 @@ async def test_embedding(
 
     start = time.time()
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
             resp = await client.post(
                 f"{cfg.dashscope_embedding_base_url}/embeddings",
                 json={
@@ -192,7 +194,7 @@ async def test_rerank(
 
     start = time.time()
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
             resp = await client.post(
                 cfg.rerank_api_url,
                 json={
@@ -284,7 +286,7 @@ async def proxy_test(
     start = time.time()
     resp = None
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with build_async_client(timeout=timeout, follow_redirects=False) as client:
             if method == "GET":
                 resp = await client.get(url, headers=headers, params=body)
             elif encoding == "json":
@@ -345,7 +347,7 @@ async def get_baidu_token(_=Depends(verify_admin)):
     }
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
             resp = await client.get(token_url, params=params)
             if resp.status_code != 200:
                 raise HTTPException(status_code=502, detail=f"百度鉴权接口返回错误: {resp.text}")

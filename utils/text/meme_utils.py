@@ -15,12 +15,14 @@ import json
 import re
 from pathlib import Path
 
+from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
+from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 
 
 def _get_cfg() -> NetworkConfig:
-    return NetworkConfig.from_global()
+    return get_config_view(NetworkConfig)
 
 
 # ==================== 容器路径映射 ====================
@@ -180,6 +182,26 @@ def _save_json_map(name: str, data: dict) -> None:
 _TAG_EMOJI_MAP: dict[str, str] = _load_json_map("emoji", _DEFAULT_EMOJI_MAP)
 _TAG_FACE_ID_MAP: dict[str, int] = _load_json_map("face", {k: int(v) for k, v in _DEFAULT_FACE_ID_MAP.items()})
 _TAG_MFACE_MAP: dict[str, dict[str, str]] = _load_json_map("mface", _DEFAULT_MFACE_MAP)
+
+
+def reload_meme_maps() -> None:
+    """从磁盘 JSON 重新加载三张表情映射表（热重载时调用）。
+
+    映射表以 data/memes/*.json 为持久化源（WebUI 编辑实时写入），
+    因此清理语义是"重载"而非清空——保留 WebUI 运行时编辑，
+    同时拾取对 JSON 文件的外部修改。
+    """
+    _TAG_EMOJI_MAP.clear()
+    _TAG_EMOJI_MAP.update(_load_json_map("emoji", _DEFAULT_EMOJI_MAP))
+    _TAG_FACE_ID_MAP.clear()
+    _TAG_FACE_ID_MAP.update(
+        _load_json_map("face", {k: int(v) for k, v in _DEFAULT_FACE_ID_MAP.items()})
+    )
+    _TAG_MFACE_MAP.clear()
+    _TAG_MFACE_MAP.update(_load_json_map("mface", _DEFAULT_MFACE_MAP))
+
+
+register_cache_cleaner(reload_meme_maps)
 
 
 # =============================================================================

@@ -44,9 +44,8 @@ def create_image_caption_service(cfg: ImageCaptionServiceConfig | None = None) -
         return AliyunImageCaptionService(app_id=app_id, api_key=api_key, timeout=timeout)
 
     if provider == "baidu":
-        from config.config_loader import config as _raw_config
-        api_key = _cfg.baidu_image_caption_api_key or _cfg.baidu_ocr_api_key or getattr(_raw_config, "baidu_image_caption_api_key", None)
-        secret_key = _cfg.baidu_image_caption_secret_key or _cfg.baidu_ocr_secret_key or getattr(_raw_config, "baidu_image_caption_secret_key", None)
+        api_key = _cfg.baidu_image_caption_api_key or _cfg.baidu_ocr_api_key
+        secret_key = _cfg.baidu_image_caption_secret_key or _cfg.baidu_ocr_secret_key
         timeout = _cfg.baidu_image_caption_timeout
         if not api_key or not secret_key:
             logger.error("百度图像描述服务缺少必要配置: api_key 或 secret_key")
@@ -57,11 +56,10 @@ def create_image_caption_service(cfg: ImageCaptionServiceConfig | None = None) -
         return BaiduImageCaptionService(api_key=api_key, secret_key=secret_key, timeout=timeout)
 
     if provider == "custom":
-        from config.config_loader import config as _raw_config
-        api_url = getattr(_raw_config, "custom_image_caption_url", None)
-        api_key = getattr(_raw_config, "custom_image_caption_key", None)
-        model = getattr(_raw_config, "custom_image_caption_model", "general")
-        timeout = getattr(_raw_config, "custom_image_caption_timeout", 10)
+        api_url = _cfg.custom_image_caption_url
+        api_key = _cfg.custom_image_caption_key
+        model = _cfg.custom_image_caption_model or "general"
+        timeout = _cfg.custom_image_caption_timeout
         if not api_url:
             logger.error("自定义图像描述服务缺少必要配置: api_url")
             logger.warning("降级使用 Mock 模式")

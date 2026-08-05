@@ -20,6 +20,7 @@ from core.tools.oni_rag import OniRagLoader, RagChunk
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.parser.bwiki_api_parser import parse_bwiki_page_by_api, search_bwiki_page
+from utils.state import bg_tasks
 
 # ── 常量 ─────────────────────────────────────────────────────────────
 
@@ -40,9 +41,6 @@ _CACHE_MAX_AGE_SECONDS = 24 * 3600  # 24 小时
 
 class OniWikiTool(BaseTool):
     """《缺氧》Wiki 查询工具（持久缓存版）"""
-
-    # 后台更新任务追踪集，防止 fire-and-forget 缓存更新任务被 GC 回收
-    _bg_tasks: set[asyncio.Task] = set()
 
     name = "query_oni_wiki"
     description = (
@@ -315,18 +313,12 @@ class OniWikiTool(BaseTool):
                 )
                 return
 
-        def _consume_bg_task(t: asyncio.Task) -> None:
-            # 已取消的任务调用 exception() 会抛 CancelledError，须先判断
-            if t.cancelled():
-                return
-            exc = t.exception()
-            if exc is not None:
-                logger.warning(f"[OniWikiTool] 后台更新异常: {exc}")
+        def _consume_bg_error(exc: BaseException) -> None:
+            logger.warning(f"[OniWikiTool] 后台更新异常: {exc}")
 
         _bg_task = asyncio.create_task(self._async_update_cache(title))
-        self._bg_tasks.add(_bg_task)
-        _bg_task.add_done_callback(self._bg_tasks.discard)
-        _bg_task.add_done_callback(_consume_bg_task)
+        # 持有强引用防 GC 回收；done 时自动清理
+        bg_tasks.track(_bg_task, on_error=_consume_bg_error)
 
     # ── 主入口 ───────────────────────────────────────────────────
 

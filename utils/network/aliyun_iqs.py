@@ -8,10 +8,12 @@ from typing import Any
 
 import httpx
 
+from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
 from utils.infra.circuit_breaker import get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
+from utils.network.http_client import build_async_client
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
 # 阿里云 IQS 搜索 API 的熔断保护。阈值 3 次，冷却 30s 较短（相比其他
@@ -23,7 +25,7 @@ _CB_IQS_COOLDOWN = 30.0
 
 
 def _get_cfg() -> NetworkConfig:
-    return NetworkConfig.from_global()
+    return get_config_view(NetworkConfig)
 
 
 async def search_aliyun_iqs(query: str) -> list[dict[str, str]] | None:
@@ -79,7 +81,7 @@ async def search_aliyun_iqs(query: str) -> list[dict[str, str]] | None:
         async def _do_search():
             # 使用默认 transport；此前 local_address="0.0.0.0" 会把源地址
             # 绑定到通配地址，在 Windows 等平台 connect 前 bind 失败导致 IQS 整体不可用
-            async with httpx.AsyncClient(timeout=cfg.web_search_request_timeout) as client:
+            async with build_async_client(timeout=cfg.web_search_request_timeout) as client:
                 response = await client.post(url, json=payload, headers=headers)
             if response.status_code != 200:
                 # 非 200 在熔断器内部抛出，使熔断器正确记录失败；

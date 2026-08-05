@@ -17,6 +17,7 @@
   - RTK 裁剪：core/tools/rtk_filter.py
 """
 
+from base.config_view_base import get_config_view
 from base.service_registry import Services
 from core.config_view import ToolConfig
 from core.tools.base import BaseTool
@@ -24,7 +25,7 @@ from utils.infra.logger import logger
 
 
 def _get_cfg() -> ToolConfig:
-    return ToolConfig.from_global()
+    return get_config_view(ToolConfig)
 
 class SearchMemoryTool(BaseTool):
     """长期记忆检索工具。

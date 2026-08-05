@@ -21,9 +21,10 @@ import hashlib
 import re
 from pathlib import Path
 
-import httpx
-
+from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
+from utils.network.http_client import build_async_client
+from utils.state import bg_tasks
 
 # ── 正则 ─────────────────────────────────────────────────────────
 _MERMAID_BLOCK_RE = re.compile(
@@ -39,8 +40,8 @@ _MERMAID_TAG_RE = re.compile(r"\[mermaid:([a-f0-9]{16})\]")
 # UUID → 磁盘上的绝对路径（用于 send_reply 时快速定位图片文件）
 # 缓存生命周期：
 #   - 运行时：内存 _cache 字典，随进程存在
-#   - 热重载：mermaid_renderer 模块被重新导入时 _cache 会重新初始化
-#     （因为模块级变量随模块重载而重置），不单独注册缓存清理器
+#   - 热重载：reload_services 通过 register_cache_cleaner 注册的 _clear_cache 清理。
+#     注意热重载**不会**重新导入本模块（模块级变量不重置），因此必须显式注册清理器。
 #   - 磁盘缓存：data/mermaid_cache/*.png，按 SHA256 前缀持久化，
 #     相同代码重复使用。不清理（图片小，命中后无更新）
 # 失效策略：无显式失效。mermaid 代码的 SHA256 前缀是确定性的，
@@ -49,13 +50,14 @@ _cache: dict[str, str] = {}
 # UUID → 原始 mermaid 代码（用于记忆系统回填文本）
 _code_cache: dict[str, str] = {}
 
-# ── 后台 Task 追踪 ──────────────────────────────────────────
-_background_tasks: set[asyncio.Task] = set()
+
+def _clear_cache() -> None:
+    """清空运行时缓存（热重载时调用）。磁盘缓存与 _code_cache 一致，无需清理。"""
+    _cache.clear()
+    _code_cache.clear()
 
 
-def _get_bg_tasks() -> set[asyncio.Task]:
-    """返回模块级后台任务集合（防止 GC 回收 fire-and-forget 任务）"""
-    return _background_tasks
+register_cache_cleaner(_clear_cache)
 
 
 def get_mermaid_image_path(uuid: str) -> str | None:
@@ -159,7 +161,6 @@ async def process_mermaid_blocks(
 
     result_parts = []
     last_end = 0
-    _background_tasks_for_mermaid: set[asyncio.Task] = _get_bg_tasks()
 
     for m in blocks:
         # 块之前的文本
@@ -183,8 +184,8 @@ async def process_mermaid_blocks(
             task = asyncio.create_task(
                 _render_and_cache(uuid, mermaid_code, cached_file, render_service, timeout)
             )
-            _background_tasks_for_mermaid.add(task)
-            task.add_done_callback(_background_tasks_for_mermaid.discard)
+            # 持有强引用防 GC 回收；渲染失败已由 _render_and_cache 内部处理
+            bg_tasks.track(task)
 
         result_parts.append(f"[mermaid:{uuid}]")
         last_end = m.end()
@@ -209,7 +210,7 @@ async def _render_mermaid(code: str, service_url: str, timeout: int) -> bytes:
         Exception: 其他网络/IO 错误
     """
     url = _build_mermaid_ink_url(code, service_url)
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with build_async_client(timeout=timeout) as client:
         resp = await client.get(url)
         resp.raise_for_status()
         return resp.content

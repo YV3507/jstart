@@ -18,7 +18,6 @@
 
 import asyncio
 import json
-import math
 import os
 import sqlite3
 import time
@@ -30,32 +29,31 @@ import aiofiles
 import aiosqlite
 
 from core.config_view import FileMemoryConfig
-from memory.base import MemoryBackend
+from memory.base import (
+    DOC_ID_SQL_EXPR,
+    MemoryBackend,
+    MemoryRankWeights,
+    MemoryScoreInput,
+    effort_top_k,
+    make_doc_id,
+    rank_memories,
+)
 from memory.file_admin import FileAdminMixin
 from memory.file_maintenance import FileMaintenanceMixin
 from memory.file_personality import FilePersonalityMixin
 from memory.file_utils import (
+    FTS_INSERT_SQL,
+    META_INSERT_SQL,
     expand_query,
     guess_importance,
 )
 from memory.summary_utils import rewrite_query
 from utils.infra.logger import logger
-
-
-def _log_task_exception(task: asyncio.Task) -> None:
-    """Fire-and-forget 任务的异常日志回调，防止 Task exception was never retrieved。"""
-    try:
-        exc = task.exception()
-        if exc:
-            logger.debug(f"后台任务异常: {exc}")
-    except asyncio.CancelledError:
-        pass
+from utils.state import bg_tasks
 
 
 class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMixin, MemoryBackend):
     _config_cls = FileMemoryConfig
-    # fire-and-forget 短期任务追踪，防止 GC 回收（done 时自动清理）
-    _bg_tasks: set[asyncio.Task] = set()
 
     # FileMemoryBackend 支持全部可选能力
     supports_personality = True
@@ -372,14 +370,12 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             try:
                 importance_val = guess_importance(content, role)
                 await conn.execute(
-                    "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    FTS_INSERT_SQL,
                     (conversation_id, role, content, record["timestamp"], record["type"]),
                 )
-                doc_id = f"{conversation_id}_{int(record['timestamp'] * 1000)}_{role}"
+                doc_id = make_doc_id(conversation_id, record["timestamp"], role)
                 await conn.execute(
-                    "INSERT OR IGNORE INTO memory_meta(doc_id, conversation_id, role, source_type, timestamp, user_id, user_name, importance) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    META_INSERT_SQL,
                     (doc_id, conversation_id, role, record["type"], record["timestamp"],
                      record["user_id"], record["user_name"], importance_val),
                 )
@@ -463,7 +459,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                 f"SELECT mf.content, mf.timestamp, mf.role, "
                 f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
                 f"FROM memory_fts mf "
-                f"LEFT JOIN memory_meta mm ON mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
+                f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
                 f"WHERE mf.content MATCH ? AND {conv_filter} {type_filter} AND mf.timestamp < ? "
                 f"ORDER BY rank "
                 f"LIMIT ?",
@@ -492,7 +488,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                         f"SELECT mf.content, mf.timestamp, mf.role, "
                         f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
                         f"FROM memory_fts mf "
-                        f"LEFT JOIN memory_meta mm ON mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
+                        f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
                         f"WHERE ({like_placeholders}) AND {conv_filter} {type_filter} AND mf.timestamp < ? "
                         f"ORDER BY mf.timestamp DESC "
                         f"LIMIT ?",
@@ -504,7 +500,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                     f"SELECT mf.content, mf.timestamp, mf.role, "
                     f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
                     f"FROM memory_fts mf "
-                    f"LEFT JOIN memory_meta mm ON mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
+                    f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
                     f"WHERE {conv_filter} {type_filter} AND mf.timestamp < ? "
                     f"ORDER BY mf.timestamp DESC "
                     f"LIMIT ?",
@@ -522,34 +518,32 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                 logger.debug(f"[Memory] FTS5 搜索 | sort_mode=relevance | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
                 return result
 
-            combined = []
+            entries = []
             for content, ts, role, access_count, importance_val in rows:
-                age_days = (now - (ts or now)) / 86400
-                time_score = math.exp(-0.1 * age_days)
-                role_bonus = cfg.memory_rank_role_bonus if role == "assistant" else 0.0
-
+                boost = 0.0
                 if cfg.file_memory_enhanced_search and ts:
-                    boosted = cjk_relevance_boost(query, content)
-                else:
-                    boosted = 0.0
+                    boost = cjk_relevance_boost(query, content)
+                entries.append(MemoryScoreInput(
+                    content=content,
+                    timestamp=ts,
+                    role=role,
+                    access_count=access_count or 0,
+                    importance=importance_val or 0.0,
+                    boost=boost,
+                ))
 
-                time_weight = cfg.memory_rank_weight_time
-                importance_weight = cfg.memory_rank_weight_importance
-                if sort_mode == "time":
-                    time_weight *= 2
-                elif sort_mode == "importance":
-                    importance_weight *= 2
-
-                final_score = (
-                    time_weight * time_score +
-                    importance_weight * (importance_val or 0) +
-                    cfg.memory_rank_weight_access * math.log1p(access_count or 0) +
-                    role_bonus + boosted
-                )
-                combined.append((final_score, content))
-
-            combined.sort(key=lambda x: x[0], reverse=True)
-            result = [doc for score, doc in combined[:top_k]]
+            combined = rank_memories(
+                entries,
+                now=now,
+                sort_mode=sort_mode,
+                weights=MemoryRankWeights(
+                    time=cfg.memory_rank_weight_time,
+                    importance=cfg.memory_rank_weight_importance,
+                    access=cfg.memory_rank_weight_access,
+                    role_bonus=cfg.memory_rank_role_bonus,
+                ),
+            )
+            result = combined[:top_k]
             _elapsed = (time.perf_counter() - _t0) * 1000
             logger.debug(f"[Memory] FTS5 搜索 | sort_mode={sort_mode} | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
             return result
@@ -582,16 +576,14 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         if not cfg.enable_long_term_memory:
             return []
 
+        top_k = effort_top_k(cfg, effort)
         if effort == "low":
-            top_k = cfg.effort_low_memory_top_k
             use_multi = False
             use_query_rewrite = False
         elif effort == "medium":
-            top_k = cfg.effort_medium_memory_top_k
             use_multi = False
             use_query_rewrite = cfg.file_memory_query_rewrite_enable
         else:
-            top_k = cfg.effort_high_memory_top_k
             use_multi = cfg.rag_enable_multi_recall
             use_query_rewrite = cfg.file_memory_query_rewrite_enable
 
@@ -606,12 +598,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                 all_docs.update(docs)
             documents = list(all_docs)
         elif use_multi:
-            all_docs = set()
-            sort_modes = ["time", "importance", "relevance"]
-            for sort_mode in sort_modes:
-                docs = await self.search(conversation_id, query, fetch_top_k, sort_mode=sort_mode)
-                all_docs.update(docs)
-            documents = list(all_docs)
+            documents = await self._multi_recall(conversation_id, query, fetch_top_k)
         else:
             documents = await self.search(conversation_id, query, fetch_top_k)
 
@@ -719,9 +706,8 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             if len(self._recent_facts[user_id]) > max_buffer:
                 self._recent_facts[user_id] = self._recent_facts[user_id][-max_buffer:]
         task = asyncio.create_task(self._persist_recent_facts())
-        self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
-        task.add_done_callback(_log_task_exception)
+        # 持有强引用防 GC 回收；默认 on_error 已按 debug 记录异常（同原 _log_task_exception 行为）
+        bg_tasks.track(task)
 
     async def _persist_recent_facts(self):
         async with self._facts_lock:
@@ -773,7 +759,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             "COALESCE(mm.user_id, '') as user_id "
             "FROM memory_fts mf "
             "LEFT JOIN memory_meta mm ON "
-            "  mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
+            f"mm.doc_id = {DOC_ID_SQL_EXPR} "
             "ORDER BY mf.timestamp"
         )
         rows = await cursor.fetchall()

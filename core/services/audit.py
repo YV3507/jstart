@@ -26,8 +26,6 @@
 """
 
 
-import httpx
-
 from base.configurable import Configurable
 from base.interfaces import AuditService
 from core.config_view import AuditServiceConfig
@@ -35,6 +33,7 @@ from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
+from utils.network.http_client import FAST_TIMEOUT, build_async_client
 from utils.throttle import common_retry_with_5xx
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
@@ -120,7 +119,7 @@ class BaiduAuditService(Configurable, AuditService):
                 url = f"{cfg.text_censor_url}?access_token={token}"
                 headers = {"Content-Type": "application/x-www-form-urlencoded"}
                 data = {"text": text}
-                async with httpx.AsyncClient(timeout=5) as client:
+                async with build_async_client(timeout=FAST_TIMEOUT) as client:
                     resp = await client.post(url, data=data, headers=headers)
                     return resp.json()
 

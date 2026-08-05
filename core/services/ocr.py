@@ -37,6 +37,7 @@ from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
+from utils.network.http_client import DEFAULT_TIMEOUT, build_async_client
 from utils.throttle import common_retry_with_5xx
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
@@ -117,7 +118,7 @@ class BaiduOCRService(Configurable, OCRService):
                     "detect_direction": cfg.baidu_ocr_detect_direction
                 }
                 headers = {"Content-Type": "application/x-www-form-urlencoded"}
-                async with httpx.AsyncClient(timeout=10.0) as client:
+                async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
                     resp = await client.post(url, data=payload, headers=headers)
                     return resp.json()
 

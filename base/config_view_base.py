@@ -125,3 +125,13 @@ class ConfigViewBase:
         obj = cls.__new__(cls)
         object.__setattr__(obj, "_values", vals)
         return obj
+
+
+def get_config_view(config_cls: type[T]) -> T:
+    """模块级便捷函数：构造指定 ConfigView（等价于 ``XxxConfig.from_global()``）。
+
+    与 :class:`base.configurable.Configurable` 混入类的 ``self._get_cfg()``
+    对应，供非类模块统一使用，消除各模块重复实现的模块级 ``_get_cfg()``
+    函数。注意：禁止在模块级调用（见本模块 docstring 的加载时序警告）。
+    """
+    return config_cls.from_global()

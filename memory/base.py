@@ -5,12 +5,117 @@
 定义所有记忆后端的统一接口（MemoryBackend ABC）。
 
 共享工具函数（generate_summary / rewrite_query 等）已移至 summary_utils.py。
+共享记忆排序评分 / 多路召回 / doc_id 构造 / effort→top_k 映射已上提至本文件
+（收敛自 file_backend.py 与 chroma_backend.py 的重复实现）。
 """
 
+import math
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Any
 
 from core.config_view import MemoryServiceConfig
+
+
+def make_doc_id(conversation_id: str, ts: float, role: str) -> str:
+    """构造唯一文档标识：{conversation_id}_{timestamp_ms}_{role}。
+
+    doc_id 是消息去重的依据（INSERT OR IGNORE / ChromaDB upsert），
+    文件后端（add/maintenance/admin）与向量后端必须使用完全一致的格式。
+    """
+    return f"{conversation_id}_{int(ts * 1000)}_{role}"
+
+
+# make_doc_id 的 SQLite 逆操作表达式：memory_fts ↔ memory_meta 的 JOIN 条件。
+# 必须与 make_doc_id 保持一一对应（修改格式时需同步修改两侧）。
+DOC_ID_SQL_EXPR = (
+    "(mf.conversation_id || '_' || "
+    "CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role)"
+)
+
+
+@dataclass
+class MemoryScoreInput:
+    """记忆评分输入：单个候选记忆的结构化字段。
+
+    - similarity: 向量相似度（ChromaDB 的 1 - distance）；文本后端无此维度
+    - boost: 内容相关性加成（FileMemoryBackend 的 CJK 相关性加分）
+    """
+    content: str
+    timestamp: float | None
+    role: str | None = None
+    access_count: int = 0
+    importance: float = 0.0
+    similarity: float | None = None
+    boost: float = 0.0
+
+
+@dataclass
+class MemoryRankWeights:
+    """记忆排序权重（从配置视图读取）。"""
+    time: float
+    importance: float
+    access: float
+    role_bonus: float
+    similarity: float = 0.0
+
+
+def rank_memories(
+    entries: list[MemoryScoreInput],
+    *,
+    now: float,
+    sort_mode: str,
+    weights: MemoryRankWeights,
+) -> list[str]:
+    """按记忆评分公式排序候选记忆，返回降序内容列表。
+
+    sort_mode:
+      - "relevance": 仅按相似度排序（不叠加时间/重要性权重）
+      - "time":      时间权重加倍
+      - "importance": 重要性权重加倍
+      - "balanced":   全部权重按原值
+
+    评分公式（收敛自 file_backend / chroma_backend 的双份实现）:
+      score = sim_weight * similarity
+            + time_weight * exp(-0.1 * age_days)
+            + importance_weight * importance
+            + access_weight * log1p(access_count)
+            + (role_bonus if role == "assistant" else 0)
+            + boost
+    """
+    scored: list[tuple[float, str]] = []
+    for e in entries:
+        if sort_mode == "relevance":
+            scored.append((e.similarity or 0.0, e.content))
+            continue
+        age_days = (now - (e.timestamp or now)) / 86400
+        time_score = math.exp(-0.1 * age_days)
+        role_bonus = weights.role_bonus if e.role == "assistant" else 0.0
+        time_weight = weights.time * (2 if sort_mode == "time" else 1)
+        importance_weight = weights.importance * (2 if sort_mode == "importance" else 1)
+        score = (
+            weights.similarity * (e.similarity or 0.0)
+            + time_weight * time_score
+            + importance_weight * (e.importance or 0.0)
+            + weights.access * math.log1p(e.access_count or 0)
+            + role_bonus
+            + (e.boost or 0.0)
+        )
+        scored.append((score, e.content))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [content for _, content in scored]
+
+
+def effort_top_k(cfg, effort: str) -> int:
+    """effort 级别 → 记忆检索条数（memory_top_k）映射。
+
+    memory 各配置视图仅包含 effort_*_memory_top_k 字段（不含 model / max_tokens
+    等 EffortConfig 字段），无法直接复用 pipeline.steps.effort_utils.get_effort_config；
+    此处在基类收敛唯一映射，非法级别降级到 low。
+    """
+    return getattr(
+        cfg, f"effort_{effort}_memory_top_k", None
+    ) or getattr(cfg, "effort_low_memory_top_k", 5)
 
 
 class MemoryBackend(ABC):
@@ -39,12 +144,30 @@ class MemoryBackend(ABC):
             self._cfg = self._config_cls.from_global()
         return self._cfg
 
+    def _recent_exclude_before(self, now: float) -> float:
+        """最近 N 秒内的新记忆不参与检索（防止刚写入的对话自我重复）。
+
+        文件后端用于 SQL 时间过滤，向量后端用于元数据过滤。
+        """
+        return now - self._get_cfg().memory_search_recent_exclude_seconds
+
+    async def _multi_recall(self, conversation_id: str, query: str, top_k: int) -> list[str]:
+        """多路召回：time / importance / relevance 三路结果并集去重。
+
+        适用于 high effort 且启用 rag_enable_multi_recall 的场景。
+        """
+        all_docs = set()
+        for sort_mode in ("time", "importance", "relevance"):
+            docs = await self.search(conversation_id, query, top_k, sort_mode=sort_mode)
+            all_docs.update(docs)
+        return list(all_docs)
+
     @abstractmethod
     async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         ...
 
     @abstractmethod
-    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None) -> list[str]:
+    async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None, sort_mode: str = "balanced") -> list[str]:
         ...
 
     @abstractmethod

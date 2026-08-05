@@ -73,6 +73,7 @@ npm run build  # 生产构建（输出到 dist/）
 | [`webui/api/expression.py`](../webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
 | [`webui/api/wechat.py`](../webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
 | [`webui/api/test_endpoints.py`](../webui/api/test_endpoints.py) | `/api/config/` | LLM / Embedding / Rerank / 代理 / 百度服务连通性测试 |
+| [`webui/api/metrics.py`](../webui/api/metrics.py) | `/api/` | Prometheus 指标端点（`/metrics`，供外部采集） |
 
 > 完整 OpenAPI 文档：启动 WebUI 后访问 `{WEBUI_MOUNT_PATH}/docs`（需 `WEBUI_ENABLE_DOCS=true`）。
 
@@ -93,7 +94,8 @@ webui-frontend/src/
 │   └── common/           # 通用业务组件
 │       ├── GenericResultCard.tsx  # 测试结果通用卡片
 │       ├── MemoryRankWeights.tsx  # 记忆评分权重滑块
-│       └── RoleBonusSlider.tsx    # 角色加成滑块
+│       ├── RoleBonusSlider.tsx    # 角色加成滑块
+│       └── ResizableHeader.tsx    # 可调宽表头（表格列宽拖动）
 └── pages/                # 页面组件 (Login, Dashboard, MemeManage, Settings 等)
     ├── ConnectionTest/   # 连接测试页（含 LLM/Embedding/Rerank/IQS/代理/百度子面板）
     ├── Dashboard/        # 仪表盘

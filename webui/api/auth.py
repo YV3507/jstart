@@ -27,13 +27,14 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+from base.config_view_base import get_config_view
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 
 
 def _get_cfg() -> WebUIConfig:
-    return WebUIConfig.from_global()
+    return get_config_view(WebUIConfig)
 
 
 router = APIRouter()

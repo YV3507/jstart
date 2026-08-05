@@ -27,12 +27,17 @@
 """
 
 from collections.abc import Callable
+from typing import Any
 
 from utils.infra.logger import logger
 from utils.state.cache_cleaners import get_cleaners
 
 
-def register_cache_cleaner(cleaner: Callable[[], None]) -> None:
+def register_cache_cleaner(cleaner: Callable[[], Any]) -> None:
+    """注册缓存清理器。
+
+    清理器只需产生清理副作用，返回值被忽略（可返回清理数量等便于统计复用）。
+    """
     cleaners = get_cleaners()
     if cleaner not in cleaners:
         cleaners.append(cleaner)

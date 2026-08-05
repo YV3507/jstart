@@ -57,7 +57,7 @@ def _clean_nonebot_cache(aggressive: bool = True):
     # __globals__ 仍指向旧模块对象，使 patch 失效。
     _PROJECT_PREFIXES = (
         "pipeline.", "commands.", "adapters.",
-        "handlers.", "core.",
+        "handlers.", "core.", "skills.",
     )
     mock_types = (_mock.MagicMock, _mock.Mock, _mock.AsyncMock)
     for _k in list(sys.modules.keys()):

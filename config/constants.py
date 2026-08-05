@@ -827,6 +827,15 @@ CONFIG_SECTIONS = [
 
 # =============================================================================
 # 类型转换分类（config_loader 中使用）
+#
+# INT_FIELDS / FLOAT_FIELDS 由 Settings 字段注解类型自动派生（见
+# get_numeric_type_sets），无需手工登记。历史教训：memory_rank_weight_*
+# 曾同时列入 INT/FLOAT 手工清单，导致 WebUI 写入的浮点权重被 int() 截断
+# 为 0；llm_http_keepalive_expiry（int 常量）曾被误分到 FLOAT；另有 16 个
+# int / 6 个 float 字段漏登记。注解类型即 Pydantic 目标类型，是唯一权威。
+#
+# NUMERIC_LIST_FIELDS 为带 before-validator 的 Any 字段（注解无类型信息），
+# 无法自动派生，需显式声明（仅 5 项）。
 # =============================================================================
 
 NUMERIC_LIST_FIELDS: set[str] = {
@@ -837,74 +846,30 @@ NUMERIC_LIST_FIELDS: set[str] = {
     "blacklist_user_ids",
 }
 
-INT_FIELDS: set[str] = {
-    "port", "llm_timeout", "llm_http_max_connections",
-    "llm_http_max_keepalive_connections", "forward_threshold", "message_dedup_ttl", "message_dedup_maxsize", "reply_max_depth",
-    "message_aggregation_max_segments",
-    "max_context_length", "parse_cache_ttl", "parse_cache_size",
-    "context_max_turns", "context_expire_time", "context_max_conversations",
-    "short_term_memory_summary_threshold",
-    "short_term_memory_summary_concurrency",
-    "routing_retries", "routing_max_tokens", "routing_timeout",
-    "context_security_scan_interval", "context_security_scan_message_count",
-    "long_term_memory_top_k",
-    "file_memory_personality_retention_days",
-    "file_memory_fts_fetch_candidates",
-    "file_memory_query_rewrite_variants",
-    "file_memory_query_rewrite_max_tokens",
-    "file_memory_backup_count", "file_memory_backup_interval",
-    "file_memory_log_retention_weeks",
-    "sqlite_cache_size_kb",
-    "embedding_cache_size", "embedding_cache_ttl",
-    "memory_search_recent_exclude_seconds",
-    "memory_summary_interval", "memory_summary_batch_size",
-    "memory_summary_max_age",
-    "memory_rank_weight_sim", "memory_rank_weight_time",
-    "memory_rank_weight_importance", "memory_rank_weight_access",
-    "memory_rank_role_bonus",
-    "rerank_top_k",
-    "agent_max_iterations", "agent_tool_timeout", "agent_timeout",
-    "agent_memory_trunc_single", "agent_memory_trunc_total",
-    "web_search_max_results", "web_search_max_content_len",
-    "web_search_total_budget", "web_search_request_timeout",
-    "aliyun_image_caption_timeout", "baidu_image_caption_timeout",
-    "custom_image_caption_timeout",
-    "webui_token_expire_hours", "webui_max_login_attempts",
-    "global_ratelimit_window", "global_ratelimit_requests",
-    "ratelimit_window", "ratelimit_max_requests",
-    "meme_list_page_size", "image_download_concurrency",
-    "dashscope_embedding_dimensions",
-    "ocr_concurrency",
-    "wechat_rate_limit",
-    "wechat_heartbeat_interval",
-    "wechat_max_no_reply_heartbeats",
-    "warm_cache_chars_threshold",
-    "cache_hit_streak_limit",
-    "agent_history_max_msgs",
-    "skill_max_workers", "skill_worker_timeout", "skill_worker_memory_mb",
-    "auto_blacklist_threshold",
-    # Effort 级别系统
-    "effort_low_max_tokens", "effort_low_memory_top_k",
-    "effort_medium_max_tokens", "effort_medium_memory_top_k",
-    "effort_high_max_tokens", "effort_high_memory_top_k",
-    "effort_adjust_cooldown",
-}
+_INT_FLOAT_CACHE: tuple[set[str], set[str]] | None = None
 
-FLOAT_FIELDS: set[str] = {
-    "routing_temperature",
-    "short_term_memory_summary_temperature",
-    "message_aggregation_timeout",
-    "file_memory_query_rewrite_temperature",
-    "memory_summary_temperature",
-    "memory_summary_task_pause",
-    "memory_rank_weight_sim", "memory_rank_weight_time",
-    "memory_rank_weight_importance", "memory_rank_weight_access",
-    "memory_rank_role_bonus",
-    "llm_http_keepalive_expiry",
-    "cache_hit_rate_threshold",
-    "hot_migration_score_threshold",
-    # Effort 级别系统
-    "effort_low_temperature",
-    "effort_medium_temperature",
-    "effort_high_temperature",
-}
+
+def get_numeric_type_sets() -> tuple[set[str], set[str]]:
+    """从 Settings.model_fields 注解派生 (INT_FIELDS, FLOAT_FIELDS)。
+
+    注解类型即 Pydantic 字段目标类型，是类型转换的唯一权威。
+    字段名集合在热重载时不变（仅值变化），故结果可安全缓存。
+    """
+    global _INT_FLOAT_CACHE
+    if _INT_FLOAT_CACHE is not None:
+        return _INT_FLOAT_CACHE
+    int_fields: set[str] = set()
+    float_fields: set[str] = set()
+    try:
+        from config.config_loader import Settings
+
+        for name, field in Settings.model_fields.items():
+            ann = field.annotation
+            if ann is int:
+                int_fields.add(name)
+            elif ann is float:
+                float_fields.add(name)
+    except Exception:
+        pass
+    _INT_FLOAT_CACHE = (int_fields, float_fields)
+    return _INT_FLOAT_CACHE

@@ -34,7 +34,7 @@ graph LR
     end
     subgraph Core[核心引擎]
         C["base/ 协议抽象"]
-        D["MessageContext 编排器 + 处理步骤管道"]
+        D["pipeline/runner.py 管线编排 + MessageContext 步骤容器"]
         D1["pipeline/steps/"]
         DP["core/dispatcher.py 事件注册中心"]
         EB["core/event_bindings.py NoneBot 绑定薄层"]
@@ -92,8 +92,8 @@ graph LR
 | **表现层** | `handlers/`, `commands/` | **纯函数**，接收协议无关的 `MessageEvent`，解析参数，委托给应用层处理。与 NoneBot 零耦合 |
 | **绑定层** | `core/dispatcher.py`, `core/event_bindings.py` | 事件注册中心 + NoneBot 绑定薄层。将纯函数 handler 注册到 NoneBot matcher |
 | **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
-| **应用层** | `core/services/`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具 |
-| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：21 个 ConfigView（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
+| **应用层** | `core/services/`, `pipeline/runner.py`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具（runner.py 编排 12 步管线，MessageContext 提供步骤方法） |
+| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：22 个 ConfigView（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
 | **工具层** | `core/tools/`, `config/prompts.py`, `utils/infra/decorators.py` | Agent 工具注册表 + PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
@@ -289,6 +289,8 @@ sequenceDiagram
 
 配置加载优先级：`.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值。场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`、`performance`、`debug`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。详见源码。
 
+**配置校验**（`validate_config`）采用数据驱动注册表 `_VALIDATION_RULES`（[`config/config_loader.py`](../config/config_loader.py)）：14 条规则由 `_ValidationRule` dataclass 描述（level / condition / message），`_evaluate_rule()` 统一评估；新增配置的校验只需追加一条规则，与元类自动映射的"字段自动"对称。
+
 #### ConfigView 依赖注入（核心架构）
 
 为了避免全局 `config` 对象的直接耦合，项目全面采用 **ConfigView 依赖注入** 模式。所有业务模块通过 `_get_cfg()` 辅助函数动态读取配置，保证热重载生效。
@@ -297,14 +299,14 @@ sequenceDiagram
 
 ```
 [config_loader.py]                       _SettingsMeta 元类自动映射
-       │                                 从 config.py 的 UPPER_CASE 常量自动生成
-       │                                 240+ 个 Pydantic 字段，消除重复 Field
+       │                                 从 config 包（config/fields/*.py）的 UPPER_CASE
+       │                                 常量自动生成 240+ 个 Pydantic 字段，消除重复 Field
        │                                 热重载时 lambda 捕获模块引用而非值
        │
        │  — 仅 config_view.py 内部 from_global() 方法引用 —
        │     （通过 ConfigViewBase 自动 _FIELD_NAMES 映射）
        ▼
-[core/config_view.py]                    21 个 ConfigView（_FIELD_NAMES 风格）
+[core/config_view.py]                    22 个 ConfigView（_FIELD_NAMES 风格）
        │                                 分布在 base/config_views/service_configs.py / system_configs.py
        │                                 全部继承 base/config_view_base.py 的 ConfigViewBase
        │                                 from_global() 自动通过字段名映射
@@ -320,7 +322,7 @@ sequenceDiagram
 
 **Settings 元类** (`config/config_loader.py`)：自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用而非值，确保热重载后读取最新值。
 
-这种设计确保 **config.py 是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config.py` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~280 个字段。
+这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~280 个字段。
 
 详见三个关键基类的源码实现：
 
@@ -328,7 +330,7 @@ sequenceDiagram
 - **`ConfigViewBase`** (`base/config_view_base.py`): 基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
 - **`Configurable` 混入类** (`base/configurable.py`): 提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
-ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
+ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
 
 | 类名 | 使用层 |
 |------|--------|
@@ -341,7 +343,7 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 | `OCRServiceConfig` | `core/services/ocr.py` |
 | `AuditServiceConfig` | `core/services/audit.py` |
 | `ImageCaptionServiceConfig` | `core/services/image_caption.py`, `utils/media/image_caption/*.py` |
-| `MessageContextConfig` | `pipeline/message_context.py`（协议无关编排器，含消息聚集/AI 检索/迭代检索配置） |
+| `MessageContextConfig` | `pipeline/message_context.py`（协议无关步骤容器，含消息聚集/AI 检索/迭代检索配置；步骤编排见 `pipeline/runner.py::run_message_pipeline`） |
 | `ContextManagerConfig` | `pipeline/manager.py`（短期上下文管理） |
 | `ContextConfig` | `pipeline/parser.py`, `message_sender.py` |
 | `SecurityScanConfig` | `pipeline/security.py`（多轮对话安全扫描） |
@@ -352,7 +354,8 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 | `WeChatConfig` | `handlers/wechat_bridge.py` |
 | `OneBotConfig` | `adapters/onebot_v11/`（OneBot V11 适配器专属配置） |
 | `PluginConfig` | `core/plugins/`（插件系统配置） |
-| `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_memory.py` | `log_level`, `log_format`（支持 `text` / `json`）
+| `SkillConfig` | `core/tools/skill_execution.py`（Skills 执行工具开关 + 沙箱执行参数） |
+| `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_file_memory.py`, `scripts/export_chromadb_memory.py` | `log_level`, `log_format`（支持 `text` / `json`）
 
 关键设计原则：
 - 所有 ConfigView 类使用 `_FIELD_NAMES` 风格声明字段，纯 Python 类无需 dataclass 装饰器。
@@ -416,7 +419,7 @@ ConfigView 类清单（21 个，定义在 `base/config_views/service_configs.py`
 
 > **启动 vs 热重载的 LLM 降级差异**：启动时（`Application.run()`）LLM 初始化失败会注册 `MockLLMService` 替身保证机器人可用（详见 ADR-0010）；热重载时则执行完整回滚保持旧服务不变。前者目标是"保活"，后者目标是"保稳"。
 
-**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](../config/constants.py#L109) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
+**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](../config/constants.py#L110) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
 
 **缓存注册表** (`utils/infra/cache_registry.py`) 要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
 
@@ -531,7 +534,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 | 文件 | 职责 |
 |------|------|
-| `base.py` | `MemoryBackend` 抽象基类 + `generate_summary()`/`rewrite_query()` 共享函数 |
+| `base.py` | `MemoryBackend` 抽象基类 + 共享实现：`rank_memories()`（评分公式统一）/ `make_doc_id()` / `_multi_recall()`（多路召回）/ `effort_top_k()`（effort→top_k 映射）/ `_recent_exclude_before()`（时间过滤）+ `generate_summary()`/`rewrite_query()` |
 | `chroma_backend.py` | ChromaDB HTTP 客户端向量检索实现（支持多路召回策略） |
 | `file_backend.py` | JSONL + FTS5 文件记忆核心 CRUD（默认后端，支持多路召回: time/importance/relevance） |
 | `file_utils.py` | jieba 分词扩展 / 重要性评分 / 事实提取工具 / **CJK 相关性评分（短语匹配 + 否定词惩罚）** |
@@ -701,7 +704,7 @@ sequenceDiagram
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 8 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / get_group_msg_history / get_friend_msg_history，注册详见 [`core/services/agent.py`](../core/services/agent.py#L68-L76)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具 |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / oni_wiki / oni_rag_search / fetch_url / system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L86-L95)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接 |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方"七、全局状态管理"） |
@@ -731,6 +734,9 @@ sequenceDiagram
 | 限流 | [`utils/throttle/throttle.py`](../utils/throttle/throttle.py) | 用户级 + 全局请求窗口（`deque` 列表） | 已注册 cache_cleaner，热重载自动清理 |
 | 熔断器 | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `clear_breakers()` 清空字典 |
 | 缓存注册表 API | [`utils/infra/cache_registry.py`](../utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
+| 微信伪 QQ 映射 | [`adapters/wechat/event.py`](../adapters/wechat/event.py) | `user_to_fake_qq` / `fake_qq_to_user` 双向映射缓存 | `clear_mappings()` 清空，伪 QQ 号可确定性重建 |
+| Mermaid 渲染缓存 | [`utils/text/mermaid_renderer.py`](../utils/text/mermaid_renderer.py) | 渲染结果 + 代码缓存字典 | `_cache`/`_code_cache` 清空 |
+| 表情映射表 | [`utils/text/meme_utils.py`](../utils/text/meme_utils.py) | `_TAG_EMOJI_MAP` / `_TAG_FACE_ID_MAP` / `_TAG_MFACE_MAP`（JSON 持久化源） | `reload_meme_maps()` 从磁盘重载（保留 WebUI 运行时编辑） |
 
 ### 使用建议
 
@@ -782,7 +788,7 @@ sequenceDiagram
 
 ### A.2 MessageContext 状态机
 
-`MessageContext` 定义 12 步管线，`is_context_safe()`（来自 [`pipeline/security.py`](../pipeline/security.py)）在第 8 步与 `route()` 并行执行，并非独立顺序步骤。完整状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码中。
+12 步管线由 [`pipeline/runner.py`](../pipeline/runner.py#L1-L17) 的 `run_message_pipeline` 编排，`MessageContext` 提供各步骤方法。`is_context_safe()`（来自 [`pipeline/security.py`](../pipeline/security.py)）在第 8 步与 `route()` 并行执行，并非独立顺序步骤。完整状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码中。
 
 管线步骤职责速查：
 
@@ -790,7 +796,7 @@ sequenceDiagram
 |---|---------|---------|------|
 | 1 | `initialize()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 机器人信息初始化，引用/转发解析后台任务启动 |
 | 2 | `check_permission()` | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 黑名单、@提及、私聊名单模式检查 |
-| 3 | `check_rate_limit()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 用户级别限流检查 |
+| 3 | `wait_rate_limit()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 用户级限流：阻塞等待窗口配额（不拒绝消息） |
 | 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 从事件提取并下载图片 |
 | 5 | `process_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 并发执行 OCR + 图像描述 |
 | 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 组装最终发送给 LLM 的用户消息 |
@@ -801,7 +807,7 @@ sequenceDiagram
 | 11 | `send_reply()` | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
 | 12 | `store_memories()` | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后以 `asyncio.create_task` 异步执行，不阻塞用户 |
 
-> `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `handlers/message.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
+> `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `pipeline/runner.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
 
 路由决策树：
 
@@ -840,7 +846,7 @@ sequenceDiagram
 
 **异步非阻塞操作**（不进线程池，纯 asyncio）：
 - LLM API 调用：`openai.AsyncOpenAI + httpx.AsyncClient`
-- HTTP 请求（OCR/审核/Rerank/IQS）：`httpx.AsyncClient`
+- HTTP 请求（OCR/审核/Rerank/IQS/搜索）：经 [`utils/network/http_client.py`](../utils/network/http_client.py) 的 `build_async_client()` 统一构造（语义化超时 FAST/DEFAULT/MEDIUM/SLOW + 创建日志），重试/熔断由上层中间件承载
 - SQLite 读写：`aiosqlite`
 - 文件 I/O：`aiofiles`（JSONL 日志追加写）
 - Agent 工具执行：`asyncio.wait_for` 包裹
@@ -898,13 +904,13 @@ Agent 模式并发安全设计要点：
 
 | 指标 | 数值 |
 |------|------|
-| 测试文件数 | 79 个 |
-| 测试函数数（`def test_`） | ~1488 个 |
-| 覆盖子目录 | 14 个（adapters/、base/、commands/、config/、core/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、utils/、utils/infra/、utils/media/image_caption/、utils/network/、webui/） |
+| 测试文件数 | 94 个 |
+| 测试用例数（`def test_` + subtests） | ~1700 个（以全量 pytest 运行输出为准） |
+| 覆盖子目录 | 26 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
 | pytest 配置 | [`pyproject.toml`](../pyproject.toml#L100-L104)（testpaths + filterwarnings，**无 `--cov` 配置**） |
 | 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
 | CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 仅运行 `pytest --benchmark-skip`，不收集覆盖率） |
-| 测试子目录 `__init__.py` | **仅顶层存在**，12 个子目录均缺失 |
+| 测试子目录 `__init__.py` | **仅顶层存在**，26 个子目录均缺失 |
 
 > 测试策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)，`ServiceRegistry.isolate()` 和 `GlobalState.reset()` 的具体用法见 [§七](#七全局状态管理)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
 

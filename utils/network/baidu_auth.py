@@ -19,6 +19,7 @@ import time
 import httpx
 
 from utils.infra.logger import logger
+from utils.network.http_client import FAST_TIMEOUT, build_async_client
 from utils.throttle import common_retry_with_5xx
 
 # 导入错误处理模块，仅用于记录Token获取失败时的日志，不侵入核心逻辑
@@ -67,7 +68,7 @@ class BaiduTokenManager:
                     f"&client_id={self.api_key}"
                     f"&client_secret={self.secret_key}"
                 )
-                async with httpx.AsyncClient(timeout=5) as client:
+                async with build_async_client(timeout=FAST_TIMEOUT) as client:
                     resp = await client.get(auth_url)
                     if resp.status_code != 200:
                         logger.error(

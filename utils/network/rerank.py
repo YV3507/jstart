@@ -29,12 +29,12 @@ API 规格（DashScope Rerank）：
 """
 
 
-import httpx
-
+from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
 from utils.infra.circuit_breaker import get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
+from utils.network.http_client import DEFAULT_TIMEOUT, build_async_client
 from utils.throttle import common_retry_with_5xx
 
 # ── 熔断器参数 ────────────────────────────────────────────────────
@@ -47,7 +47,7 @@ _CB_RERANK_COOLDOWN = 60.0
 
 
 def _get_cfg() -> NetworkConfig:
-    return NetworkConfig.from_global()
+    return get_config_view(NetworkConfig)
 
 async def rerank_documents(
     query: str,
@@ -159,7 +159,7 @@ async def _rerank_request(query: str, documents: list[str], top_k: int) -> list[
         }
     }
 
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
         resp = await client.post(cfg.rerank_api_url, json=payload, headers=headers)
         if resp.status_code != 200:
             logger.error(f"重排序API返回错误: {resp.status_code} - {resp.text}")

@@ -1,74 +1,14 @@
 # TODO
 
-## 一、重构与技术债清理（健康度评估 2026-08-01）
+## 一、重构与技术债清理（已完成 2026-08-01）
 
-> **评估结论**：架构骨架扎实（协议前置 + 服务定位器 + ConfigView 注入）、pipeline/handlers/memory 测试全绿（436/436）、无 TODO/FIXME 债务标记。**不需要大规模重构**，按优先级执行以下清单。
+> P0 基线提交（c81730b）+ P1 四项修复 + P2 ①~⑦ 重构 + 小项 1.5~1.10 清理
+> 已全部完成，收敛详情见 git 提交历史。以下保持现状、不纳入重构：
+> - `core/plugins/`（~500 行）不从 core 剥离——与 `agent_hook_mixin` 桥接层紧密耦合
+> - `core/tools/` 不从 core 剥离——`agent.py` 硬编码注册全部工具，工具即 Agent 编排面的一部分
+> - `agent` 三件套（agent.py + agent_compaction.py + agent_hook_mixin.py，~1,700 行）不顶层剥离——属于同一业务单元的职责拆分，可原地子包化 `core/services/agent/`
 
-### 1.1 P0 — 基线（必须，优先于一切）
-
-| # | 任务 | 说明 |
-|---|------|------|
-| 0.1 | **提交在途变更建立基线** | 工作区 250 文件已 staged（+13,316/-2,857 行），最近提交在 3 个月前。当前测试通过是安全 checkpoint，必须先行提交，否则后续重构与功能更新将叠加在无基线变更之上 |
-
-### 1.2 P1 — 功能更新前（低风险修复）
-
-| # | 任务 | 涉及文件 | 说明 |
-|---|------|---------|------|
-| 1.1 | 补 3 处测试缺口 | `core/services/agent.py`、`core/services/llm.py`、`pipeline/parser.py` | agent 主循环（232 行/9 层嵌套）仅 9 个工具层测试；llm 主路径仅 4 个辅助函数测试；parser.py（578 行）零直接测试 |
-| 1.2 | **修复 Agent 热重载失效（隐性 bug）** | `pipeline/steps/reply_generation.py` | `_agent_reply()` 直接 import `agent_service` 模块级单例绕过 ServiceRegistry → 蓝绿热重载后仍引用旧实例。改走 `Services.agent()` |
-| 1.3 | 删除死代码 | `core/tools/web_search.py` | `_parse_aliyun_iqs_response`（76-88 行）从未被调用，且与 `utils/network/aliyun_iqs.py::_parse_response` 重复 |
-| 1.4 | 统一百度错误码分类 | `utils/media/image_caption/baidu.py` | 复用 `utils/network/baidu_error_handler.py` 的 `classify_error`（ocr.py 已正确复用，baidu.py 未复用导致两处行为不一致） |
-
-### 1.3 P2 — 功能更新后（重构项，测试保护充分）
-
-**① 记忆后端共享逻辑上提 `memory/base.py`**（基类现仅 91 行，过薄；双后端各减 ~80 行）
-- 评分公式：`file_backend.py:525-548` 与 `chroma_backend.py:292-320` 双份（时间衰减/权重/角色加成/sort_mode）
-- 多路召回：`file_backend.py:608-614` 与 `chroma_backend.py:345-351` 逐字相同
-- effort→top_k 映射（3 份）统一改用 `pipeline/steps/effort_utils.py::get_effort_config`
-- doc_id 构造（9 处，单函数内 3 次）抽 `make_doc_id()` 纯函数 + SQL 片段常量
-- 时间过滤（`memory_search_recent_exclude_seconds`）上提基类
-
-**② 消息管线抽公共入口**
-- `handlers/wechat_bridge.py` ~100 行逐行复刻 `handlers/message.py` 编排链（initialize→permission→rate_limit→images→audit→route→generate→send→store）→ 抽 `pipeline/runner.py`，两入口仅提供 send/finish 回调差异
-
-**③ 滑动窗口限流收敛为单一类（4→1）**
-- `utils/throttle/throttle.py` 内部 3 份 deque+Lock 副本（全局/用户/发送）+ `adapters/wechat/rate_limiter.py` 第 4 份 → 统一 `SlidingWindowRateLimiter` 类（参数化窗口/配额），throttle.py 改薄封装
-
-**④ `core/skills/` 剥离为顶层 `skills/` 包（2,800 行）**
-- 三个文件仅依赖 `utils.infra.logger` + 包内部（sandbox→registry），与 core 业务层零依赖（已逐文件验证）
-- 对外仅 1 个桥接点：`core/tools/skill_execution.py`，迁移只改一处 import
-- 剥离同时拆分上帝模块：`registry.py`（1342 行：YAML 解析 + AST 分析 + 双套热加载 5 类职责）、`executor.py`（928 行，`async_execute` 三 except 分支重复收敛）
-
-**⑤ HTTP 客户端统一封装**
-- 24 处裸 `httpx.AsyncClient`（llm.py、ocr.py、web_search.py、fetch_url.py、chroma_backend.py、media.py、rerank.py、baidu_auth.py、bwiki_api_parser.py、aliyun_iqs.py、mermaid_renderer.py、image_caption/*.py）→ `utils/network/http_client.py`，统一超时（魔数 5/10/15/30 散落）/重试/日志
-
-**⑥ 后台任务追踪收敛（7→1）**
-- `_bg_tasks` 集合模式复制 7 处（handlers/message.py、handlers/wechat_bridge.py、core/services/agent.py、commands/others_admin.py、webui/api/wechat.py、pipeline/steps/memory_steps.py、pipeline/manager.py）→ `utils/state/` 统一设施并注册 cache_cleaner
-
-**⑦ 大函数原地拆分（不提取到 utils，保持业务域内聚）**
-- `handlers/message.py::handle_message`（~258 行）：聚集取消逻辑在 4 个异常分支重复 → 管线步骤委托 + 异常分支收敛
-- `core/services/agent.py::_run_loop`（~232 行，9 层嵌套，43 处 7 层以上缩进）：拆出水位检查/压缩触发/effort 自调节独立方法（参考 agent_compaction.py mixin 模式）
-- `config/config_loader.py::validate_config`（14 个硬编码 if，与元类自动映射形成"字段自动、校验手动"不对称）→ 数据驱动校验注册表
-
-### 1.4 小项清理
-
-| # | 任务 | 位置 |
-|---|------|------|
-| 1.5 | 统一指数退避重试 | `adapters/wechat/bot.py:283-295` 手写 3 次退避 → 改用 `utils/infra/decorators.py::common_retry_with_5xx` |
-| 1.6 | 合并微信消息 ID 双计数器 | `adapters/wechat/bot.py:60-67` 与 `adapters/wechat/event.py:177-185`（`_next_outgoing_message_id`/`_next_message_id` 实现一致） |
-| 1.7 | 修复 CJK 正则双重编译 | `memory/file_utils.py:16` 与 `:63`（`_CJK_RE`/`_cjk_regex` 模式相同） |
-| 1.8 | 清理 minimal.py 7 项 no-op 覆盖 | `config/presets/minimal.py`（与字段默认值相同的冗余 Delta 覆盖） |
-| 1.9 | 全局状态治理漏网补登记 | 伪 QQ 映射（`adapters/wechat/event.py:51-54`）、mermaid 缓存（`utils/text/mermaid_renderer.py:48-53`）、表情映射表（`utils/text/meme_utils.py`）→ `utils/state/domains.py` + cache_cleaner |
-| 1.10 | 微信消息管线移除"精简副本"漂移风险 | 在 1.3-② 完成前，`handlers/wechat_bridge.py` 与 `handlers/message.py` 同步维护；完成后删除副本 |
-
-### 1.5 明确不纳入重构（保持现状）
-
-- `handle_message` / `_run_loop` **不**做跨文件提取——测试保护充分、行为正确，拆分属于可读性优化，仅在功能稳定后执行
-- `core/plugins/`（~500 行）**不**从 core 剥离——与 `agent_hook_mixin` 桥接层紧密耦合，剥离收益低
-- `core/tools/` **不**从 core 剥离——`agent.py` 硬编码注册全部工具，工具即 Agent 编排面的一部分
-- `agent` 三件套（agent.py + agent_compaction.py + agent_hook_mixin.py，~1,700 行）**不**顶层剥离——属于同一业务单元的职责拆分，可原地子包化 `core/services/agent/`
-
-## 六、Numen Proxy — Minecraft AI 代理入口
+## 二、Numen Proxy — Minecraft AI 代理入口
 
 为 Minecraft Numen Mod 提供 OpenAI 兼容的 LLM 代理端点，Jstart 作为中间层完成**认证 → 限流 → 记忆注入 → 上游透传**。
 

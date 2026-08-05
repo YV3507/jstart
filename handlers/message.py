@@ -25,8 +25,6 @@
   - 自动黑名单：utils/text/auto_blacklist.py
 """
 
-import asyncio
-
 from cachetools import TTLCache
 from nonebot import on_message
 from nonebot.adapters.onebot.v11 import Bot, Message, MessageEvent
@@ -38,31 +36,17 @@ from base.service_registry import Services as _Services
 from base.service_registry import registry as _service_registry
 from base.service_registry import set_current_bot_adapter as _set_bot_adapter
 from core.config_view import HandlerConfig, MessageContextConfig
-from pipeline import MessageContext, is_context_safe
-from pipeline.manager import commit_agent_history
+from pipeline import MessageContext
 from pipeline.message_aggregator import MessageAggregator
+from pipeline.runner import run_message_pipeline
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
 from utils.state import message_dedup as _message_dedup
-from utils.text.auto_blacklist import heuristic_injection_check as _heuristic_injection_check
-from utils.text.auto_blacklist import trigger_injection_response
 from utils.text.text_utils import mask_qq
-
-# 占位文本：build_final_text() 在无法提取有效内容时产生的占位串。
-# 占位文本路径跳过 LLM 路由，仅做零开销的启发式注入检测。
-_PLACEHOLDER_TEXTS = (
-    "（用户未发送任何有效内容）",
-    "用户发送了一条消息，但未能提取到有效文本内容。",
-)
-
 
 _processed_message_ids: TTLCache | None = None
 """已处理消息 ID 缓存，首次使用时通过 _get_processed_message_ids() 延迟初始化"""
-
-# 后台任务追踪集：防止 fire-and-forget 任务（如 store_memories）被 GC 回收。
-# 与 pipeline/manager.py 的 _track_background_task 惯例一致。
-_bg_tasks: set[asyncio.Task] = set()
 
 
 def _get_processed_message_ids() -> TTLCache:
@@ -132,6 +116,45 @@ async def _dec_handler() -> None:
         _active_handlers = _message_dedup.active_handlers
 
 
+async def _merge_enhanced_message(ctx: MessageContext) -> None:
+    """聚集完成后等待引用/转发解析，将引用上下文合并到聚合文本中。
+
+    作为 run_message_pipeline 的 after_initialize 回调注入：
+    initialize() 已启动引用/转发解析后台任务，此处等待其完成，
+    并把解析出的额外上下文合并进聚合文本。
+    """
+    await ctx.ensure_enhanced_message()
+    enhanced = ctx.data.user_text
+    aggregated = ctx.data.raw_text
+    if enhanced and enhanced != aggregated and ctx.data.base_event is not None:
+        base_text = ctx.data.base_event.get_plaintext().strip()
+        if enhanced.startswith(base_text):
+            extra = enhanced[len(base_text):].strip()
+            if extra:
+                ctx.data.user_text = f"{extra}\n{aggregated}"
+                ctx.data.raw_text = f"{extra}\n{aggregated}"
+
+
+async def _rollback_pipeline(ctx: MessageContext | None) -> None:
+    """异常路径统一回滚管线事务状态（记忆/上下文延迟提交等）。"""
+    if ctx is not None:
+        await ctx.rollback()
+
+
+def _cancel_aggregation(ctx: MessageContext | None, aggregation_host: bool) -> None:
+    """取消消息聚集缓冲区（防孤儿化），仅 host handler 持有清理权。
+
+    所有正常/异常退出路径统一经 finally 调用，避免在多个 except 分支重复：
+    包括 CancelledError（BaseException 不经过 except Exception，直接传播到 finally）。
+    cancel() 幂等（含归属校验），重复调用安全。
+    """
+    if ctx is None or not aggregation_host:
+        return
+    if not MessageContextConfig.from_global().enable_message_aggregation:
+        return
+    _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
+
+
 @message_handler.handle()
 async def handle_message(event: MessageEvent, bot: Bot):
     _msg_ids = _get_processed_message_ids()
@@ -184,211 +207,36 @@ async def handle_message(event: MessageEvent, bot: Bot):
             ctx.data.user_text = aggregated
             logger.debug(f"消息聚集完成, user={mask_qq(ctx.user_id)}, text={aggregated!r}")
 
-        await ctx.initialize()
-
-        if MessageContextConfig.from_global().enable_message_aggregation:
-            # 等待引用/转发解析完成，将引用上下文合并到聚合文本中
-            await ctx.ensure_enhanced_message()
-            enhanced = ctx.data.user_text
-            aggregated = ctx.data.raw_text
-            if enhanced and enhanced != aggregated and ctx.data.base_event is not None:
-                base_text = ctx.data.base_event.get_plaintext().strip()
-                if enhanced.startswith(base_text):
-                    extra = enhanced[len(base_text):].strip()
-                    if extra:
-                        ctx.data.user_text = f"{extra}\n{aggregated}"
-                        ctx.data.raw_text = f"{extra}\n{aggregated}"
-
-        if not await ctx.check_permission():
-            ctx._cancel_enhance_task()
-            return
-
-        logger.debug(f"权限检查通过 user={mask_qq(ctx.user_id)} is_group={ctx.is_group}")
-
-        # 等待限流配额（阻塞直到窗口内有可用配额，不吞消息）
-        await ctx.wait_rate_limit()
-
-        await ctx.extract_images()
-        await ctx.process_images()
-        await ctx.build_final_text()
-
-        if not await ctx.audit_input():
-            cfg = HandlerConfig.from_global()
-            if cfg.input_audit_reject_message:
-                await message_handler.finish(Message(cfg.input_audit_reject_message))
-            return
-
-        cfg = HandlerConfig.from_global()
-
-        if ctx.final_text in _PLACEHOLDER_TEXTS:
-            # 占位文本：对原始用户消息做启发式注入检测（微秒级），不额外调用 LLM。
-            # 检测对象是 ctx.raw_text（用户原始输入），而非占位文本本身。
-            complexity, effort, is_injection = 0, "low", _heuristic_injection_check(ctx.raw_text)
-            logger.debug(f"检测到占位文本，跳过路由 LLM 调用，启发式注入={is_injection}")
-
-            if is_injection:
-                await trigger_injection_response(
-                    ctx.user_id, cfg,
-                    message_handler.finish,
-                    logger_msg="占位文本注入检测",
-                )
-                return
-
-            # 占位文本时简化处理：串行执行安全扫描（如有）
-            if cfg.enable_context_security_scan:
-                safe, reason = await is_context_safe(
-                    conversation_id=ctx.conversation_id,
-                    llm_service=ctx.llm_service,
-                    current_user_message=ctx.final_text,
-                    check_interval=cfg.context_security_scan_interval,
-                )
-                if not safe:
-                    from pipeline.security import handle_context_security_breach
-                    await handle_context_security_breach(
-                        conversation_id=ctx.conversation_id,
-                        user_id=ctx.user_id,
-                        cfg=cfg,
-                        finish_func=message_handler.finish,
-                        trigger_blacklist_func=trigger_injection_response,
-                    )
-                    return
-        else:
-            # ⚡ 并行执行：路由分类 + 上下文安全扫描（两步独立 LLM 调用）
-            # 快照 final_text：即使未来 route() 修改 ctx.final_text，scan_task 仍基于正确输入
-            _current_final_text = ctx.final_text
-            scan_task = None
-            if cfg.enable_context_security_scan:
-                scan_task = asyncio.create_task(
-                    is_context_safe(
-                        conversation_id=ctx.conversation_id,
-                        llm_service=ctx.llm_service,
-                        current_user_message=_current_final_text,
-                        check_interval=cfg.context_security_scan_interval,
-                    )
-                )
-
-            try:
-                complexity, effort, is_injection = await ctx.route(message_handler.send)
-            except Exception:
-                # route() 抛异常时清理 scan_task，避免后台任务泄漏
-                if scan_task:
-                    scan_task.cancel()
-                    try:
-                        await scan_task
-                    except (asyncio.CancelledError, Exception):
-                        pass
-                raise
-
-            if is_injection:
-                if scan_task:
-                    scan_task.cancel()
-                    try:
-                        await scan_task
-                    except (asyncio.CancelledError, Exception):
-                        pass
-                await trigger_injection_response(
-                    ctx.user_id, cfg,
-                    message_handler.finish,
-                    logger_msg="注入检测",
-                )
-                return
-
-            # 等待安全扫描结果（可能已完成）
-            if scan_task:
-                try:
-                    safe, reason = await scan_task
-                except asyncio.CancelledError:
-                    safe, reason = True, ""
-
-                if not safe:
-                    from pipeline.security import handle_context_security_breach
-                    await handle_context_security_breach(
-                        conversation_id=ctx.conversation_id,
-                        user_id=ctx.user_id,
-                        cfg=cfg,
-                        finish_func=message_handler.finish,
-                        trigger_blacklist_func=trigger_injection_response,
-                    )
-                    return
-
-        # 自适应路由：启用路由时按复杂度决定是否进入 Agent 工具调用循环
-        # （复杂度 0 → 直接回复，>=1 → Agent），与 pipeline/steps/routing.py 文档一致；
-        # 未启用路由时保持原行为（直接回复）。占位文本复杂度为 0，自然走直接回复。
-        use_agent = (
-            cfg.enable_agent
-            and cfg.enable_agent_routing
-            and complexity >= 1
+        await run_message_pipeline(
+            ctx,
+            send_func=message_handler.send,
+            finish_func=message_handler.finish,
+            log_prefix="OneBot",
+            enable_security_scan=HandlerConfig.from_global().enable_context_security_scan,
+            current_active=current_active,
+            after_initialize=(
+                _merge_enhanced_message
+                if MessageContextConfig.from_global().enable_message_aggregation
+                else None
+            ),
         )
-        logger.debug(f"开始生成回复 use_agent={use_agent} complexity={complexity} effort={effort}")
-        llm_reply, agent_history_pending = await ctx.generate_reply(use_agent, complexity, effort, message_handler.send)
-
-        if not await ctx.audit_output(llm_reply):
-            if cfg.output_audit_fail_message:
-                await message_handler.finish(Message(cfg.output_audit_fail_message))
-            return
-
-        sent = await ctx.send_reply(llm_reply, message_handler.send, current_active)
-        if not sent:
-            # 用户未收到回复（重试耗尽）：不提交记忆/Agent 历史，避免语义不一致
-            logger.warning(
-                f"回复发送失败（user={mask_qq(ctx.user_id)}），跳过记忆提交"
-            )
-            return
-
-        # ⚡ 后台存储记忆 — 不阻塞用户回复
-        _memory_task = asyncio.create_task(ctx.store_memories(llm_reply))
-        _bg_tasks.add(_memory_task)
-        _memory_task.add_done_callback(_bg_tasks.discard)
-
-        def _on_memory_done(t):
-            if t.cancelled():
-                return
-            exc = t.exception()
-            if exc:
-                logger.error("store_memories 后台任务异常", exc_info=exc)
-
-        _memory_task.add_done_callback(_on_memory_done)
-
-        # ⚠ 并发安全：Agent 历史延迟提交
-        # Agent 模式在 generate_reply() 中返回本地历史副本（user_msg + assistant_reply），
-        # 不直接写入全局 agent_history。
-        # 仅在 send_reply 成功后，通过 per-conversation 锁保护下的 append 操作提交，
-        # 避免同一会话的并发消息相互覆盖。
-        if agent_history_pending:
-            await commit_agent_history(ctx.conversation_id, agent_history_pending)
 
     except RateLimitExceeded as e:
         logger.warning(f"限流: {e}")
-        if ctx:
-            await ctx.rollback()
-            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
-                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
+        await _rollback_pipeline(ctx)
         await message_handler.finish(Message("系统繁忙，请稍后再试"))
     except OpenAIError as e:
         logger.error(f"LLM调用失败: {e}")
-        if ctx:
-            await ctx.rollback()
-            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
-                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
+        await _rollback_pipeline(ctx)
         await message_handler.finish(Message("AI服务暂时不可用，请稍后再试"))
     except FinishedException:
         raise
-    except asyncio.CancelledError:
-        # 清理消息聚集缓冲区（防孤儿化），然后重新抛出
-        # 仅 host handler 有权取消缓冲区，避免破坏其他 handler 正在进行的聚集
-        if ctx and MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
-            _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
-        raise
     except Exception as e:
         logger.error(f"消息处理异常: {e}", exc_info=True)
-        if ctx:
-            await ctx.rollback()
-            if MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
-                _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
+        await _rollback_pipeline(ctx)
         await message_handler.finish(Message("处理失败，请稍后再试"))
     finally:
         # 兜底清理：确保消息聚集缓冲区不在 _buffers 中残留
         # 仅 host handler 清理，非 host handler 提前 return 时不得触碰缓冲区
-        if ctx and MessageContextConfig.from_global().enable_message_aggregation and aggregation_host:
-            _get_message_aggregator().cancel(str(ctx.user_id), ctx.conversation_id)
+        _cancel_aggregation(ctx, aggregation_host)
         await _dec_handler()

@@ -30,6 +30,7 @@ import threading
 
 from base.events import MessageEvent
 from base.message import IncomingMessage, IncomingSegment
+from utils.infra.cache_registry import register_cache_cleaner
 
 from .message import wechat_to_text
 
@@ -156,6 +157,25 @@ def get_wx_user_id(fake_qq: int) -> str | None:
     return _fake_qq_to_user.get(fake_qq)
 
 
+def clear_mappings() -> int:
+    """清空微信用户 ↔ 伪 QQ 号双向映射缓存（热重载时调用）。
+
+    伪 QQ 号由确定性算法计算，清空后下次访问会自动重建，无需持久化。
+    持锁执行，避免与并发 get_or_create_fake_qq 的 check-then-act 交错。
+
+    Returns:
+        清理的映射数量
+    """
+    with _mapping_lock:
+        count = len(_user_to_fake_qq)
+        _user_to_fake_qq.clear()
+        _fake_qq_to_user.clear()
+        return count
+
+
+register_cache_cleaner(clear_mappings)
+
+
 def set_bot_fake_qq(qq: int) -> None:
     """
     设置机器人自身在微信桥接中的伪 QQ 号。
@@ -175,7 +195,10 @@ def set_bot_fake_qq(qq: int) -> None:
 # =============================================================================
 
 _MSG_ID_BASE = 10000
-"""递增消息 ID 基值，仅用于伪造 message_id"""
+"""递增消息 ID 基值，仅用于伪造 message_id。
+
+入站（wechat_message_to_base_event）与出站（bot.py 发送返回）共用同一单调序列，
+保证进程内消息 ID 全局唯一。"""
 
 
 def _next_message_id() -> int:
@@ -190,7 +213,6 @@ def wechat_message_to_base_event(
     fake_qq: int,
     *,
     bot_fake_qq: int | None = None,
-    degrade_mode: str = "normal",
 ) -> MessageEvent:
     """
     微信 SDK 消息 → base.events.MessageEvent。
@@ -209,7 +231,6 @@ def wechat_message_to_base_event(
         msg: WeChatBot SDK IncomingMessage 对象
         fake_qq: 发送此消息的微信用户的伪 QQ 号
         bot_fake_qq: 机器人自身的伪 QQ 号，不传则使用全局 _BOT_FAKE_QQ
-        degrade_mode: 降级模式，"normal"（默认）或 "text_only"（强制纯文本）
 
     Returns:
         协议无关的 MessageEvent 实例，可直接用于 MessageContext

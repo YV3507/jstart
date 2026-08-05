@@ -7,10 +7,10 @@
 import re
 import urllib.parse
 
-import httpx
 from bs4 import BeautifulSoup
 
 from utils.infra.logger import logger
+from utils.network.http_client import DEFAULT_TIMEOUT, MEDIUM_TIMEOUT, build_async_client
 
 
 class BWikiAPIError(Exception):
@@ -47,7 +47,7 @@ async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame
         "Referer": site_url,
     }
     logger.info(f"[BWiki API] 请求页面: {page_title}, URL: {api_url}")
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async with build_async_client(timeout=MEDIUM_TIMEOUT, follow_redirects=True) as client:
         try:
             resp = await client.get(api_url, params=params, headers=headers)
             if resp.status_code != 200:
@@ -100,7 +100,7 @@ async def fetch_page_html(page_title: str, site_url: str = "https://wiki.biligam
     }
     logger.info(f"[BWiki API] 请求页面 HTML: {page_title}")
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with build_async_client(timeout=MEDIUM_TIMEOUT) as client:
             resp = await client.get(api_url, params=params, headers=headers)
             if resp.status_code != 200:
                 logger.warning(f"[BWiki API] HTML 请求失败: HTTP {resp.status_code}")
@@ -316,7 +316,7 @@ async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame
     }
     logger.info(f"[BWiki API] opensearch 搜索: {keyword}")
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with build_async_client(timeout=DEFAULT_TIMEOUT) as client:
             resp = await client.get(api_url, params=params, headers=headers)
             if resp.status_code != 200:
                 logger.warning(f"[BWiki API] 搜索 HTTP {resp.status_code}")

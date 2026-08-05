@@ -15,22 +15,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from adapters.wechat.event import compute_fake_qq
 from base.service_registry import Services
 from utils.infra.logger import logger
+from utils.state import bg_tasks
 
 from .auth import verify_admin
 
 router = APIRouter()
-
-# 后台任务追踪集：防止 WebUI 触发的重连/重登 start() 长任务被 GC 取消
-_bg_tasks: set[asyncio.Task] = set()
-
-
-def _log_task_result(t: asyncio.Task) -> None:
-    """后台任务回调：先检查取消再取异常，避免 CancelledError 传播到事件循环异常处理器。"""
-    if t.cancelled():
-        return
-    exc = t.exception()
-    if exc:
-        logger.error(f"微信后台任务异常: {exc}")
 
 
 def _get_wechat_adapter():
@@ -95,9 +84,12 @@ async def reconnect_wechat(_=Depends(verify_admin)) -> dict:
     try:
         await adapter.ensure_stopped()
         _reconnect_task = asyncio.create_task(adapter.start())
-        _bg_tasks.add(_reconnect_task)
-        _reconnect_task.add_done_callback(_bg_tasks.discard)
-        _reconnect_task.add_done_callback(_log_task_result)
+
+        def _log_reconnect_error(exc: BaseException) -> None:
+            logger.error(f"微信后台任务异常: {exc}")
+
+        # 持有强引用防 GC 取消（长任务；done 时自动清理）
+        bg_tasks.track(_reconnect_task, on_error=_log_reconnect_error)
         logger.info("微信桥接重新连接任务已提交")
         return {"message": "WeChat bridge reconnection started", "logged_in": False}
     except Exception as e:
@@ -126,9 +118,11 @@ async def relogin_wechat(_=Depends(verify_admin)) -> dict:
 
         # 在后台启动登录
         task = asyncio.create_task(adapter.start())
-        _bg_tasks.add(task)
-        task.add_done_callback(_bg_tasks.discard)
-        task.add_done_callback(_log_task_result)
+
+        def _log_relogin_error(exc: BaseException) -> None:
+            logger.error(f"微信后台任务异常: {exc}")
+
+        bg_tasks.track(task, on_error=_log_relogin_error)
 
         # 等待二维码 URL、登录完成或登录失败（最多 60 秒）
         qr_url = None

@@ -8,16 +8,16 @@
 
 import asyncio
 
-import httpx
-
+from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
+from utils.network.http_client import build_async_client
 from utils.throttle import common_retry
 
 
 def _get_cfg() -> NetworkConfig:
-    return NetworkConfig.from_global()
+    return get_config_view(NetworkConfig)
 
 
 _DOWNLOAD_SEMAPHORE = None
@@ -74,7 +74,7 @@ async def download_image(url: str, timeout: float = 10.0) -> bytes | None:
         图片二进制内容，失败时返回 None
     """
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with build_async_client(timeout=timeout) as client:
             resp = await client.get(url)
             if resp.status_code == 200:
                 return resp.content

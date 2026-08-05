@@ -28,7 +28,7 @@ from adapters.wechat import degrade as _wechat_degrade
 from adapters.wechat import event as _wechat_event
 from adapters.wechat import heartbeat as _wechat_heartbeat
 from adapters.wechat import message as _wechat_message
-from adapters.wechat import rate_limiter as _wechat_rate_limiter
+from utils.throttle import sliding_window as _wechat_rate_limiter
 from adapters.wechat.bot import WeChatBotAdapter
 
 
@@ -365,8 +365,7 @@ class TestSlidingWindowRateLimiter(unittest.IsolatedAsyncioTestCase):
         limiter = _wechat_rate_limiter.SlidingWindowRateLimiter(3)
         for _ in range(3):
             self.assertTrue(await limiter.acquire())
-        loop_time = asyncio.get_event_loop().time()
-        limiter._window[0] = loop_time - 61
+        limiter.records[0] = time.time() - 61
         self.assertTrue(await limiter.acquire())
 
     async def test_independent_instances(self):
@@ -416,8 +415,7 @@ class TestRateLimiter(unittest.IsolatedAsyncioTestCase):
         adapter = WeChatBotAdapter(_make_mock_cfg({"wechat_rate_limit": 3}))
         for _ in range(3):
             self.assertTrue(await adapter._check_rate_limit())
-        loop_time = asyncio.get_event_loop().time()
-        adapter._rate_limiter._window[0] = loop_time - 61
+        adapter._rate_limiter.records[0] = time.time() - 61
         self.assertTrue(await adapter._check_rate_limit())
 
     async def test_independent_instances(self):

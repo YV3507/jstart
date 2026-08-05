@@ -29,6 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 
+from base.config_view_base import get_config_view
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
 
@@ -36,7 +37,7 @@ from . import get_asgi_app
 
 
 def _get_cfg() -> WebUIConfig:
-    return WebUIConfig.from_global()
+    return get_config_view(WebUIConfig)
 
 
 from .api import auth, expression, meme, memory, status, test_endpoints, wechat

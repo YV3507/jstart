@@ -24,6 +24,7 @@ import httpx
 
 from base.interfaces import ImageCaptionService
 from utils.infra.logger import logger
+from utils.network.http_client import build_async_client
 from utils.throttle import common_retry_with_5xx
 
 
@@ -54,7 +55,7 @@ class AliyunImageCaptionService(ImageCaptionService):
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             }
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            async with build_async_client(timeout=self.timeout) as client:
                 resp = await client.post(self.api_url, json=payload, headers=headers)
                 if resp.status_code != 200:
                     logger.error(f"阿里云图像描述 API 错误: {resp.status_code} - {resp.text}")

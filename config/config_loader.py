@@ -6,6 +6,8 @@
 import json
 import os
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +18,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 import config as default_config
 from config.constants import (
     FIELD_VISIBILITY,  # noqa: F401 — 重导出给 webui/api/config.py
-    FLOAT_FIELDS,
-    INT_FIELDS,
     NUMERIC_LIST_FIELDS,
     READ_WRITE_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
     RESTART_REQUIRED_FIELDS,
     WRITABLE_FIELDS,
     WRITE_ONLY_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
+    get_numeric_type_sets,
 )
 from utils.infra.logger import logger
 
@@ -31,7 +32,7 @@ SETTINGS_JSON_PATH = Path(__file__).parent / "settings.json"
 
 
 def _convert_value_type(key: str, value: Any) -> Any:
-    """根据字段名将值转换为预期的类型"""
+    """根据字段名将值转换为预期的类型（INT/FLOAT 集合由注解类型自动派生）"""
     if key in NUMERIC_LIST_FIELDS:
         if isinstance(value, list):
             return [int(v) for v in value if v is not None]
@@ -39,12 +40,13 @@ def _convert_value_type(key: str, value: Any) -> Any:
             parts = [p.strip() for p in value.split(",") if p.strip()]
             return [int(p) for p in parts if p.isdigit()]
         return value
-    if key in INT_FIELDS:
+    int_fields, float_fields = get_numeric_type_sets()
+    if key in int_fields:
         try:
             return int(value)
         except (ValueError, TypeError):
             return value
-    if key in FLOAT_FIELDS:
+    if key in float_fields:
         try:
             return float(value)
         except (ValueError, TypeError):
@@ -362,7 +364,135 @@ class ConfigIssue:
         self.message = message
         self.suggestion = suggestion
 
+
+@dataclass(frozen=True)
+class _ValidationRule:
+    """单条数据驱动校验规则。
+
+    condition 返回 True 表示触发问题；message/suggestion 可为常量字符串，
+    或接收 config_obj 返回动态文案（需要引用当前配置值时用 callable）。
+    """
+    field: str                                        # 展示用字段名（与配置常量一致，可为多个用 / 分隔）
+    level: str                                        # error / warning
+    condition: Callable[[Any], bool]
+    message: str | Callable[[Any], str]
+    suggestion: str | Callable[[Any], str] = ""
+
+
+def _evaluate_rule(rule: _ValidationRule, config_obj) -> ConfigIssue | None:
+    """评估单条规则：条件未命中返回 None，命中则构造 ConfigIssue。"""
+    if not rule.condition(config_obj):
+        return None
+    message = rule.message(config_obj) if callable(rule.message) else rule.message
+    suggestion = rule.suggestion(config_obj) if callable(rule.suggestion) else rule.suggestion
+    return ConfigIssue(rule.level, rule.field, message, suggestion or "")
+
+
+# 数据驱动校验注册表：与元类自动映射的"字段自动"形成对应，
+# 新配置常量的校验只需在此追加一条规则，无需修改 validate_config 主体。
+_VALIDATION_RULES: tuple[_ValidationRule, ...] = (
+    _ValidationRule(
+        field="ADMIN_IDS",
+        level="error",
+        condition=lambda c: not c.admin_ids or c.admin_ids == [987654321],
+        message="管理员QQ列表为空或仍为默认值 [987654321]",
+        suggestion="请在 .env 或 settings.json 中设置 ADMIN_IDS",
+    ),
+    _ValidationRule(
+        field="LLM_API_KEY",
+        level="error",
+        condition=lambda c: c.llm_api_key in ("sk-XXX", "your_api_key", ""),
+        message="LLM API Key 未设置或为占位符",
+    ),
+    _ValidationRule(
+        field="DASHSCOPE_API_KEY",
+        level="error",
+        condition=lambda c: c.enable_long_term_memory and c.dashscope_api_key in ("sk-XXXXXX", ""),
+        message="启用了长期记忆但未设置有效的 DASHSCOPE_API_KEY",
+    ),
+    _ValidationRule(
+        field="ALLOWED_GROUP_IDS / ALLOWED_FRIEND_IDS",
+        level="warning",
+        condition=lambda c: (
+            not c.allowed_group_ids and not c.allowed_friend_ids
+            and c.private_chat_list_mode != "blacklist"
+        ),
+        message="群和好友名单均为空，机器人将不响应任何消息",
+    ),
+    _ValidationRule(
+        field="CONTEXT_MAX_TURNS",
+        level="warning",
+        condition=lambda c: c.context_max_turns > 20,
+        message=lambda c: f"上下文轮数设置为 {c.context_max_turns}，可能消耗过多 token",
+    ),
+    _ValidationRule(
+        field="AGENT_MAX_ITERATIONS",
+        level="warning",
+        condition=lambda c: c.agent_max_iterations > 15,
+        message=lambda c: f"Agent 最大迭代次数为 {c.agent_max_iterations}，过高可能导致死循环",
+    ),
+    _ValidationRule(
+        field="RERANK_API_KEY",
+        level="warning",
+        condition=lambda c: c.rag_enable_rerank and not c.rerank_api_key,
+        message="启用了重排序但未设置 RERANK_API_KEY",
+    ),
+    _ValidationRule(
+        field="ALIYUN_IQS_API_KEY",
+        level="warning",
+        condition=lambda c: (
+            c.enable_web_search and c.web_search_api_type == "aliyun_iqs"
+            and (not c.aliyun_iqs_api_key or c.aliyun_iqs_api_key == "your-aliyun-iqs-api-key")
+        ),
+        message="使用阿里云 IQS 搜索但未配置有效的 API Key",
+    ),
+    _ValidationRule(
+        field="POKE_RESPONSE_MODE",
+        level="warning",
+        condition=lambda c: (
+            c.poke_response_enable
+            and c.poke_response_mode not in ("poke_back", "reply_message")
+        ),
+        message=lambda c: f"未知的响应模式 '{c.poke_response_mode}'",
+    ),
+    _ValidationRule(
+        field="AUDIT_SUSPICIOUS_ACTION",
+        level="warning",
+        condition=lambda c: c.audit_suspicious_action not in ("reject", "warn"),
+        message=lambda c: f"未知的审核疑似动作 '{c.audit_suspicious_action}'",
+    ),
+    _ValidationRule(
+        field="ROUTING_FALLBACK_ACTION",
+        level="warning",
+        condition=lambda c: c.routing_fallback_action not in ("safe", "block", "inject"),
+        message=lambda c: f"未知的路由降级动作 '{c.routing_fallback_action}'",
+    ),
+    _ValidationRule(
+        field="MEMORY_BACKEND",
+        level="warning",
+        condition=lambda c: c.memory_backend not in ("file", "chromadb"),
+        message=lambda c: f"未知的记忆后端 '{c.memory_backend}'，可选: file, chromadb",
+    ),
+    _ValidationRule(
+        field="IMAGE_CAPTION_PROVIDER",
+        level="warning",
+        condition=lambda c: c.image_caption_provider not in ("mock", "aliyun", "baidu", "custom"),
+        message=lambda c: f"未知的图像描述提供商 '{c.image_caption_provider}'，可选: mock, aliyun, baidu, custom",
+    ),
+    _ValidationRule(
+        field="WEB_SEARCH_API_TYPE",
+        level="warning",
+        condition=lambda c: c.web_search_api_type not in ("aliyun_iqs", "duckduckgo", "brave", "tavily"),
+        message=lambda c: f"未知的搜索引擎 '{c.web_search_api_type}'，可选: aliyun_iqs, duckduckgo, brave, tavily",
+    ),
+)
+
+
 def validate_config(config_obj) -> list[ConfigIssue]:
+    """校验配置并返回问题列表（数据驱动：规则集中在 _VALIDATION_RULES）。
+
+    CONFIG_PRESET 依赖环境变量且分支互斥（info/warning），非字段校验，保留内联。
+    """
     issues = []
 
     # CONFIG_PRESET 通知
@@ -381,36 +511,10 @@ def validate_config(config_obj) -> list[ConfigIssue]:
             issues.append(ConfigIssue("warning", "CONFIG_PRESET",
                 f"未知的预设 '{preset_name}'，可用预设: {', '.join(presets.keys())}"))
 
-    if not config_obj.admin_ids or config_obj.admin_ids == [987654321]:
-        issues.append(ConfigIssue("error", "ADMIN_IDS", "管理员QQ列表为空或仍为默认值 [987654321]", "请在 .env 或 settings.json 中设置 ADMIN_IDS"))
-    if config_obj.llm_api_key in ("sk-XXX", "your_api_key", ""):
-        issues.append(ConfigIssue("error", "LLM_API_KEY", "LLM API Key 未设置或为占位符"))
-    if config_obj.enable_long_term_memory and config_obj.dashscope_api_key in ("sk-XXXXXX", ""):
-        issues.append(ConfigIssue("error", "DASHSCOPE_API_KEY", "启用了长期记忆但未设置有效的 DASHSCOPE_API_KEY"))
-    if not config_obj.allowed_group_ids and not config_obj.allowed_friend_ids:
-        if config_obj.private_chat_list_mode != "blacklist":
-            issues.append(ConfigIssue("warning", "ALLOWED_GROUP_IDS / ALLOWED_FRIEND_IDS", "群和好友名单均为空，机器人将不响应任何消息"))
-    if config_obj.context_max_turns > 20:
-        issues.append(ConfigIssue("warning", "CONTEXT_MAX_TURNS", f"上下文轮数设置为 {config_obj.context_max_turns}，可能消耗过多 token"))
-    if config_obj.agent_max_iterations > 15:
-        issues.append(ConfigIssue("warning", "AGENT_MAX_ITERATIONS", f"Agent 最大迭代次数为 {config_obj.agent_max_iterations}，过高可能导致死循环"))
-    if config_obj.rag_enable_rerank and not config_obj.rerank_api_key:
-        issues.append(ConfigIssue("warning", "RERANK_API_KEY", "启用了重排序但未设置 RERANK_API_KEY"))
-    if config_obj.enable_web_search and config_obj.web_search_api_type == "aliyun_iqs" and (
-            not config_obj.aliyun_iqs_api_key or config_obj.aliyun_iqs_api_key == "your-aliyun-iqs-api-key"):
-        issues.append(ConfigIssue("warning", "ALIYUN_IQS_API_KEY", "使用阿里云 IQS 搜索但未配置有效的 API Key"))
-    if config_obj.poke_response_enable and config_obj.poke_response_mode not in ("poke_back", "reply_message"):
-        issues.append(ConfigIssue("warning", "POKE_RESPONSE_MODE", f"未知的响应模式 '{config_obj.poke_response_mode}'"))
-    if config_obj.audit_suspicious_action not in ("reject", "warn"):
-        issues.append(ConfigIssue("warning", "AUDIT_SUSPICIOUS_ACTION", f"未知的审核疑似动作 '{config_obj.audit_suspicious_action}'"))
-    if config_obj.routing_fallback_action not in ("safe", "block", "inject"):
-        issues.append(ConfigIssue("warning", "ROUTING_FALLBACK_ACTION", f"未知的路由降级动作 '{config_obj.routing_fallback_action}'"))
-    if config_obj.memory_backend not in ("file", "chromadb"):
-        issues.append(ConfigIssue("warning", "MEMORY_BACKEND", f"未知的记忆后端 '{config_obj.memory_backend}'，可选: file, chromadb"))
-    if config_obj.image_caption_provider not in ("mock", "aliyun", "baidu", "custom"):
-        issues.append(ConfigIssue("warning", "IMAGE_CAPTION_PROVIDER", f"未知的图像描述提供商 '{config_obj.image_caption_provider}'，可选: mock, aliyun, baidu, custom"))
-    if config_obj.web_search_api_type not in ("aliyun_iqs", "duckduckgo", "brave", "tavily"):
-        issues.append(ConfigIssue("warning", "WEB_SEARCH_API_TYPE", f"未知的搜索引擎 '{config_obj.web_search_api_type}'，可选: aliyun_iqs, duckduckgo, brave, tavily"))
+    for rule in _VALIDATION_RULES:
+        issue = _evaluate_rule(rule, config_obj)
+        if issue is not None:
+            issues.append(issue)
     return issues
 
 def print_validation_result(issues: list[ConfigIssue]):

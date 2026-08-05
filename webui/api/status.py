@@ -26,6 +26,7 @@ from pathlib import Path
 import psutil
 from fastapi import APIRouter, Depends, Query
 
+from base.config_view_base import get_config_view
 from base.service_registry import Services
 from core.config_view import WebUIConfig
 from utils.infra.circuit_breaker import get_all_cb_stats
@@ -36,7 +37,7 @@ from .auth import verify_admin
 
 
 def _get_cfg() -> WebUIConfig:
-    return WebUIConfig.from_global()
+    return get_config_view(WebUIConfig)
 
 router = APIRouter()
 

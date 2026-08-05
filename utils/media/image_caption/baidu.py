@@ -31,6 +31,8 @@ from utils.infra.circuit_breaker import BAIDU_CB_NAME, get_or_create_cb
 from utils.infra.errors import CircuitBreakerOpenError
 from utils.infra.logger import logger
 from utils.network.baidu_auth import BaiduTokenManager
+from utils.network.baidu_error_handler import ErrorCategory, classify_error
+from utils.network.http_client import build_async_client
 from utils.throttle import common_retry_with_5xx
 
 
@@ -67,7 +69,7 @@ class BaiduImageCaptionService(ImageCaptionService):
                     "image": img_base64,
                     "question": question,
                 }
-                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with build_async_client(timeout=self.timeout) as client:
                     submit_resp = await client.post(
                         f"{self.request_url}?access_token={access_token}",
                         data=request_data,
@@ -83,15 +85,19 @@ class BaiduImageCaptionService(ImageCaptionService):
                     error_code = submit_result.get("error_code", 0)
                     if error_code != 0:
                         error_msg = submit_result.get("error_msg", "未知错误")
-                        if error_code in (110, 111, 100):
-                            return f"[ERROR:token] Token 错误 ({error_code}): {error_msg}"
-                        if error_code in (4, 17, 18, 19):
+                        category, message = classify_error(error_code, error_msg)
+                        # 百度图像理解 API 专属错误码（未收录在公共分类中）
+                        if str(error_code) in ("222300", "222301"):
+                            return f"[ERROR:invalid_image] 图片格式/大小不合法: {error_msg}" \
+                                if str(error_code) == "222300" \
+                                else f"[ERROR:permission] 接口权限不足: {error_msg}"
+                        if category == ErrorCategory.TOKEN:
+                            return f"[ERROR:token] Token 错误 ({error_code}): {message}"
+                        if category == ErrorCategory.RATE_LIMIT:
                             logger.warning(f"百度图像描述配额/限流 ({error_code}): {error_msg}")
                             return None
-                        if error_code in (222300, 216201):
-                            return f"[ERROR:invalid_image] 图片格式/大小不合法: {error_msg}"
-                        if error_code == 222301:
-                            return f"[ERROR:permission] 接口权限不足: {error_msg}"
+                        if category == ErrorCategory.INVALID_IMAGE:
+                            return f"[ERROR:invalid_image] 图片格式/大小不合法: {message}"
                         logger.warning(f"百度图像描述提交异常 ({error_code}): {error_msg}")
                         return None
                     task_id = submit_result.get("result", {}).get("task_id")

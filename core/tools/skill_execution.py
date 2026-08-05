@@ -15,10 +15,11 @@ Skill 是用户自定义的可执行代码片段，通过 SkillRegistry 发现�
 import json
 from typing import Any
 
+from base.config_view_base import get_config_view
 from core.config_view import SkillConfig
-from core.skills.executor import SkillProcessPool
-from core.skills.registry import SkillRegistry
 from core.tools.base import BaseTool
+from skills.executor import SkillProcessPool
+from skills.registry import SkillRegistry
 from utils.infra.logger import logger
 
 # ── 全局单例 ──────────────────────────────────────────────────────────
@@ -32,7 +33,7 @@ skill_process_pool: SkillProcessPool = SkillProcessPool()
 
 def _get_cfg() -> SkillConfig:
     """Skills 沙箱配置视图（热重载感知，禁止在模块级调用）。"""
-    return SkillConfig.from_global()
+    return get_config_view(SkillConfig)
 
 
 def _ensure_registry_dir() -> None:
@@ -170,7 +171,7 @@ class SkillExecutionTool(BaseTool):
             return f"无法读取技能 '{skill_name}' 的源码，请检查技能文件是否完整。"
 
         # ── 5. 应用安全沙箱（L1 AST 变换 / Shell 过滤 + L3 资源限制）──
-        from core.skills.sandbox import apply_sandbox
+        from skills.sandbox import apply_sandbox
 
         # 全局超时/内存上限（SKILL_WORKER_TIMEOUT / SKILL_WORKER_MEMORY_MB，
         # 热重载生效）：skill.json 指定值不得超过全局配置

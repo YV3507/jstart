@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from core.tools.base import BaseTool
 from utils.infra.logger import logger
+from utils.network.http_client import build_async_client
 
 # ── 尝试导入 curl_cffi（TLS 指纹模拟） ─────────────────────
 if TYPE_CHECKING:
@@ -372,7 +373,7 @@ class FetchUrlTool(BaseTool):
 
         for attempt in range(1 + self._MAX_RETRIES):
             try:
-                async with httpx.AsyncClient(
+                async with build_async_client(
                     follow_redirects=True,
                     timeout=self._DEFAULT_TIMEOUT,
                     headers=headers,

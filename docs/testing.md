@@ -1,6 +1,6 @@
 # 测试指南
 
-> **相关 ADR**：[ADR-0015: 测试隔离策略](adr/0015-test-isolation-strategy.md)
+> **相关 ADR**：[ADR-0015: 测试隔离策略](archive/adr/0015-test-isolation-strategy.md)
 
 测试套件位于 `tests/` 目录，**外部依赖全 Mock，跨平台兼容**。
 
@@ -19,7 +19,7 @@ python -m pytest tests/ --benchmark-skip -v
 python -m pytest tests/webui/test_webui_api.py tests/memory/test_file_memory_backend.py -v
 
 # 运行 P1-P3 新增测试（消息聚集 / AI 检索 / 迭代检索）
-python -m pytest tests/test_message_aggregator.py tests/test_ai_retrieval.py tests/test_iterative_retrieval.py -v
+python -m pytest tests/pipeline/test_message_aggregator.py tests/memory/test_ai_retrieval.py tests/pipeline/steps/test_iterative_retrieval.py -v
 
 # 子进程隔离运行
 python tests/run_all_tests.py
@@ -28,7 +28,7 @@ python tests/run_all_tests.py
 python -m pytest tests/ --cov=jstart --cov-report=term
 
 # 仅基准测试
-python -m pytest tests/utils/test_benchmarks.py -v
+python -m pytest tests/benchmarks/test_benchmarks.py -v
 ```
 
 ## 二、测试覆盖范围
@@ -36,9 +36,9 @@ python -m pytest tests/utils/test_benchmarks.py -v
 | 类别 | 说明 |
 |------|------|
 | **核心逻辑** | 配置加载、限流、熔断器、路由、上下文管理、消息管线编排、管线回滚、启动生命周期 |
-| **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/test_message_aggregator.py` — 21 个测试） |
-| **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/降级（`tests/test_ai_retrieval.py` — 25 个测试） |
-| **迭代检索** | 多轮迭代式检索循环/LLM 充分性判断/死循环防护（`tests/test_iterative_retrieval.py` — 11 个测试） |
+| **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/pipeline/test_message_aggregator.py` — 21 个测试） |
+| **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/降级（`tests/memory/test_ai_retrieval.py` — 25 个测试） |
+| **迭代检索** | 多轮迭代式检索循环/LLM 充分性判断/死循环防护（`tests/pipeline/steps/test_iterative_retrieval.py` — 11 个测试） |
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
 | **Agent 工具** | 本地 RAG、URL 获取、工具注册表 |
 | **记忆系统** | FTS5 全文检索、CJK 相关性评分、多路召回策略、实体提取、叙事摘要、事实缓冲、备份维护 |
@@ -57,7 +57,7 @@ python -m pytest tests/utils/test_benchmarks.py -v
 
 ### 基本原则
 
-1. **文件命名**：`tests/test_<module_name>.py`
+1. **文件命名**：`tests/<模块目录>/test_<子模块>.py`（目录结构与源码镜像对齐，例如 `tests/core/services/test_llm_service.py` 对应 `core/services/llm.py`；跨模块契约与性能基准分别放 `tests/contracts/`、`tests/benchmarks/`）
 2. **测试函数命名**：`async def test_function_scenario()` 或 `def test_function_edge_case()`
 3. **Mock 所有外部依赖**：不依赖真实网络、数据库或 OneBot 实现
 4. **配置注入**：使用 `Configurable` 混入类的构造函数注入 Mock 配置
@@ -95,8 +95,8 @@ def test_isolated_registry():
 
 ## 四、基准测试
 
-基准测试定义在 `tests/test_benchmarks.py` 中，包含 FTS5 检索延迟、并发吞吐量、热重载耗时、RTK 过滤延迟等性能断言。默认值已在测试代码中明确声明，每次运行测试时自动验证，无需在此独立维护。
+基准测试定义在 `tests/benchmarks/test_benchmarks.py` 中，包含 FTS5 检索延迟、并发吞吐量、热重载耗时、RTK 过滤延迟等性能断言。默认值已在测试代码中明确声明，每次运行测试时自动验证，无需在此独立维护。
 
 ---
 
-> 详细的 Mock 工具、conftest 机制、数据工厂函数等请阅读 `tests/base.py` 和 `tests/conftest.py` 源码。
+> 详细的 Mock 工具、conftest 机制、数据工厂函数等请阅读 `tests/conftest.py` 和 `tests/run_all_tests.py` 源码。

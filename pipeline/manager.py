@@ -19,6 +19,7 @@ from base.service_registry import Services
 from core.config_view import ContextManagerConfig
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
+from utils.state import bg_tasks
 from utils.state.conversation_store import get_context
 from utils.state.conversation_store import get_lock as _get_global_lock
 
@@ -27,16 +28,6 @@ conversation_context = get_context()
 context_lock = _get_global_lock()
 
 _summary_semaphore: asyncio.Semaphore | None = None
-
-# ── 后台任务追踪 ──────────────────────────────────────────────
-# 防止 asyncio.create_task 创建的 fire-and-forget 任务被 GC 回收
-_background_tasks: set[asyncio.Task] = set()
-
-
-def _track_background_task(task: asyncio.Task) -> None:
-    """追踪后台任务引用，防止 GC 回收，任务完成时自动清理引用。"""
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
 
 
 class _LruLockPool:
@@ -281,7 +272,7 @@ async def update_context(
                 except Exception as e:
                     logger.error(f"后台摘要任务异常: {e}")
 
-            _track_background_task(asyncio.create_task(summarize_and_replace()))
+            bg_tasks.track(asyncio.create_task(summarize_and_replace()))
         else:
             conversation_context[conversation_id]["messages"].append(msg)
             conversation_context[conversation_id]["last_time"] = current_time
@@ -306,7 +297,7 @@ async def update_context(
             if Services.memory() is not None:
                 important_evicted = [m for m in evicted if _is_hot_migratable(m)]
                 if important_evicted:
-                    _track_background_task(
+                    bg_tasks.track(
                         asyncio.create_task(
                             _migrate_to_long_term(conversation_id, important_evicted)
                         )

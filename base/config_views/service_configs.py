@@ -255,6 +255,10 @@ class ImageCaptionServiceConfig(ConfigViewBase):
         "aliyun_image_caption_api_key",
         "aliyun_image_caption_timeout",
         "baidu_image_caption_timeout",
+        "custom_image_caption_url",
+        "custom_image_caption_key",
+        "custom_image_caption_model",
+        "custom_image_caption_timeout",
     ]
 
 

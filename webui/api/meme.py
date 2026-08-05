@@ -35,6 +35,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from base.config_view_base import get_config_view
 from base.service_registry import Services
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
@@ -43,7 +44,7 @@ from .auth import verify_admin
 
 
 def _get_cfg() -> WebUIConfig:
-    return WebUIConfig.from_global()
+    return get_config_view(WebUIConfig)
 
 router = APIRouter()
 

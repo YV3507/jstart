@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
+from base.config_view_base import get_config_view
 from core.config_view import ContextConfig
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
 
 
 def _get_cfg() -> ContextConfig:
-    return ContextConfig.from_global()
+    return get_config_view(ContextConfig)
 
 
 SendFunc = Callable[..., Awaitable[None]]

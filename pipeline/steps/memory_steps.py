@@ -19,12 +19,10 @@ from typing import TYPE_CHECKING
 from pipeline.manager import get_context_messages, update_context
 from utils.infra.logger import logger
 from utils.media import store_images_as_memory
+from utils.state import bg_tasks
 
 if TYPE_CHECKING:
     from pipeline.message_context import MessageContext
-
-# 后台任务追踪集，防止 asyncio.create_task 被 GC 过早回收
-_bg_tasks: set[asyncio.Task] = set()
 
 
 # ── 迭代检索辅助 ──────────────────────────────────────────────
@@ -280,14 +278,10 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
                 )
             )
             # 持有强引用防 GC 取消（done 时自动清理）
-            _bg_tasks.add(fact_task)
-            fact_task.add_done_callback(_bg_tasks.discard)
-            # add_done_callback 零阻塞：记录异常但不等待，避免 "Task exception was never retrieved"
-            fact_task.add_done_callback(
-                lambda t: logger.error(
-                    "append_user_fact 失败", exc_info=t.exception()
-                ) if t.exception() else None
-            )
+            def _log_fact_error(exc: BaseException) -> None:
+                logger.error("append_user_fact 失败", exc_info=exc)
+
+            bg_tasks.track(fact_task, on_error=_log_fact_error)
         except Exception as e:
             logger.error(f"长期记忆存储失败: {e}")
 
@@ -315,5 +309,5 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
                 logger.error(f"存储图片记忆失败: {e}")
 
         task = asyncio.create_task(_safe_store_images())
-        _bg_tasks.add(task)
-        task.add_done_callback(_bg_tasks.discard)
+        # _safe_store_images 内部已捕获异常，仅需持有引用防 GC
+        bg_tasks.track(task)

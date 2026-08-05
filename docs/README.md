@@ -52,7 +52,9 @@
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **自定义图像描述** | [`utils/media/image_caption/custom.py`](../utils/media/image_caption/custom.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
-| **消息管线编排** | [`pipeline/message_context.py`](../pipeline/message_context.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
+| **Skills 执行子系统** | [`skills/`](../skills/)（registry / meta / ast_analysis / sandbox / executor，`core/tools/skill_execution.py` 为唯一桥接点） | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
+| **消息管线编排** | [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排器，handlers 两入口仅提供回调差异） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
+| **管线步骤容器** | [`pipeline/message_context.py`](../pipeline/message_context.py)（12 步步骤方法，由 runner.py 编排） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线数据容器** | [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线步骤** | [`pipeline/steps/`](../pipeline/steps/) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |
 | **消息发送器** | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
@@ -75,7 +77,7 @@
 | **Prometheus 指标** | [`utils/infra/metrics.py`](../utils/infra/metrics.py) + [`webui/api/metrics.py`](../webui/api/metrics.py) | [dev-guide.md#九核心模块速查](dev-guide.md#九核心模块速查) |
 | **Agent 工具基类** | [`core/tools/base.py`](../core/tools/base.py) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **微信消息降级** | [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py) | [quick-start.md#114-降级模式](quick-start.md#114-降级模式) |
-| **微信限流器** | [`adapters/wechat/rate_limiter.py`](../adapters/wechat/rate_limiter.py) | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
+| **微信限流器** | [`utils/throttle/sliding_window.py`](../utils/throttle/sliding_window.py)（`SlidingWindowRateLimiter`，微信/全局/用户/发送统一复用） | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **配置字段定义** | [`config/fields/`](../config/fields/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **配置预设** | [`config/presets/`](../config/presets/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **字段可见性** | [`config/constants.py`](../config/constants.py) | [architecture.md#28-字段可见性系统](architecture.md#28-字段可见性系统) |

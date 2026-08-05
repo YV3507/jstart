@@ -22,6 +22,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
 from utils.infra.errors import (
     BaiduAuditFailureError,
@@ -34,39 +35,44 @@ from utils.infra.logger import logger
 
 
 def _get_cfg() -> NetworkConfig:
-    return NetworkConfig.from_global()
+    return get_config_view(NetworkConfig)
 
 
 from utils.infra.cache_registry import register_cache_cleaner
+from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
-# ==================== 全局 API 限流（模块级状态） ====================
+# ==================== 限流器实例（统一滑动窗口实现） ====================
 
-_global_requests: deque = deque()
-_global_lock: asyncio.Lock = asyncio.Lock()
-_user_limits: defaultdict = defaultdict(deque)
-_user_locks: defaultdict = defaultdict(asyncio.Lock)
+# 默认发送限流：每 10 秒最多 1 条（6 条/分钟）
+# 防止触发 QQ 服务端频率限制 (retcode=1200, result=-13100)
+# QQ NT 架构的限流通常在 5~10 条/分钟，取 6 条/分钟为保守值
+SEND_RATE_WINDOW = 10.0
+SEND_RATE_MAX = 1
+
+# 全局 API 限流：窗口/配额来自运行时配置（每次调用动态传入）
+_global_limiter = SlidingWindowRateLimiter()
+# 消息发送限流：固定窗口（SEND_RATE_WINDOW / SEND_RATE_MAX）
+_send_limiter = SlidingWindowRateLimiter(SEND_RATE_MAX, SEND_RATE_WINDOW)
+# 用户级限流：per-user 实例，窗口/配额来自运行时配置
+_user_limiters: defaultdict = defaultdict(SlidingWindowRateLimiter)
 
 # 用户级限流状态条目的软上限，超过后触发失效记录清扫，防止无界增长
 _MAX_RATELIMIT_USERS = 10000
 
 
 def _sweep_stale_user_records(now: float, window: float) -> None:
-    """移除所有记录均已过期的用户条目，并顺带清理空闲的锁。
+    """移除所有记录均已过期的用户条目。
 
-    仅在单线程 asyncio 事件循环中调用（限流临界区无 await，天然原子），
-    不会与其他用户持有的锁冲突。
+    仅在单线程 asyncio 事件循环中调用，不与其他协程持有的限流锁冲突。
     """
-    for uid, q in list(_user_limits.items()):
-        if not q or q[-1] < now - window:
-            del _user_limits[uid]
-            lock = _user_locks.get(uid)
-            if lock is not None and not lock.locked():
-                _user_locks.pop(uid, None)
+    for uid, limiter in list(_user_limiters.items()):
+        if not limiter.records or limiter.records[-1] < now - window:
+            del _user_limiters[uid]
 
 
 def _maybe_sweep_user_records(user_id: int, now: float, window: float) -> None:
     """新用户首次触达且注册表过大时，清扫一次失效记录，防止无界增长。"""
-    if user_id not in _user_limits and len(_user_limits) >= _MAX_RATELIMIT_USERS:
+    if user_id not in _user_limiters and len(_user_limiters) >= _MAX_RATELIMIT_USERS:
         _sweep_stale_user_records(now, window)
 
 
@@ -74,24 +80,19 @@ async def check_global_rate_limit() -> bool:
     cfg = _get_cfg()
     if not cfg.global_ratelimit_enable:
         return True
-    async with _global_lock:
-        now = time.time()
-        while _global_requests and _global_requests[0] < now - cfg.global_ratelimit_window:
-            _global_requests.popleft()
-        if len(_global_requests) >= cfg.global_ratelimit_requests:
-            return False
-        _global_requests.append(now)
-        return True
+    return await _global_limiter.acquire(
+        window_seconds=cfg.global_ratelimit_window,
+        max_requests=cfg.global_ratelimit_requests,
+    )
 
 
 def _clear_global_requests():
     """清理全局 API 限流计数器（线程安全：写操作由 GIL 保护，asyncio 下无竞争）。"""
-    old_count = len(_global_requests)
-    _global_requests.clear()
+    old_count = _global_limiter.size()
+    _global_limiter.clear()
     logger.debug(f"已清理全局 API 限流计数器，清除了 {old_count} 条记录")
 
 
-# 注册清理函数
 register_cache_cleaner(_clear_global_requests)
 
 
@@ -104,18 +105,13 @@ async def is_rate_limited(user_id: int) -> bool:
         return False
     if cfg.admin_ratelimit_exemption and user_id in cfg.admin_ids:
         return False
-    async with _user_locks[user_id]:
-        now = time.time()
-        window = cfg.ratelimit_window
-        max_req = cfg.ratelimit_max_requests
-        _maybe_sweep_user_records(user_id, now, window)
-        q = _user_limits[user_id]
-        while q and q[0] < now - window:
-            q.popleft()
-        if len(q) >= max_req:
-            return True
-        q.append(now)
-        return False
+    _maybe_sweep_user_records(user_id, time.time(), cfg.ratelimit_window)
+    limiter = _user_limiters[user_id]
+    allowed = await limiter.acquire(
+        window_seconds=cfg.ratelimit_window,
+        max_requests=cfg.ratelimit_max_requests,
+    )
+    return not allowed
 
 
 async def wait_for_capacity(user_id: int) -> None:
@@ -134,31 +130,16 @@ async def wait_for_capacity(user_id: int) -> None:
         return
     if cfg.admin_ratelimit_exemption and user_id in cfg.admin_ids:
         return
-
-    while True:
-        async with _user_locks[user_id]:
-            now = time.time()
-            window = cfg.ratelimit_window
-            max_req = cfg.ratelimit_max_requests
-            _maybe_sweep_user_records(user_id, now, window)
-            q = _user_limits[user_id]
-            while q and q[0] < now - window:
-                q.popleft()
-            if len(q) < max_req:
-                q.append(now)
-                return
-            # 计算最旧的记录还需多久过期
-            wait = q[0] + window - now
-
-        # 在锁外 sleep，不阻塞其他协程处理该用户的配额检查
-        await asyncio.sleep(max(wait, 0.1))
+    await _user_limiters[user_id].wait_acquire(
+        window_seconds=cfg.ratelimit_window,
+        max_requests=cfg.ratelimit_max_requests,
+    )
 
 
 def _clear_user_limits():
     """清理用户级限流计数器"""
-    old_users = len(_user_limits)
-    _user_limits.clear()
-    _user_locks.clear()
+    old_users = len(_user_limiters)
+    _user_limiters.clear()
     logger.debug(f"已清理用户级限流计数器，清除了 {old_users} 个用户的记录")
 
 
@@ -167,15 +148,6 @@ register_cache_cleaner(_clear_user_limits)
 
 # ==================== 全局消息发送限流 ====================
 
-_send_requests: deque = deque()
-_send_lock: asyncio.Lock = asyncio.Lock()
-
-# 默认限流：每 10 秒最多 1 条（6 条/分钟）
-# 防止触发 QQ 服务端频率限制 (retcode=1200, result=-13100)
-# QQ NT 架构的限流通常在 5~10 条/分钟，取 6 条/分钟为保守值
-SEND_RATE_WINDOW = 10.0
-SEND_RATE_MAX = 1
-
 
 async def wait_for_send_capacity() -> None:
     """
@@ -183,27 +155,14 @@ async def wait_for_send_capacity() -> None:
 
     全局发送限流，确保向 QQ/OneBot 服务端的发送速率不超过其频率限制。
     在每次 bot_adapter.send_message() 前调用，防止 retcode=1200。
-
-    使用滑动窗口算法：
-    - 窗口内已有 SEND_RATE_MAX 条记录 → 等待最旧记录过期
-    - 窗口内不足 SEND_RATE_MAX 条 → 立即返回
     """
-    while True:
-        async with _send_lock:
-            now = time.time()
-            while _send_requests and _send_requests[0] < now - SEND_RATE_WINDOW:
-                _send_requests.popleft()
-            if len(_send_requests) < SEND_RATE_MAX:
-                _send_requests.append(now)
-                return
-            wait = _send_requests[0] + SEND_RATE_WINDOW - now
-        await asyncio.sleep(max(wait, 0.1))
+    await _send_limiter.wait_acquire()
 
 
 def _clear_send_requests():
     """清理全局发送限流计数器"""
-    old_count = len(_send_requests)
-    _send_requests.clear()
+    old_count = _send_limiter.size()
+    _send_limiter.clear()
     logger.debug(f"已清理全局发送限流计数器，清除了 {old_count} 条记录")
 
 
@@ -214,37 +173,44 @@ register_cache_cleaner(_clear_send_requests)
 
 
 def get_global_requests() -> deque:
-    return _global_requests
+    return _global_limiter.records
 
 
 def get_user_limits() -> defaultdict:
-    return _user_limits
+    return _user_limiters
 
 
 def get_user_locks() -> defaultdict:
-    return _user_locks
+    """兼容视图：每个用户 limiter 的锁表。
+
+    锁归属各 limiter 内部，返回的视图仅供遍历/统计；
+    对其 clear() 无实际效果（清空用户表请用 get_user_limits().clear()）。
+    """
+    return defaultdict(asyncio.Lock, {
+        uid: limiter.lock for uid, limiter in _user_limiters.items()
+    })
 
 
 def get_global_lock() -> asyncio.Lock:
-    return _global_lock
+    return _global_limiter.lock
 
 
 def set_global_requests(value: deque) -> None:
     """替换全局请求窗口（供全局状态域 setter 委托，保持模块级状态一致）。"""
-    global _global_requests
-    _global_requests = value
+    _global_limiter.replace_records(value)
 
 
 def set_user_limits(value: defaultdict) -> None:
     """替换用户限流表（供全局状态域 setter 委托，保持模块级状态一致）。"""
-    global _user_limits
-    _user_limits = value
+    global _user_limiters
+    _user_limiters = defaultdict(SlidingWindowRateLimiter, value or {})
 
 
 def set_user_locks(value: defaultdict) -> None:
-    """替换用户限流锁表（供全局状态域 setter 委托，保持模块级状态一致）。"""
-    global _user_locks
-    _user_locks = value
+    """旧接口的锁表替换无意义（锁归属各 limiter 内部）。
+
+    保留函数以兼容全局状态域委托；如需重置限流状态请清空用户表。
+    """
 
 
 # ==================== 重试条件定义 ====================
@@ -278,6 +244,11 @@ def _retry_if_http_5xx(exception):
     status_code = getattr(exception, "status_code", None)
     if isinstance(status_code, int):
         return 500 <= status_code < 600
+    # 微信 SDK 的 ApiError 以 http_status 属性携带 iLink API 状态码，
+    # 与 status_code 同源：5xx 为可重试的瞬时错误（发送失败重试）。
+    http_status = getattr(exception, "http_status", None)
+    if isinstance(http_status, int):
+        return 500 <= http_status < 600
     return False
 
 

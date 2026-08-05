@@ -36,6 +36,21 @@ if _HAS_JEBA:
     logging.getLogger("jieba").setLevel(logging.ERROR)
 
 
+# ── SQLite 写库语句（file_backend / file_maintenance 共享） ──────────
+# memory_fts / memory_meta 的插入语句在多处重复，收敛为公共常量，
+# 保证列清单与占位符数量一致（新增列时只需修改此处）。
+FTS_INSERT_SQL = (
+    "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
+    "VALUES (?, ?, ?, ?, ?)"
+)
+META_INSERT_SQL = (
+    "INSERT OR IGNORE INTO memory_meta("
+    "doc_id, conversation_id, role, source_type, timestamp, "
+    "user_id, user_name, importance) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+
 def has_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text))
 
@@ -60,8 +75,6 @@ def expand_query(query: str, enabled: bool) -> str:
     return " ".join(result_parts)
 
 
-_cjk_regex = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
-
 _NEGATION_WORDS = {"不", "没", "别", "不要", "不喜欢"}
 
 
@@ -72,9 +85,9 @@ def _extract_phrases(text: str) -> list[str]:
     phrases: list[str] = []
     i = 0
     while i < len(text):
-        if _cjk_regex.match(text[i]):
+        if _CJK_RE.match(text[i]):
             j = i
-            while j < len(text) and _cjk_regex.match(text[j]):
+            while j < len(text) and _CJK_RE.match(text[j]):
                 j += 1
             if j - i >= 2:
                 block = text[i:j]
@@ -90,8 +103,8 @@ def _extract_phrases(text: str) -> list[str]:
 def cjk_relevance_boost(query: str, content: str) -> float:
     if not query or not content:
         return 0.0
-    query_chars = set(_cjk_regex.findall(query))
-    content_chars = set(_cjk_regex.findall(content))
+    query_chars = set(_CJK_RE.findall(query))
+    content_chars = set(_CJK_RE.findall(content))
     if not query_chars:
         return 0.0
 

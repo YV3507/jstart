@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from base.message import OutgoingMessage
 from utils.infra.logger import logger
+from utils.infra.permissions import is_group_allowed, is_private_chat_allowed
 from utils.text.text_utils import mask_qq
 
 if TYPE_CHECKING:
@@ -54,20 +55,18 @@ async def handle_poke_notice(
             logger.debug("戳一戳: event.user_id 为空，跳过")
             return
 
-        # 群聊黑/白名单检查
-        if group_id:
-            if group_id not in cfg.allowed_group_ids:
-                logger.info(f"[戳一戳] 群 {mask_qq(group_id)} 不在白名单，忽略")
-                return
-        else:
-            in_list = user_id in cfg.allowed_friend_ids
+        # 群聊白名单 / 私聊名单模式判定（与命令管线 / decorators 共用同一套规则）
+        if group_id and not is_group_allowed(group_id, cfg.allowed_group_ids):
+            logger.info(f"[戳一戳] 群 {mask_qq(group_id)} 不在白名单，忽略")
+            return
+        if not group_id and not is_private_chat_allowed(
+            user_id, cfg.allowed_friend_ids, cfg.private_chat_list_mode
+        ):
             if cfg.private_chat_list_mode == "blacklist":
-                if in_list:
-                    logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 在黑名单中，忽略")
-                    return
-            elif not in_list:
+                logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 在黑名单中，忽略")
+            else:
                 logger.info(f"[戳一戳] 好友 {mask_qq(user_id)} 不在白名单，忽略")
-                return
+            return
 
         if not cfg.poke_response_enable:
             logger.debug("戳一戳响应未启用")

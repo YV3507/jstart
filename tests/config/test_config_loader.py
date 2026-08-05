@@ -14,7 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from config.config_loader import Settings, validate_config
+from config.config_loader import Settings, _convert_value_type, validate_config
+from config.constants import get_numeric_type_sets
 
 _DEFAULT_ENV = {
     "ADMIN_IDS": "123456",
@@ -153,6 +154,25 @@ class TestConfigLoader(unittest.TestCase):
         s1 = get_settings()
         s2 = get_settings()
         self.assertIs(s1, s2)
+
+    def test_numeric_type_sets_derived_from_annotations(self):
+        """INT/FLOAT 集合应由 Settings 注解自动派生，且与字段真实类型一致"""
+        int_fields, float_fields = get_numeric_type_sets()
+        # 已知的 int/float 字段应被正确分类
+        self.assertIn("port", int_fields)
+        self.assertIn("max_context_length", int_fields)
+        self.assertIn("routing_temperature", float_fields)
+        self.assertIn("memory_rank_weight_sim", float_fields)
+        # 浮点权重不得出现在 INT 集合（历史 Bug：双登记导致 int() 截断）
+        self.assertNotIn("memory_rank_weight_sim", int_fields)
+        self.assertNotIn("memory_rank_role_bonus", int_fields)
+        # 注解为 int 的字段不得误入 FLOAT（历史误分类）
+        self.assertNotIn("llm_http_keepalive_expiry", float_fields)
+
+    def test_convert_value_type_float_not_truncated(self):
+        """回归：WebUI 写入浮点权重 0.3 不应被 int() 截断为 0"""
+        self.assertEqual(_convert_value_type("memory_rank_weight_sim", 0.3), 0.3)
+        self.assertEqual(_convert_value_type("memory_rank_role_bonus", "0.1"), 0.1)
 
 if __name__ == "__main__":
     unittest.main()

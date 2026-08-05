@@ -14,8 +14,8 @@
   ├── event.py                      ← SDK 消息 → base.events.MessageEvent
   ├── bot.py                        ← WeChatBotAdapter（BotProtocol 实现）
   ├── degrade.py                    ← CQ 码降级纯函数
-  ├── rate_limiter.py               ← 滑动窗口限流器
   └── heartbeat.py                  ← 22h 心跳保活
+（滑动窗口限流器收敛至 utils/throttle/sliding_window.py，bot.py 复用）
 
 与 adapters/onebot_v11/ 的关系：
   - 同层同级，共享 base/ 中定义的协议抽象
@@ -45,7 +45,7 @@ from .message import (
     onebot_message_to_text,
     wechat_to_text,
 )
-from .rate_limiter import SlidingWindowRateLimiter
+from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
 __all__ = [
     "SlidingWindowRateLimiter",

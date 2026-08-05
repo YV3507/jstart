@@ -46,7 +46,7 @@ def test_llm_fallback(self):
 
 ### 三、外部契约测试
 
-`tests/core/test_external_contracts.py`：`@unittest.skipUnless` 条件跳过，离线验证 Jstart 发送给外部 API 的请求格式符合官方规范。
+`tests/contracts/test_external_contracts.py`：`@unittest.skipUnless` 条件跳过，离线验证 Jstart 发送给外部 API 的请求格式符合官方规范。
 
 | 测试 | 验证内容 |
 |------|----------|
@@ -70,11 +70,17 @@ def test_llm_fallback(self):
 
 ### 五、测试基类
 
-`tests/base.py` 提供：
+测试统一使用 `unittest.IsolatedAsyncioTestCase`（Python 3.10+ 内置），不维护自定义异步基类：
 
-- `AsyncTestCase`：Python 3.8+ 兼容的异步测试基类
-- `create_autospec_async_mock()`：创建支持异步方法的自动规格 Mock
-- `async_return()` / `async_exception()`：异步返回/异常辅助
+```python
+import unittest
+
+class TestSomething(unittest.IsolatedAsyncioTestCase):
+    async def test_async_scenario(self):
+        ...
+```
+
+异步 Mock 统一通过 `unittest.mock.AsyncMock` / `MagicMock` 构造，无需额外辅助函数。
 
 ## Consequences
 
@@ -94,8 +100,7 @@ def test_llm_fallback(self):
 ## Related
 
 - `tests/conftest.py` — 自动 mock 清理和 NoneBot 缓存清理
-- `tests/base.py` — 测试基类和辅助工具
-- `tests/core/test_external_contracts.py` — 外部服务契约测试
+- `tests/contracts/test_external_contracts.py` — 外部服务契约测试
 - `base/service_registry.py` — `isolate()` 上下文管理器
 - `commands/actions_base.py` — 纯函数化示例
 

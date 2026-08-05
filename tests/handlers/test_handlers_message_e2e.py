@@ -307,10 +307,10 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         ctx.final_text = "（用户未发送任何有效内容）"
 
         with patch(
-            "handlers.message.trigger_injection_response",
+            "pipeline.runner.trigger_injection_response",
             new_callable=AsyncMock,
         ) as mock_trigger, patch(
-            "handlers.message._heuristic_injection_check",
+            "pipeline.runner._heuristic_injection_check",
             return_value=True,
         ):
             event = _make_mock_event()
@@ -327,7 +327,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         ctx.route = AsyncMock(return_value=(0, "low", True))
 
         with patch(
-            "handlers.message.trigger_injection_response",
+            "pipeline.runner.trigger_injection_response",
             new_callable=AsyncMock,
         ) as mock_trigger:
             event = _make_mock_event()
@@ -352,10 +352,10 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
             "handlers.message.HandlerConfig.from_global",
             return_value=cfg,
         ), patch(
-            "handlers.message._heuristic_injection_check",
+            "pipeline.runner._heuristic_injection_check",
             return_value=False,
         ), patch(
-            "handlers.message.is_context_safe",
+            "pipeline.runner.is_context_safe",
             new_callable=AsyncMock,
             return_value=(False, "上下文违规"),
         ), patch.object(
@@ -388,7 +388,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch(
-            "handlers.message.commit_agent_history",
+            "pipeline.runner.commit_agent_history",
             new_callable=AsyncMock,
         ) as mock_commit:
             event = _make_mock_event()
@@ -408,7 +408,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
         ctx.generate_reply = AsyncMock(return_value=("回复", None))
 
         with patch(
-            "handlers.message.commit_agent_history",
+            "pipeline.runner.commit_agent_history",
             new_callable=AsyncMock,
         ) as mock_commit:
             event = _make_mock_event()
@@ -504,7 +504,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
             "handlers.message.HandlerConfig.from_global",
             return_value=cfg,
         ), patch(
-            "handlers.message.is_context_safe",
+            "pipeline.runner.is_context_safe",
             new_callable=AsyncMock,
             return_value=(True, ""),
         ):
@@ -527,7 +527,7 @@ class TestHandleMessageE2E(unittest.IsolatedAsyncioTestCase):
             "handlers.message.HandlerConfig.from_global",
             return_value=cfg,
         ), patch(
-            "handlers.message.is_context_safe",
+            "pipeline.runner.is_context_safe",
             new_callable=AsyncMock,
             return_value=(False, "重复刷屏"),
         ), patch.object(

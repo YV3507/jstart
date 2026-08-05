@@ -36,6 +36,7 @@ from core.config_view import LLMServiceConfig
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
 from utils.infra.token_counter import estimate_messages_tokens
+from utils.network.http_client import build_async_client
 from utils.state.cache_usage import tracker as _cache_tracker
 from utils.throttle import check_global_rate_limit, common_retry_with_5xx
 
@@ -50,7 +51,7 @@ class OpenAIService(Configurable, LLMService):
             api_key=_cfg.llm_api_key,
             base_url=_cfg.llm_api_base,
             timeout=_cfg.llm_timeout,
-            http_client=httpx.AsyncClient(
+            http_client=build_async_client(
                 limits=httpx.Limits(
                     max_connections=_cfg.llm_http_max_connections,
                     max_keepalive_connections=_cfg.llm_http_max_keepalive_connections,

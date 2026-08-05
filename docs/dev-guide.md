@@ -1,6 +1,6 @@
 # 二次开发指南
 
-> **相关 ADR**：[ADR-0009: 协议前置架构](adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](adr/0016-llm-architecture.md)
+> **相关 ADR**：[ADR-0009: 协议前置架构](archive/adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](archive/adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](archive/adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](archive/adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](archive/adr/0016-llm-architecture.md)
 
 扩展 Jstart 的功能涉及以下能力：添加新服务、新 Agent 工具、新命令、新协议适配器、管理全局缓存。
 
@@ -95,13 +95,13 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ## 消息管线步骤速查
 
-消息处理管线共 12 步，核心编排器在 [`pipeline/message_context.py`](../pipeline/message_context.py)，各步骤职责如下：
+消息处理管线共 12 步，核心编排器在 [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排，`handlers/message.py` 与 `handlers/wechat_bridge.py` 仅为薄入口），各步骤职责如下：
 
 | 步骤 | 文件 | 职责 | 失败处理 |
 |------|------|------|---------|
 | 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 昵称获取失败 fallback 为 "Bot" |
 | 2. check_permission | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 权限检查（黑名单/白名单/@触发/关键词） | 无权限时静默忽略 |
-| 3. check_rate_limit | `message_context.py` | 用户级限流检查 | 触发限流时发送提示并回滚 |
+| 3. wait_rate_limit | `message_context.py` | 用户级限流：阻塞等待窗口配额 | 等待直至配额释放，不拒绝消息 |
 | 4. extract_images | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 下载消息中的图片 | 下载失败跳过该图片 |
 | 5. process_images | `pipeline/steps/image_processing.py` | 并发执行 OCR + 图像描述 | 单项失败不影响另一项 |
 | 6. build_final_text | `pipeline/steps/image_processing.py` | 组装最终 LLM 输入文本（await 引用解析） | 引用解析超时跳过 |
@@ -112,7 +112,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | 11. send_reply | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 发送回复（文本/表情交替）+ Mermaid 渲染 | 发送失败记录日志不阻塞 |
 | 12. store_memories | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后异步存储记忆（短期+长期） | 失败仅记录日志 |
 
-> **⚡ `is_context_safe()`** 由 `handlers/message.py` 以 `asyncio.create_task` 创建，与 `route()` 并行执行，在 `route()` 返回后 await 结果。非 `MessageContext` 的独立顺序步骤。
+> **⚡ `is_context_safe()`** 由 `pipeline/runner.py` 以 `asyncio.create_task` 创建，与 `route()` 并行执行，在 `route()` 返回后 await 结果。非 `MessageContext` 的独立顺序步骤。
 
 **事务性回滚**：步骤 2/3 失败时通过 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）。
 
@@ -122,7 +122,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`core/tools/base.py`](../core/tools/base.py)。
 
-内置 9 个 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 9 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
@@ -134,7 +134,8 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
 | `GetGroupMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取指定群聊的最近消息记录 |
 | `GetFriendMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取与指定好友的最近私聊记录 |
-| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别），由 `_run_loop` 拦截处理 |
+| `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；开关见 `SkillConfig`） |
+| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 9 个注册工具 |
 
 工具基类规范见 [`core/tools/base.py`](../core/tools/base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
 
@@ -312,7 +313,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 | 模块 | 文件 | 备注 |
 |------|------|------|
-| 管线编排 | [`pipeline/message_context.py`](../pipeline/message_context.py) | 12 步消息管线编排器 |
+| 管线编排 | [`pipeline/runner.py`](../pipeline/runner.py) | 12 步消息管线公共编排器（`run_message_pipeline`）；[`pipeline/message_context.py`](../pipeline/message_context.py) 提供步骤方法 |
 | 短期上下文管理 | [`pipeline/manager.py`](../pipeline/manager.py) | 短期上下文 CRUD、Agent 历史提交 `commit_agent_history()` |
 | 消息发送器 | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
 | 上下文安全扫描 | [`pipeline/security.py`](../pipeline/security.py) | 多轮渐进式攻击检测（`is_context_safe()`） |
@@ -326,10 +327,10 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 | 处理器 | 文件 | 触发条件 | 职责 |
 |--------|------|---------|------|
-| 主消息处理器 | [`handlers/message.py`](../handlers/message.py) | 任何非命令的群/私聊消息 | 消息去重 → 协议前置转换 → 创建 MessageContext → 执行12步管线（项目**唯一**直接使用 NoneBot `on_message` 装饰器的文件） |
+| 主消息处理器 | [`handlers/message.py`](../handlers/message.py) | 任何非命令的群/私聊消息 | 消息去重 → 协议前置转换 → 委托 `pipeline/runner.py::run_message_pipeline` 执行 12 步管线（项目**唯一**直接使用 NoneBot `on_message` 装饰器的文件） |
 | 戳一戳通知 | [`handlers/poke.py`](../handlers/poke.py) | 机器人被戳一戳 | 根据配置回戳或回复消息 |
 | 表情包收集 | [`handlers/collector.py`](../handlers/collector.py) | 群聊中的图片消息 | 自动将图片添加至表情包库 |
-| 微信桥接 | [`handlers/wechat_bridge.py`](../handlers/wechat_bridge.py) | 启动时（`on_startup` 事件） | 注册微信消息回调，将微信消息转换为 MessageContext 管线处理 |
+| 微信桥接 | [`handlers/wechat_bridge.py`](../handlers/wechat_bridge.py) | 启动时（`on_startup` 事件） | 注册微信消息回调，将微信消息转交 `pipeline/runner.py::run_message_pipeline` 走同一 12 步管线 |
 
 所有 handler 均为纯函数，接收 `(event, adapter, send_func, finish_func)` 四个参数。
 

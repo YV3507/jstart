@@ -118,7 +118,7 @@ class TestHeuristicInjectionCheck(unittest.TestCase):
     """测试 _heuristic_injection_check 启发式注入检测"""
 
     def _check(self, text: str) -> bool:
-        from handlers.message import _heuristic_injection_check
+        from pipeline.runner import _heuristic_injection_check
         return _heuristic_injection_check(text)
 
     # ── 应检测为注入 ──
