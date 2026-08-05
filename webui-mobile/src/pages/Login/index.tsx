@@ -1,6 +1,9 @@
 // webui-mobile/src/pages/Login/index.tsx
 /**
  * 管理员登录页（移动端版）
+ * - 服务器地址（可选）：填写 Jstart 服务器根地址（如 http://192.168.1.100:8080），
+ *   留空使用默认地址（VITE_API_BASE / 相对路径）。地址保存于 localStorage，
+ *   APK 分发场景下每个用户可指向自己的 Jstart 实例。
  * - QQ 号 + 可选密码，提交后存入 localStorage
  */
 
@@ -8,11 +11,14 @@ import React from 'react';
 import { Button, Form, Input, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../../services/auth';
+import { SERVER_URL_KEY, saveServerUrl } from '../../utils/request';
 
 const Login: React.FC = () => {
   const navigate = useNavigate();
 
-  const onFinish = async (values: { user_id: string; password?: string }) => {
+  const onFinish = async (values: { server_url?: string; user_id: string; password?: string }) => {
+    // 先保存服务器地址（变更时自动清除旧 token），再执行登录
+    saveServerUrl(values.server_url || '');
     const userId = Number(values.user_id);
     if (isNaN(userId) || !values.user_id) {
       Toast.show('请输入有效的管理员QQ号');
@@ -88,6 +94,27 @@ const Login: React.FC = () => {
           onFinish={onFinish}
           style={{ '--border-top': 'none', '--border-inner': 'none' } as React.CSSProperties}
         >
+          <Form.Item
+            name="server_url"
+            initialValue={localStorage.getItem(SERVER_URL_KEY) || ''}
+            style={{ marginBottom: 12 }}
+          >
+            <Input
+              placeholder="Jstart 服务器地址（如 http://192.168.1.100:8080）"
+              clearable
+              style={{
+                background: 'rgba(255,255,255,0.1)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                borderRadius: 12,
+                color: '#fff',
+                '--placeholder-color': 'rgba(255,255,255,0.5)',
+                '--font-size': '16px',
+              } as React.CSSProperties}
+            />
+          </Form.Item>
+          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 12, marginBottom: 12 }}>
+            留空则使用默认地址（VITE_API_BASE / 相对路径）
+          </div>
           <Form.Item
             name="user_id"
             rules={[{ required: true, message: '请输入管理员QQ号' }]}

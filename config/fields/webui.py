@@ -19,8 +19,10 @@ WEBUI_SECRET_KEY = "change-this-secret-key-in-production"
 WEBUI_TOKEN_EXPIRE_HOURS = 8
 """WebUI 登录 JWT 令牌有效期（小时）。过期后需重新登录。"""
 
-WEBUI_CORS_ORIGINS = []
-"""CORS 允许的跨域来源列表（如 ["http://localhost:3000"]）。非空时启用跨域中间件，用于前后端分离开发的场景。"""
+WEBUI_CORS_ORIGINS = ["https://localhost", "capacitor://localhost"]
+"""CORS 允许的跨域来源列表（如 ["http://localhost:3000"]）。非空时启用跨域中间件。
+默认放行 Capacitor 移动端 APK（Android 为 https://localhost，iOS/旧版为 capacitor://localhost），
+使手机应用（webui-mobile APK）连接本服务器时无需额外配置。"""
 
 WEBUI_PASSWORD = ""
 """WebUI 登录密码。留空则不使用密码验证（需通过 QQ 管理员身份登录）。"""

@@ -384,3 +384,42 @@ CI 的 `Lint with ruff` 步骤实际处于失败状态。
   优先处理非 E501 的实质问题（未使用变量、未定义名称等）。
 - **忽略**：在 `pyproject.toml` 的 `[tool.ruff.lint]` 中配置 `ignore` / `per-file-ignores`，
   对中文长 docstring 类 E501 与存量类型标注缺口统一豁免，使 CI 恢复绿色，再渐进清零。
+
+---
+
+## 四、APK 移动端应用（webui-mobile，2026-08-05）
+
+> **定位**：`webui-mobile/` 是 Jstart 的移动端管理前端，最终形态为 **Android APK**（非网站）。
+> 当前以 React Web 形式开发，经 Capacitor 壳打包为 APK 分发。桌面端 `webui-frontend/` 保持不变。
+> 详细文档见 `docs/webui-mobile.md`。
+
+### 4.1 已完成
+
+| 阶段 | 内容 | 状态 |
+|------|------|------|
+| Phase 1 App 化三件套 | ① `request.ts` 服务器地址运行时配置（localStorage，`saveServerUrl`）；② 登录页服务器地址输入；③ `WEBUI_CORS_ORIGINS` 默认放行 `https://localhost` / `capacitor://localhost`；④ AndroidManifest `usesCleartextTraffic="true"` | ✅ |
+| Phase 3 Capacitor 壳工程 | `cap init`（`com.jstart.mobile` / Jstart / webDir=dist）+ `cap add android`；debug APK 产出（4.27 MB）；后端 webui+config 94 测试全绿 | ✅ |
+
+**环境备注（本机）**：Node 22.23.2（nvm，Capacitor CLI 要求 ≥22）；Gradle wrapper 已改腾讯云镜像
+（[gradle-wrapper.properties](../webui-mobile/android/gradle/wrapper/gradle-wrapper.properties)，
+国内 `services.gradle.org` SSL 证书校验失败）；Android SDK 位于 `D:\Android\Sdk`。
+
+### 4.2 关键决策
+
+- **技术路线**：Capacitor（零重写，现有 React 代码原样打包）。
+- **OTA 方案已废弃**：壳内远程加载服务器托管的前端资源会导致 Jstart 运行机器 OOM（低配服务器静态资源负担）→
+  改为 **纯离线 APK**：前端资源构建期内联，运行时仅 API JSON 往返。
+- **分发对象**：其他 Jstart 使用者，用户自主配置服务器地址（app 内输入），需 release 签名与版本管理。
+- **与本体同步**：`/api/config/` 后端数据驱动已保证配置项同步；前端双端（frontend/mobile）的
+  fieldConfig/services/types 需收敛为单一代码源（见 4.3 Phase 2）。
+
+### 4.3 剩余工作
+
+| 阶段 | 内容 | 优先级 |
+|------|------|--------|
+| Phase 4 分发就绪 | ① release keystore 签名（生成 keystore + `signingConfigs` + CI/脚本）；② APK 版本号与 Jstart 版本（`pyproject.toml` `0.1.0`）同步（脚本写入 `versionCode/versionName`）；③ 轻量版本检查接口（app 内检测新版本，一个 JSON 接口，不构成 OOM 风险）；④ 分发渠道（GitHub Releases / 直链，服务器零参与） | P0 |
+| Phase 2 共享层收敛 | 抽 `webui-shared`（services API 层 / types / fieldConfig 渲染逻辑 / request 拦截器）为单一代码源，双端引用；消除双端 40 个同路径文件（5364 LOC）分叉 | P1 |
+| Phase 5 打磨 | ① 应用图标 / 启动屏定制（当前 Capacitor 默认）；② back 键行为（`@capacitor/app`）；③ 扫码配置（桌面端出二维码 → app 扫码填地址，`qrcode.react` 已在依赖）；④ 首启引导复用 ConnectionTest 面板做连通性校验 | P2 |
+
+**涉及文件**：`webui-mobile/`（React + Vite + antd-mobile + Capacitor）、`config/fields/webui.py`、
+`webui/server.py`（版本检查接口）、`docs/webui-mobile.md`、`webui-mobile/README.md`。

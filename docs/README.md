@@ -23,6 +23,7 @@
 |------|--------|------|
 | [commands.md](commands.md) | **所有人** | 命令参考手册 |
 | [webui-frontend.md](webui-frontend.md) | **前端开发者** | WebUI 前端技术栈与路由设计 |
+| [webui-mobile.md](webui-mobile.md) | **前端开发者** | 移动端 APK 应用架构、构建与发布流程 |
 
 **配置参考**：[`config/fields/`](../config/fields/)（代码即文档，所有配置项的默认值与说明）
 **API 文档**：启动 WebUI 后访问 `{mount_path}/docs`（OpenAPI/Swagger）
@@ -87,3 +88,4 @@
 | **运维脚本** | [`scripts/`](../scripts/) | [dev-guide.md#十实用脚本工具scripts](dev-guide.md#十实用脚本工具scripts) |
 | **WebUI 后端** | [`webui/`](../webui/) | [webui-frontend.md](webui-frontend.md) |
 | **WebUI 前端** | [`webui-frontend/`](../webui-frontend/) | [webui-frontend.md](webui-frontend.md) |
+| **移动端应用** | [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，Android APK） | [webui-mobile.md](webui-mobile.md) |

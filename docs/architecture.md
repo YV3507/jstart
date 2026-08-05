@@ -514,7 +514,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 ## 三、前端架构
 
-前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。另有移动端前端 [`webui-mobile/`](../webui-mobile/)（React + Vite + antd，页面集合与桌面端一致，适配窄屏）。
+前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。另有移动端应用 [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，最终形态为 Android APK，非网站），页面集合与桌面端一致，服务器地址由用户运行时配置，详见 [webui-mobile.md](webui-mobile.md)。
 
 ---
 

@@ -1,9 +1,11 @@
 // webui-mobile/src/utils/request.ts
 /**
  * Axios 实例与拦截器（移动端版）
+ * - 服务器地址在运行时从 localStorage 读取（APK 分发场景必需）：
+ *   用户在登录页输入 Jstart 服务器根地址（如 http://192.168.1.100:8080），
+ *   保存后自动拼接 /webui/api
+ * - 未配置时回退：VITE_API_BASE 环境变量 > 相对路径 /webui/api（同源 Nginx 反向代理）
  * - 开发环境：通过 Vite 代理（/api → 远程后端 /webui/api）
- * - 生产环境：优先使用 VITE_API_BASE 环境变量指定的绝对地址，
- *   否则回退到相对路径 /webui/api（同源 Nginx 反向代理）
  * - 错误提示使用 antd-mobile 的 Toast
  */
 
@@ -11,14 +13,37 @@ import axios from 'axios';
 import type { AxiosRequestConfig } from 'axios';
 import { Toast } from 'antd-mobile';
 
-const baseURL =
-  import.meta.env.VITE_API_BASE ||
-  (import.meta.env.PROD ? '/webui/api' : '/api');
+/** localStorage 中服务器地址的存储键 */
+export const SERVER_URL_KEY = 'serverUrl';
 
-const request = axios.create({ baseURL });
+/** 当前生效的 API 基地址（每次请求动态计算，支持运行时切换服务器） */
+export function getApiBase(): string {
+  const rootUrl = localStorage.getItem(SERVER_URL_KEY)?.trim();
+  if (rootUrl) {
+    return rootUrl.replace(/\/+$/, '') + '/webui/api';
+  }
+  return (
+    import.meta.env.VITE_API_BASE ||
+    (import.meta.env.PROD ? '/webui/api' : '/api')
+  );
+}
 
-// 请求拦截器：自动注入 Token
+/** 保存服务器地址。地址变更后旧服务器的 token 已失效，一并清除。 */
+export function saveServerUrl(url: string): void {
+  const trimmed = url.trim();
+  if (trimmed) {
+    localStorage.setItem(SERVER_URL_KEY, trimmed);
+  } else {
+    localStorage.removeItem(SERVER_URL_KEY);
+  }
+  localStorage.removeItem('token');
+}
+
+const request = axios.create();
+
+// 请求拦截器：动态注入 baseURL + Token
 request.interceptors.request.use(config => {
+  config.baseURL = getApiBase();
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

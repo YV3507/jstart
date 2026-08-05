@@ -46,6 +46,11 @@ project_structure.txt
 webui-frontend/node_modules/
 webui-frontend/dist/
 
+# ==================== webui-mobile ====================
+# 依赖与构建产物（另由 webui-mobile/.gitignore 覆盖；android/ 构建产物由 android/.gitignore 覆盖）
+webui-mobile/node_modules/
+webui-mobile/dist/
+
 # 系统服务备份文件（非源码）
 webui-frontend/systemd服务文件备份
 
