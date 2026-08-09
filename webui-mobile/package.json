@@ -10,15 +10,18 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",
+    "@capacitor/app": "^8.1.1",
     "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
     "amfe-flexible": "^2.2.1",
     "antd-mobile": "^5.41.0",
     "antd-mobile-icons": "^0.3.0",
     "axios": "^1.14.0",
+    "jsqr": "^1.4.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "react-error-boundary": "^6.1.2",
     "react-router-dom": "^7.14.0"
   },
   "devDependencies": {

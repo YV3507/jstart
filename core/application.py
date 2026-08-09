@@ -219,11 +219,15 @@ class Application:
 
             self.runtime.on_startup(_setup_exception_handler)
 
+            # 将关闭流程注册到框架自身的事件循环（on_shutdown 钩子），
+            # 避免 run() 返回（旧事件循环已关闭）后在新循环中跨循环执行 shutdown
+            # （绑定旧循环的句柄/Task 在跨循环操作时可能产生未预期行为）
+            self.runtime.on_shutdown(self.shutdown)
+
             # 启动事件循环
             self.runtime.run()
         finally:
-            # run() 返回（框架停止）或任何启动阶段异常时执行统一清理，
-            # 避免"半初始化"状态退出（已注册服务/子进程/日志 sink 残留）
+            # 兜底：启动阶段异常或框架未执行关闭钩子时仍执行清理（shutdown 幂等，可重复调用）
             try:
                 asyncio.run(self.shutdown())
             except Exception as e:

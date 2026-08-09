@@ -62,16 +62,22 @@ const MemeManage: React.FC = () => {
   const { tableWrapperRef, scrollY } = useTableHeight({ loading, deps: [data] });
   const { message } = App.useApp();
 
+  const fetchSeqRef = React.useRef(0);
+
   const fetchData = async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await getMemeList({ page, page_size: pageSize, tag: tagFilter });
+      // 仅最新请求应用结果，避免筛选/翻页时旧响应覆盖新数据
+      if (seq !== fetchSeqRef.current) return;
       setData(res.items);
       setTotal(res.total);
     } catch (error) {
+      if (seq !== fetchSeqRef.current) return;
       message.error('加载失败');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   };
 
@@ -79,17 +85,34 @@ const MemeManage: React.FC = () => {
     fetchData();
   }, [page, pageSize, tagFilter]);
 
+  const previewSeqRef = React.useRef(0);
+
+  // 卸载时回收预览 blob URL，避免泄漏
+  useEffect(() => {
+    const url = previewImageUrl;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [previewImageUrl]);
+
   const handlePreview = async (filePath: string) => {
+    const seq = ++previewSeqRef.current;
     setPreviewVisible(true);
     setPreviewLoading(true);
     try {
       const blob = await getMemeImage(filePath);
+      // 丢弃过期预览请求（快速连点时旧请求不覆盖新图）
+      if (seq !== previewSeqRef.current) return;
       const url = URL.createObjectURL(blob);
-      setPreviewImageUrl(url);
+      setPreviewImageUrl((prev) => {
+        if (prev && prev !== url) URL.revokeObjectURL(prev);
+        return url;
+      });
     } catch (error) {
+      if (seq !== previewSeqRef.current) return;
       message.error('加载图片失败');
     } finally {
-      setPreviewLoading(false);
+      if (seq === previewSeqRef.current) setPreviewLoading(false);
     }
   };
 
@@ -123,7 +146,12 @@ const MemeManage: React.FC = () => {
     try {
       await deleteMeme(id);
       message.success('删除成功');
-      fetchData();
+      // 删除末页最后一条后回退页码，避免停留在超出范围的分页上
+      if (data.length === 1 && page > 1) {
+        setPage(page - 1);
+      } else {
+        fetchData();
+      }
     } catch (error) {
       message.error('删除失败');
     }

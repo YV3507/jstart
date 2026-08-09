@@ -13,7 +13,7 @@
  * @example formatUptime(90061) => "1天 1小时 1分钟"
  */
 export function formatUptime(seconds: number | null | undefined): string {
-  if (!seconds && seconds !== 0) return '未知';
+  if (seconds === null || seconds === undefined) return '未知';
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);

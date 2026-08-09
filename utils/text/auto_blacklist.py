@@ -83,11 +83,16 @@ async def increment_user_trigger(user_id: int) -> int:
     注意：此函数仅做计数，不执行黑名单判定。判定逻辑在 handlers/message.py 中。
     """
     async with _lock:
-        counts = _load_counts()
-        key = str(user_id)
-        new_count = counts.get(key, 0) + 1
-        counts[key] = new_count
-        _save_counts(counts)
+        def _update() -> int:
+            counts = _load_counts()
+            key = str(user_id)
+            new_count = counts.get(key, 0) + 1
+            counts[key] = new_count
+            _save_counts(counts)
+            return new_count
+
+        # 文件读写放入线程池，避免消息热路径在事件循环内同步 IO
+        new_count = await asyncio.to_thread(_update)
     return new_count
 
 
@@ -110,26 +115,33 @@ async def check_and_blacklist(
     """
     should_notify = False
     async with _lock:
-        counts = _load_counts()
-        key = str(user_id)
-        count = counts.get(key, 0)
+        def _check() -> bool:
+            counts = _load_counts()
+            key = str(user_id)
+            count = counts.get(key, 0)
+            added = False
 
-        if count >= threshold:
-            current_blacklist = list(getattr(global_config, "blacklist_user_ids", []))
-            if user_id not in current_blacklist:
-                new_blacklist = current_blacklist + [user_id]
-                logger.warning(
-                    f"自动黑名单触发: 用户 {user_id} 累计触发 {count} 次，已加入黑名单"
-                )
+            if count >= threshold:
+                current_blacklist = list(getattr(global_config, "blacklist_user_ids", []))
+                if user_id not in current_blacklist:
+                    new_blacklist = current_blacklist + [user_id]
+                    logger.warning(
+                        f"自动黑名单触发: 用户 {user_id} 累计触发 {count} 次，已加入黑名单"
+                    )
 
-                write_json_settings({"blacklist_user_ids": new_blacklist})
-                reload_settings()
+                    write_json_settings({"blacklist_user_ids": new_blacklist})
+                    reload_settings()
 
-                should_notify = True
+                    added = True
 
             # 无论是否已在黑名单中，清零计数
             counts.pop(key, None)
             _save_counts(counts)
+            return added
+
+        # 文件读写 + 配置热重载放入线程池（reload_settings 自身持锁，线程池调用安全），
+        # 避免消息热路径在事件循环内同步执行数十至数百毫秒的重载
+        should_notify = await asyncio.to_thread(_check)
 
     return notify_message if should_notify else ""
 
@@ -137,9 +149,12 @@ async def check_and_blacklist(
 async def reset_user_trigger(user_id: int) -> None:
     """重置指定用户的触发次数"""
     async with _lock:
-        counts = _load_counts()
-        counts.pop(str(user_id), None)
-        _save_counts(counts)
+        def _reset() -> None:
+            counts = _load_counts()
+            counts.pop(str(user_id), None)
+            _save_counts(counts)
+
+        await asyncio.to_thread(_reset)
 
 
 async def trigger_injection_response(

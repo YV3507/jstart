@@ -19,7 +19,7 @@ export const SERVER_URL_KEY = 'serverUrl';
 /** 当前生效的 API 基地址（每次请求动态计算，支持运行时切换服务器） */
 export function getApiBase(): string {
   const rootUrl = localStorage.getItem(SERVER_URL_KEY)?.trim();
-  if (rootUrl) {
+  if (rootUrl && /^https?:\/\//i.test(rootUrl)) {
     return rootUrl.replace(/\/+$/, '') + '/webui/api';
   }
   return (
@@ -39,7 +39,10 @@ export function saveServerUrl(url: string): void {
   localStorage.removeItem('token');
 }
 
-const request = axios.create();
+const request = axios.create({
+  // 全局超时兜底：后端挂起时避免 loading 永不结束（测试类接口后端另有自己的超时）
+  timeout: 15000,
+});
 
 // 请求拦截器：动态注入 baseURL + Token
 request.interceptors.request.use(config => {
@@ -60,10 +63,20 @@ request.interceptors.response.use(
     const status = error.response?.status;
 
     if (status === 401) {
-      // Token 过期/无效 → 清除登录态并重定向
-      localStorage.removeItem('token');
-      Toast.show('登录已过期，请重新登录');
-      setTimeout(() => { window.location.href = '/login'; }, 800);
+      const url: string = error.config?.url || '';
+      // 登录接口的 401 是业务失败（密码错误/账号无效/锁定），由调用方处理，
+      // 不触发"登录过期"全局提示与跳转
+      if (!url.includes('/auth/login')) {
+        // Token 过期/无效 → 清除登录态并重定向
+        localStorage.removeItem('token');
+        Toast.show('登录已过期，请重新登录');
+        // 延迟跳转前再次确认：若用户在窗口期内已重新登录，则不再强制跳转
+        setTimeout(() => {
+          if (!localStorage.getItem('token')) {
+            window.location.href = '/login';
+          }
+        }, 800);
+      }
     } else if (status === 429) {
       Toast.show('请求过于频繁，请稍后重试');
     } else if (status === 413) {

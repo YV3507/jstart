@@ -7,7 +7,8 @@
 
 import React, { useState } from 'react';
 import { Form, Input, Button, Card, Typography, App } from 'antd';
-import { UserOutlined, LockOutlined } from '@ant-design/icons';
+import { UserOutlined, LockOutlined, QrcodeOutlined } from '@ant-design/icons';
+import { QRCodeSVG } from 'qrcode.react';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../../services/auth';
 
@@ -152,6 +153,32 @@ const Login: React.FC = () => {
         <div style={{ textAlign: 'center', marginTop: 16 }}>
           <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>
             仅限管理员访问
+          </Text>
+        </div>
+        <div style={{ textAlign: 'center', marginTop: 24, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 16 }}>
+          <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, display: 'block', marginBottom: 10 }}>
+            <QrcodeOutlined /> 手机 App 扫码快速填写服务器地址
+          </Text>
+          <QRCodeSVG
+            value={window.location.origin}
+            size={112}
+            bgColor="#ffffff"
+            fgColor="#0f0c29"
+            style={{ borderRadius: 8, padding: 6, background: '#fff' }}
+          />
+          <Text
+            style={{
+              color: 'rgba(255,255,255,0.45)',
+              fontSize: 11,
+              display: 'block',
+              marginTop: 10,
+              wordBreak: 'break-all',
+            }}
+          >
+            {window.location.origin}
+            {window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+              ? '（请通过局域网 IP 访问后再扫码）'
+              : ''}
           </Text>
         </div>
       </Card>

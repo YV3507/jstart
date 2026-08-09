@@ -66,6 +66,11 @@ const WeChatManage: React.FC = () => {
     qrPollRef.current = setInterval(async () => {
       try {
         const resp = await getWeChatQrcode();
+        if (resp.logged_in) {
+          // 已登录：无需继续扫码轮询，立即停止
+          stopQrPoll();
+          return;
+        }
         if (resp.qr_available && resp.qr_url && resp.qr_url.trim()) {
           setQrcodeUrl(resp.qr_url.trim());
           stopQrPoll();
@@ -95,8 +100,11 @@ const WeChatManage: React.FC = () => {
   useEffect(() => {
     if (status && !status.logged_in) {
       startQrPoll();
+    } else {
+      // 已登录（或登录状态未知）：停止二维码轮询，避免登录成功后无限空转
+      stopQrPoll();
     }
-  }, [status, startQrPoll]);
+  }, [status, startQrPoll, stopQrPoll]);
 
   const handleDisconnect = async () => {
     setActionLoading('disconnect');
@@ -117,7 +125,8 @@ const WeChatManage: React.FC = () => {
       const res = await reconnectWeChat();
       message.success(res.message);
       await fetchStatus();
-      startQrPoll();
+      // 仅未登录时才启动扫码轮询；重连成功恢复登录则无需轮询
+      if (!res.logged_in) startQrPoll();
     } catch (err: any) {
       message.error(err.response?.data?.detail || '重连失败');
       setActionLoading(null);
@@ -132,7 +141,8 @@ const WeChatManage: React.FC = () => {
       const res = await reloginWeChat();
       message.success(res.message);
       await fetchStatus();
-      startQrPoll();
+      // 仅未登录时才启动扫码轮询
+      if (!res.logged_in) startQrPoll();
     } catch (err: any) {
       message.error(err.response?.data?.detail || '强制登录失败');
       setActionLoading(null);
@@ -326,7 +336,7 @@ const WeChatManage: React.FC = () => {
                     icon={<DisconnectOutlined />}
                     onClick={handleDisconnect}
                     loading={actionLoading === 'disconnect'}
-                    disabled={!status.logged_in}
+                    disabled={!status.logged_in || actionLoading !== null}
                     danger
                   >
                     断开连接
@@ -335,6 +345,7 @@ const WeChatManage: React.FC = () => {
                     icon={<ReloadOutlined />}
                     onClick={handleReconnect}
                     loading={actionLoading === 'reconnect'}
+                    disabled={actionLoading !== null}
                     type="primary"
                   >
                     重新连接
@@ -343,6 +354,7 @@ const WeChatManage: React.FC = () => {
                     icon={<CloseCircleOutlined />}
                     onClick={handleRelogin}
                     loading={actionLoading === 'relogin'}
+                    disabled={actionLoading !== null}
                     type="primary"
                     danger
                   >

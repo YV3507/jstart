@@ -171,7 +171,13 @@ class TestAuthCreateToken(_WebUIMockMixin, unittest.TestCase):
 
 
 class TestAuthGetRealIP(_WebUIMockMixin, unittest.TestCase):
-    """测试 IP 获取逻辑"""
+    """测试 IP 获取逻辑（仅 WEBUI_TRUST_PROXY_HEADERS=True 时信任代理头）"""
+
+    def _proxy_headers_enabled(self):
+        return patch(
+            "webui.api.auth._get_cfg",
+            return_value=MagicMock(webui_trust_proxy_headers=True),
+        )
 
     def test_x_forwarded_for_returns_first_external(self):
         from webui.api.auth import get_real_ip
@@ -179,7 +185,8 @@ class TestAuthGetRealIP(_WebUIMockMixin, unittest.TestCase):
         request.headers.get.side_effect = lambda h, d=None: {
             "X-Forwarded-For": "203.0.113.1, 10.0.0.1",
         }.get(h, d)
-        self.assertEqual(get_real_ip(request), "203.0.113.1")
+        with self._proxy_headers_enabled():
+            self.assertEqual(get_real_ip(request), "203.0.113.1")
 
     def test_x_forwarded_for_all_internal_returns_first(self):
         from webui.api.auth import get_real_ip
@@ -187,7 +194,8 @@ class TestAuthGetRealIP(_WebUIMockMixin, unittest.TestCase):
         request.headers.get.side_effect = lambda h, d=None: {
             "X-Forwarded-For": "10.0.0.1, 192.168.1.1",
         }.get(h, d)
-        self.assertEqual(get_real_ip(request), "10.0.0.1")
+        with self._proxy_headers_enabled():
+            self.assertEqual(get_real_ip(request), "10.0.0.1")
 
     def test_x_real_ip_used_when_no_forwarded(self):
         from webui.api.auth import get_real_ip
@@ -195,12 +203,23 @@ class TestAuthGetRealIP(_WebUIMockMixin, unittest.TestCase):
         request.headers.get.side_effect = lambda h, d=None: {
             "X-Real-IP": "198.51.100.1",
         }.get(h, d)
-        self.assertEqual(get_real_ip(request), "198.51.100.1")
+        with self._proxy_headers_enabled():
+            self.assertEqual(get_real_ip(request), "198.51.100.1")
 
     def test_fallback_to_client_host(self):
         from webui.api.auth import get_real_ip
         request = MagicMock()
         request.headers.get.return_value = None
+        request.client.host = "127.0.0.1"
+        self.assertEqual(get_real_ip(request), "127.0.0.1")
+
+    def test_proxy_headers_ignored_by_default(self):
+        """默认不信任代理头：伪造 XFF 时仍返回 TCP 对端地址（防锁定绕过）。"""
+        from webui.api.auth import get_real_ip
+        request = MagicMock()
+        request.headers.get.side_effect = lambda h, d=None: {
+            "X-Forwarded-For": "203.0.113.1",
+        }.get(h, d)
         request.client.host = "127.0.0.1"
         self.assertEqual(get_real_ip(request), "127.0.0.1")
 
@@ -522,6 +541,76 @@ class TestMemoryAPIService(_WebUIMockMixin, unittest.TestCase):
 
 
 # =============================================================================
+# AppVersion API 模块测试
+# =============================================================================
+
+class TestAppVersionAPI(_WebUIMockMixin, unittest.TestCase):
+    """测试 app_version 版本检查接口的版本读取逻辑"""
+
+    def test_version_endpoint_router_exists(self) -> None:
+        from webui.api.app_version import router
+        self.assertTrue(hasattr(router, "routes"))
+
+    def test_get_jstart_version_reads_pyproject(self) -> None:
+        from webui.api.app_version import get_jstart_version
+        self.assertRegex(get_jstart_version(), r"^\d+\.\d+\.\d+")
+
+    def test_get_app_version_response_shape(self) -> None:
+        from webui.api.app_version import build_app_version
+        with (
+            patch(
+                "webui.api.app_version._get_cfg",
+                return_value=MagicMock(webui_app_version_check=True, webui_app_download_url=""),
+            ),
+            patch.dict("os.environ", {}, clear=False),
+        ):
+            result = build_app_version()
+        self.assertEqual(result["name"], "jstart")
+        self.assertRegex(result["version"], r"^\d+\.\d+\.\d+")
+        self.assertIsNone(result["download_url"])
+        self.assertTrue(result["check_enabled"])
+
+    def test_check_enabled_false_disables_version_check(self) -> None:
+        from webui.api.app_version import build_app_version
+        with patch(
+            "webui.api.app_version._get_cfg",
+            return_value=MagicMock(webui_app_version_check=False, webui_app_download_url=""),
+        ):
+            result = build_app_version()
+        self.assertIs(result["check_enabled"], False)
+
+    def test_download_url_reads_config(self) -> None:
+        from webui.api.app_version import build_app_version
+        with patch(
+            "webui.api.app_version._get_cfg",
+            return_value=MagicMock(
+                webui_app_version_check=True,
+                webui_app_download_url="https://example.com/jstart.apk",
+            ),
+        ):
+            result = build_app_version()
+        self.assertEqual(result["download_url"], "https://example.com/jstart.apk")
+
+    @patch("webui.api.app_version._PYPROJECT_PATH")
+    def test_get_jstart_version_fallback_to_metadata(self, mock_path) -> None:
+        mock_path.read_text.side_effect = OSError
+        from webui.api.app_version import get_jstart_version
+        with patch("webui.api.app_version.metadata.version", return_value="9.9.9"):
+            self.assertEqual(get_jstart_version(), "9.9.9")
+
+    @patch("webui.api.app_version._PYPROJECT_PATH")
+    def test_get_jstart_version_fallback_unknown(self, mock_path) -> None:
+        from importlib import metadata
+        mock_path.read_text.side_effect = OSError
+        from webui.api.app_version import get_jstart_version
+        with patch(
+            "webui.api.app_version.metadata.version",
+            side_effect=metadata.PackageNotFoundError,
+        ):
+            self.assertEqual(get_jstart_version(), "0.0.0")
+
+
+# =============================================================================
 # 安全响应测试（纯函数 + 异常处理器 + 中间件）
 # =============================================================================
 
@@ -636,6 +725,38 @@ class TestExceptionHandler(_WebUIMockMixin, unittest.TestCase):
             asyncio.run(_http_exception_handler(request, exc))
             mock_gr.assert_called_once_with(404)
 
+    def test_business_error_passes_detail(self):
+        """业务错误（400）透传原始 detail，前端据此展示回滚/校验原因"""
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
+        request = MagicMock()
+        exc = StarletteHTTPException(
+            status_code=400, detail="配置校验失败，已回滚本次修改: LLM_API_KEY 不能为空"
+        )
+
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_jr.assert_called_once_with(
+                status_code=400,
+                content={"detail": "配置校验失败，已回滚本次修改: LLM_API_KEY 不能为空"},
+            )
+
+    def test_business_error_non_string_detail_stringified(self):
+        """非字符串 detail（如 422 校验详情列表）转为字符串后透传"""
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+
+        from webui.server import _http_exception_handler
+        request = MagicMock()
+        # 测试故意传入非字符串 detail（starlette 类型标注为 str | None，运行时接受任意值）
+        exc = StarletteHTTPException(status_code=422, detail=[{"loc": ["body"], "msg": "invalid"}])  # type: ignore[arg-type]
+
+        with patch("webui.server.JSONResponse") as mock_jr:
+            mock_jr.return_value = MagicMock()
+            asyncio.run(_http_exception_handler(request, exc))
+            mock_jr.assert_called_once_with(status_code=422, content={"detail": "[{'loc': ['body'], 'msg': 'invalid'}]"})
+
 
 class TestRequestBodySize(_WebUIMockMixin, unittest.TestCase):
     """测试请求体大小限制中间件"""
@@ -663,14 +784,28 @@ class TestRequestBodySize(_WebUIMockMixin, unittest.TestCase):
         self.assertIs(result, call_next.return_value)
 
     def test_allows_request_without_content_length(self):
-        """无 Content-Length 头的请求正常放行"""
+        """无 Content-Length 头的请求正常放行（chunked 编码按实际 body 校验）"""
         from webui.server import _request_body_size_middleware
         request = MagicMock()
         request.headers.get.return_value = None
+        request.body = AsyncMock(return_value=b"")
 
         call_next = AsyncMock(return_value=MagicMock())
-        asyncio.run(_request_body_size_middleware(request, call_next))
+        result = asyncio.run(_request_body_size_middleware(request, call_next))
         call_next.assert_awaited_once_with(request)
+        self.assertIs(result, call_next.return_value)
+
+    def test_rejects_large_chunked_request(self):
+        """无 Content-Length 且 body 超限的请求被拒绝"""
+        from webui.server import _request_body_size_middleware
+        request = MagicMock()
+        request.headers.get.return_value = None
+        request.body = AsyncMock(return_value=b"x" * (15 * 1024 * 1024))
+
+        with patch("webui.server._generic_response") as mock_gr:
+            mock_gr.return_value = MagicMock()
+            asyncio.run(_request_body_size_middleware(request, call_next=None))
+            mock_gr.assert_called_once_with(413)
 
     def test_allows_request_with_invalid_content_length(self):
         """Content-Length 非数字时正常放行"""
@@ -852,6 +987,40 @@ class TestConfigAPIExtended(_WebUIMockMixin, unittest.TestCase):
 
         from config.config_loader import write_json_settings
         self.assertTrue(inspect.iscoroutinefunction(write_json_settings) or callable(write_json_settings))
+
+    def test_restore_settings_backup_restores_file_and_reloads(self):
+        """回滚：恢复文件内容并触发内存重载"""
+        import json as _json
+        import tempfile
+        from pathlib import Path
+
+        import config.config_loader as loader
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "settings.json"
+            target.write_text('{"llm_api_key": "sk-good"}', encoding="utf-8")
+
+            with patch.object(loader, "SETTINGS_JSON_PATH", target), \
+                    patch.object(loader, "reload_settings") as mock_reload:
+                loader.restore_settings_backup('{"llm_api_key": "sk-backup"}')
+                mock_reload.assert_called_once()
+            restored = _json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(restored["llm_api_key"], "sk-backup")
+
+    def test_restore_settings_backup_none_deletes_file(self):
+        """回滚：backup 为 None 时删除文件并触发内存重载"""
+        import tempfile
+        from pathlib import Path
+
+        import config.config_loader as loader
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "settings.json"
+            target.write_text('{"llm_api_key": "sk-bad"}', encoding="utf-8")
+
+            with patch.object(loader, "SETTINGS_JSON_PATH", target), \
+                    patch.object(loader, "reload_settings") as mock_reload:
+                loader.restore_settings_backup(None)
+                mock_reload.assert_called_once()
+            self.assertFalse(target.exists())
 
 
 # =============================================================================

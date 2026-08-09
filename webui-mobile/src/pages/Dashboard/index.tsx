@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { formatUptime } from '../../utils/format';
 import { useStatus } from '../../hooks/useStatus';
 import Hitokoto from '../../components/Hitokoto';
+import VersionCheck from '../../components/VersionCheck';
 
 const Dashboard: React.FC = () => {
   const navigate = useNavigate();
@@ -44,6 +45,9 @@ const Dashboard: React.FC = () => {
 
   return (
     <div className="page-container">
+      {/* 版本检查（新版本提示） */}
+      <VersionCheck />
+
       {/* 状态摘要 */}
       <Card className="card-gap">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

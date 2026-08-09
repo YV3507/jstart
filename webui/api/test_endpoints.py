@@ -9,6 +9,8 @@
 """
 
 import asyncio
+import ipaddress
+import socket
 import time
 from typing import Any
 from urllib.parse import urlparse
@@ -37,6 +39,43 @@ ALLOWED_PROXY_HOSTS = {
     "aip.baidubce.com",
     "cloud-iqs.aliyuncs.com",
 }
+
+# 代理测试响应体最大字符数，超过则截断，防止白名单主机超大响应拖垮内存/响应体积
+_MAX_PROXY_RESPONSE_CHARS = 1024 * 1024
+
+def _is_restricted_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """内网/回环/链路本地（含云元数据 169.254.169.254）/保留/组播地址均不可访问。"""
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_multicast
+    )
+
+
+async def _assert_host_public(hostname: str) -> str | None:
+    """校验主机名解析出的所有地址均为公网地址，防止 DNS rebinding 绕过白名单。
+
+    返回 None 表示允许；否则返回错误描述。白名单主机被 DNS 劫持/污染到内网段时
+    （或未来管理员加入的内网域名），可访问云元数据/内网服务，此处做兜底校验。
+    """
+    try:
+        # Python 3.13 已移除 asyncio.getaddrinfo，改用 to_thread 包装 socket.getaddrinfo
+        # （保持非阻塞，不占用事件循环）
+        infos = await asyncio.to_thread(socket.getaddrinfo, hostname, None)
+    except (socket.gaierror, OSError):
+        return f"无法解析主机名: {hostname}"
+    if not infos:
+        return f"无法解析主机名: {hostname}"
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if _is_restricted_ip(ip):
+            return f"目标 {hostname} 解析到内网/保留地址（{info[4][0]}），已拒绝访问"
+    return None
 
 def _get_sensitive_placeholders() -> dict:
     """获取敏感配置占位符（惰性加载，避免模块级导入时 ConfigView 字段不匹配）。"""
@@ -104,6 +143,9 @@ async def test_llm(
     except Exception as e:
         elapsed = (time.time() - start) * 1000
         raise HTTPException(status_code=500, detail=f"未知错误: {e}（耗时 {elapsed:.0f} ms）")
+    finally:
+        # 显式关闭客户端，避免每次测试泄漏底层 httpx 连接池
+        await client.close()
 
     elapsed_ms = int((time.time() - start) * 1000)
     choice = completion.choices[0]
@@ -162,7 +204,7 @@ async def test_embedding(
                 "latency_ms": elapsed_ms,
                 "sample": emb[:5]
             }
-    except asyncio.TimeoutError:
+    except httpx.TimeoutException:
         elapsed = (time.time() - start) * 1000
         raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms")
     except Exception as e:
@@ -216,7 +258,7 @@ async def test_rerank(
                 "latency_ms": elapsed_ms,
                 "results": data["output"]["results"]
             }
-    except asyncio.TimeoutError:
+    except httpx.TimeoutException:
         elapsed = (time.time() - start) * 1000
         raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms")
     except Exception as e:
@@ -248,7 +290,12 @@ async def proxy_test(
     headers = payload.get("headers", {})
     body = payload.get("body", {})
     encoding = payload.get("encoding", "json").lower()  # 默认为 json
-    timeout = min(payload.get("timeout", 10), 30)
+
+    # timeout 必须为有效数字且在 1~30s 内（负数/非数字/布尔会导致 httpx 构造异常 → 500）
+    raw_timeout = payload.get("timeout", 10)
+    if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+        raise HTTPException(status_code=400, detail="timeout 必须为数字（秒）")
+    timeout = max(1.0, min(float(raw_timeout), 30))
 
     if not url:
         raise HTTPException(status_code=400, detail="缺少 URL")
@@ -264,9 +311,11 @@ async def proxy_test(
         raise HTTPException(status_code=400, detail="URL 缺少有效的主机名")
     if hostname not in ALLOWED_PROXY_HOSTS:
         raise HTTPException(status_code=400, detail=f"不允许的目标主机: {hostname}")
-    # 简单内网检测（hostname 已确认非空）
-    if hostname.startswith("10.") or hostname.startswith("192.168.") or hostname.startswith("172."):
-        raise HTTPException(status_code=400, detail="禁止请求内网地址")
+    # 兜底内网防护：域名虽在白名单，仍校验其解析结果全部为公网地址
+    # （防白名单主机被 DNS rebinding 劫持到内网/云元数据地址）
+    block_reason = await _assert_host_public(hostname)
+    if block_reason:
+        raise HTTPException(status_code=400, detail=f"禁止请求内网地址: {block_reason}")
 
     # 替换占位符（递归处理请求头和请求体）
     def replace_placeholders(obj: Any) -> Any:
@@ -306,10 +355,14 @@ async def proxy_test(
             if resp is None:
                 raise HTTPException(status_code=400, detail="无效的请求方法或编码")
             elapsed = int((time.time() - start) * 1000)
+            # 响应体截断：白名单主机仍可能返回超大响应，避免整包进内存回显
+            body_text = resp.text
+            if len(body_text) > _MAX_PROXY_RESPONSE_CHARS:
+                body_text = body_text[:_MAX_PROXY_RESPONSE_CHARS] + "\n...[响应体过大，已截断]"
             return {
                 "status_code": resp.status_code,
                 "headers": dict(resp.headers),
-                "body": resp.text,  # 不再限制响应体大小
+                "body": body_text,
                 "latency_ms": elapsed
             }
     except httpx.TimeoutException:

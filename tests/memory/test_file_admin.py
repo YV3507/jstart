@@ -17,16 +17,47 @@ from memory.file_admin import FileAdminMixin
 
 
 def _make_conn_mock(execute_results=None):
-    """创建一个 mock aiosqlite connection"""
+    """创建一个 mock aiosqlite connection
+
+    list_memories 现在使用 SQL 层分页（COUNT(*) + LIMIT ? OFFSET ?），
+    因此 mock 需按查询类型返回不同 cursor：
+      - COUNT(*) 查询 → fetchone 返回 (总行数,)
+      - 列表分页查询（含 source_type 列）→ 按 LIMIT/OFFSET 参数切片
+      - 其余查询 → 共享 cursor（保留旧测试对 fetchone 的覆盖语义）
+    """
     conn = AsyncMock()
+    rows = execute_results or []
     cursor = AsyncMock()
-    if execute_results:
-        cursor.fetchall.return_value = execute_results
-        cursor.fetchone.return_value = execute_results[0] if execute_results else None
-    else:
-        cursor.fetchall.return_value = []
-        cursor.fetchone.return_value = None
-    conn.execute.return_value = cursor
+    cursor.fetchall.return_value = rows
+    cursor.fetchone.return_value = rows[0] if rows else None
+
+    async def _execute(sql, params=None):
+        sql_upper = sql.upper()
+        params = list(params or [])
+        if "COUNT(*)" in sql_upper:
+            count_cursor = AsyncMock()
+            count_cursor.fetchone.return_value = (len(rows),)
+            count_cursor.fetchall.return_value = []
+            return count_cursor
+        if "SOURCE_TYPE" in sql_upper:
+            # 列表分页查询：最后两个参数为 page_size, offset
+            try:
+                offset = int(params[-1])
+                page_size = int(params[-2])
+            except (IndexError, ValueError):
+                offset, page_size = 0, len(rows)
+            page_cursor = AsyncMock()
+            page_cursor.fetchall.return_value = rows[offset:offset + page_size]
+            page_cursor.fetchone.return_value = (
+                rows[offset] if rows and offset < len(rows) else None
+            )
+            return page_cursor
+        return cursor
+
+    execute = AsyncMock(side_effect=_execute)
+    # 保留 execute.return_value 指向共享 cursor，使外部对 fetchone 的覆盖生效
+    execute.return_value = cursor
+    conn.execute = execute
     conn.__aenter__.return_value = conn
     return conn
 

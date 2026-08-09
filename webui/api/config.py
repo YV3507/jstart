@@ -18,6 +18,7 @@ visibility 四级可见性系统详见 config/constants.py 中的 FIELD_VISIBILI
   - 前端配置页面：webui-frontend/src/pages/Settings/
 """
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -25,11 +26,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from config.config_loader import (
     FIELD_VISIBILITY,
     READ_WRITE_FIELDS,
+    SETTINGS_JSON_PATH,
     WRITE_ONLY_FIELDS,
     Settings,
     _convert_value_type,
     config,
     reload_settings,
+    restore_settings_backup,
     write_json_settings,
 )
 from config.constants import CONFIG_SECTIONS, RESTART_REQUIRED_FIELDS, get_field_label
@@ -44,6 +47,41 @@ def _mask_sensitive(value: Any) -> Any:
     if not isinstance(value, str) or not value:
         return value
     return value[:4] + "****" + value[-4:] if len(value) > 8 else "****"
+
+
+def _has_error_on_updated_fields(issues, updated: dict[str, Any]) -> bool:
+    """热重载返回的 error 级校验是否命中本次更新的字段。
+
+    issues 中的 field 为配置常量名（如 LLM_API_KEY），updated 的键为小写字段名，
+    统一转大写后比较，避免无关字段的历史错误（如 ADMIN_IDS 未配置）误伤本次保存。
+    """
+    updated_upper = {k.upper() for k in updated}
+    return any(
+        issue.level == "error" and issue.field in updated_upper
+        for issue in issues
+    )
+
+
+def _error_summary(issues, updated: dict[str, Any]) -> str:
+    """汇总命中本次更新字段的 error 级校验文案（供回滚提示使用）。"""
+    updated_upper = {k.upper() for k in updated}
+    messages = [
+        issue.message for issue in issues
+        if issue.level == "error" and issue.field in updated_upper
+    ]
+    return "; ".join(messages) or "配置值不合法"
+
+
+def _restart_needed_after_reload(updates: dict[str, Any]) -> list[str]:
+    """对比修改前后值，返回实际发生变化且需重启进程才生效的字段。
+
+    调用时机：必须在 reload_settings() 之后（config 代理此时指向新 Settings）。
+    """
+    return [
+        key for key in updates
+        if key in RESTART_REQUIRED_FIELDS
+        and getattr(config, key, None) != _convert_value_type(key, updates[key])
+    ]
 
 
 @router.get("/")
@@ -89,6 +127,8 @@ async def get_config(_=Depends(verify_admin)):
             elif visibility == "hidden":
                 field_type = "str"
                 display_val = None
+                # hidden 字段（如 webui_secret_key）的默认值可能为实际生效密钥，必须脱敏
+                default_val = None
 
             items[field_name] = {
                 "value": display_val,
@@ -119,23 +159,56 @@ async def update_config(
     if illegal:
         raise HTTPException(status_code=400, detail=f"以下字段不可编辑或仅可通过 /apikeys 接口修改: {illegal}")
 
+    # 严格类型转换：int/float 字段值不合法时直接拒绝，避免坏值落盘导致下次启动崩溃
     cleaned = {}
     for key, value in (updates or {}).items():
-        cleaned[key] = _convert_value_type(key, value)
+        try:
+            cleaned[key] = _convert_value_type(key, value, strict=True)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确（应为数字）")
+
+    # 写盘前备份：热重载失败时回滚 settings.json，保证磁盘与内存状态一致
+    backup = None
+    if SETTINGS_JSON_PATH.exists():
+        try:
+            backup = SETTINGS_JSON_PATH.read_text(encoding="utf-8")
+        except Exception:
+            backup = None
 
     try:
-        write_json_settings(cleaned, field_whitelist=READ_WRITE_FIELDS)
+        # 同步文件写入 + 全量热重载移入线程池，避免阻塞事件循环
+        await asyncio.to_thread(
+            write_json_settings, cleaned, field_whitelist=READ_WRITE_FIELDS
+        )
     except Exception as e:
         logger.error(f"写入 settings.json 失败: {e}")
         raise HTTPException(status_code=500, detail="配置保存失败")
     try:
-        issues = reload_settings()
+        issues = await asyncio.to_thread(reload_settings)
     except Exception as e:
-        logger.error(f"热重载失败: {e}")
-        raise HTTPException(status_code=500, detail="配置已保存但热重载失败，请检查日志")
+        logger.error(f"热重载失败: {e}，回滚 settings.json")
+        # 恢复文件 + 同步重载内存（异常分支下 _current_settings 仍为旧值，重载安全）
+        await asyncio.to_thread(restore_settings_backup, backup)
+        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值")
+    # 本次更新的字段触发 error 级校验（如清空 LLM_API_KEY）：同样回滚，
+    # 避免非法配置持久化后运行期服务静默失效、磁盘与内存状态不一致
+    if _has_error_on_updated_fields(issues, cleaned):
+        err_summary = _error_summary(issues, cleaned)
+        logger.error(f"本次修改触发配置错误校验，回滚 settings.json: {err_summary}")
+        # 恢复文件 + 重新热重载内存：仅还原磁盘会让运行配置停留在非法值
+        await asyncio.to_thread(restore_settings_backup, backup)
+        raise HTTPException(
+            status_code=400,
+            detail=f"配置校验失败，已回滚本次修改: {err_summary}",
+        )
+    restart_needed = _restart_needed_after_reload(cleaned)
+    warnings = [issue.message for issue in issues]
+    if restart_needed:
+        warnings.append(f"以下字段需要重启进程才能生效: {', '.join(restart_needed)}")
     return {
         "message": "配置已更新并热重载",
-        "warnings": [issue.message for issue in issues]
+        "warnings": warnings,
+        "restart_needed": restart_needed,
     }
 
 
@@ -150,20 +223,51 @@ async def update_apikeys(
 
     cleaned = {}
     for key, value in updates.items():
-        cleaned[key] = _convert_value_type(key, value)
+        try:
+            cleaned[key] = _convert_value_type(key, value, strict=True)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确")
+
+    backup = None
+    if SETTINGS_JSON_PATH.exists():
+        try:
+            backup = SETTINGS_JSON_PATH.read_text(encoding="utf-8")
+        except Exception:
+            backup = None
 
     try:
-        write_json_settings(cleaned, field_whitelist=WRITE_ONLY_FIELDS)
+        # 同步文件写入 + 全量热重载移入线程池，避免阻塞事件循环
+        await asyncio.to_thread(
+            write_json_settings, cleaned, field_whitelist=WRITE_ONLY_FIELDS
+        )
     except Exception as e:
         logger.error(f"写入 API Key 到 settings.json 失败: {e}")
         raise HTTPException(status_code=500, detail="API Key 保存失败")
     try:
-        issues = reload_settings()
+        issues = await asyncio.to_thread(reload_settings)
     except Exception as e:
-        logger.error(f"热重载失败: {e}")
-        raise HTTPException(status_code=500, detail="API Key 已保存但热重载失败，请检查日志")
+        logger.error(f"热重载失败: {e}，回滚 settings.json")
+        # 恢复文件 + 同步重载内存（异常分支下 _current_settings 仍为旧值，重载安全）
+        await asyncio.to_thread(restore_settings_backup, backup)
+        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值")
+    # 本次更新的字段触发 error 级校验（如清空 LLM_API_KEY）：同样回滚，
+    # 避免非法配置持久化后运行期服务静默失效、磁盘与内存状态不一致
+    if _has_error_on_updated_fields(issues, cleaned):
+        err_summary = _error_summary(issues, cleaned)
+        logger.error(f"本次修改触发配置错误校验，回滚 settings.json: {err_summary}")
+        # 恢复文件 + 重新热重载内存：仅还原磁盘会让运行配置停留在非法值
+        await asyncio.to_thread(restore_settings_backup, backup)
+        raise HTTPException(
+            status_code=400,
+            detail=f"配置校验失败，已回滚本次修改: {err_summary}",
+        )
+    restart_needed = _restart_needed_after_reload(cleaned)
+    warnings = [issue.message for issue in issues]
+    if restart_needed:
+        warnings.append(f"以下字段需要重启进程才能生效: {', '.join(restart_needed)}")
     return {
         "message": "API Key 已更新并热重载",
         "updated_fields": list(cleaned.keys()),
-        "warnings": [issue.message for issue in issues]
+        "warnings": warnings,
+        "restart_needed": restart_needed,
     }

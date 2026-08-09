@@ -292,5 +292,6 @@ class WebUIConfig(ConfigViewBase):
         "webui_secret_key", "webui_token_expire_hours",
         "webui_password", "webui_max_login_attempts",
         "webui_cors_origins", "webui_enabled", "webui_mount_path",
-        "webui_enable_docs", "meme_storage_path",
+        "webui_enable_docs", "webui_app_version_check", "webui_trust_proxy_headers",
+        "webui_app_download_url", "meme_storage_path",
     ]

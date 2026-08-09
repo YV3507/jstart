@@ -6,6 +6,7 @@
 import json
 import os
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,9 +31,21 @@ from utils.infra.logger import logger
 # -------------------- JSON 存储路径（统一在 config 目录） --------------------
 SETTINGS_JSON_PATH = Path(__file__).parent / "settings.json"
 
+# 热重载/环境变量注入互斥锁：reload_settings 会临时改写进程级 os.environ，
+# 且内部执行 importlib.reload(default_config)，必须串行化避免并发污染。
+_reload_lock = threading.Lock()
 
-def _convert_value_type(key: str, value: Any) -> Any:
-    """根据字段名将值转换为预期的类型（INT/FLOAT 集合由注解类型自动派生）"""
+
+def _convert_value_type(key: str, value: Any, *, strict: bool = False) -> Any:
+    """根据字段名将值转换为预期的类型（INT/FLOAT 集合由注解类型自动派生）
+
+    Args:
+        key: 字段名
+        value: 待转换值
+        strict: 为 True 时 int/float 转换失败抛出 ValueError（供 WebUI 写入前校验，
+            避免坏值落盘导致下次启动 Settings() 构造失败）；
+            为 False 时失败返回原值（读取既有 settings.json 时的宽松转换）。
+    """
     if key in NUMERIC_LIST_FIELDS:
         if isinstance(value, list):
             return [int(v) for v in value if v is not None]
@@ -45,11 +58,15 @@ def _convert_value_type(key: str, value: Any) -> Any:
         try:
             return int(value)
         except (ValueError, TypeError):
+            if strict:
+                raise
             return value
     if key in float_fields:
         try:
             return float(value)
         except (ValueError, TypeError):
+            if strict:
+                raise
             return value
     return value
 
@@ -72,7 +89,11 @@ def _load_json_overrides() -> dict[str, Any]:
 
 
 def write_json_settings(updates: dict[str, Any], field_whitelist: set | None = None) -> None:
-    """将 WebUI 修改的配置写入 config/settings.json（只保留白名单字段且转换类型）"""
+    """将 WebUI 修改的配置写入 config/settings.json（只保留白名单字段且转换类型）
+
+    读-改-写整体持有 _reload_lock：与 reload_settings 串行化，防止并发
+    写入基于旧快照合并导致丢更新，也避免写入与热重载交错读取半成品文件。
+    """
     if field_whitelist is None:
         field_whitelist = WRITABLE_FIELDS
     filtered = {}
@@ -82,23 +103,49 @@ def write_json_settings(updates: dict[str, Any], field_whitelist: set | None = N
     if not filtered:
         return
 
-    current = {}
-    if SETTINGS_JSON_PATH.exists():
-        try:
-            with open(SETTINGS_JSON_PATH, encoding="utf-8") as f:
-                current = json.load(f)
-        except Exception:
-            logger.warning("settings.json 损坏，将被覆盖")
+    with _reload_lock:
+        current = {}
+        if SETTINGS_JSON_PATH.exists():
+            try:
+                with open(SETTINGS_JSON_PATH, encoding="utf-8") as f:
+                    current = json.load(f)
+            except Exception:
+                logger.warning("settings.json 损坏，将被覆盖")
 
-    current.update(filtered)
-    SETTINGS_JSON_PATH.parent.mkdir(parents=True, exist_ok=True)
+        current.update(filtered)
+        SETTINGS_JSON_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    tmp_path = SETTINGS_JSON_PATH.with_suffix(".tmp")
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(current, f, indent=2, ensure_ascii=False)
-    # 使用 os.replace 原子覆盖：Windows 上 Path.rename 目标已存在时会抛 FileExistsError
-    os.replace(tmp_path, SETTINGS_JSON_PATH)
-    logger.info(f"已写入 settings.json，更新字段: {list(filtered.keys())}")
+        tmp_path = SETTINGS_JSON_PATH.with_suffix(".tmp")
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(current, f, indent=2, ensure_ascii=False)
+        # 使用 os.replace 原子覆盖：Windows 上 Path.rename 目标已存在时会抛 FileExistsError
+        os.replace(tmp_path, SETTINGS_JSON_PATH)
+        logger.info(f"已写入 settings.json，更新字段: {list(filtered.keys())}")
+
+
+def restore_settings_backup(backup: str | None) -> None:
+    """将 settings.json 回滚到备份内容，并同步重载内存配置。
+
+    供 WebUI 保存配置失败/校验失败回滚时调用：磁盘与内存必须一致，
+    否则仅恢复文件而内存仍持有非法值，运行期服务会继续用坏配置直到重启。
+
+    Args:
+        backup: 之前的 settings.json 原文；None 表示此前文件不存在，回滚为删除文件。
+    """
+    with _reload_lock:
+        if backup is None:
+            SETTINGS_JSON_PATH.unlink(missing_ok=True)
+        else:
+            tmp_path = SETTINGS_JSON_PATH.with_suffix(".tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(backup)
+            os.replace(tmp_path, SETTINGS_JSON_PATH)
+    # 内存同步：重新加载（锁外调用，避免与上面的写互斥造成死锁）
+    try:
+        reload_settings()
+        logger.info("settings.json 已回滚，内存配置已同步重载")
+    except Exception as e:
+        logger.error(f"回滚后重载配置失败，内存与磁盘可能不一致: {e}")
 
 
 def _make_lazy_config_value(name: str):
@@ -549,18 +596,21 @@ def validate_current_config():
 
 def reload_settings() -> list[ConfigIssue]:
     global _current_settings
-    import importlib
-    old_settings = _current_settings
-    importlib.reload(default_config)
-    _current_settings = _create_settings()
-    logger.success("配置已从文件重新加载（含 settings.json）")
-    if old_settings is not None:
-        diff = get_config_diff_summary(old_settings, _current_settings)
-        if diff["changed"]:
-            logger.success(f"共 {len(diff['changed'])} 项配置发生变更")
-            logger.success(f"✅ 已热重载: {', '.join(diff['hot_reloaded']) if diff['hot_reloaded'] else '无'}")
-            if diff["restart_needed"]:
-                logger.warning(f"⚠️ 需要重启才能生效的字段: {', '.join(diff['restart_needed'])}")
+    # 互斥：reload 会临时改写 os.environ + importlib.reload(default_config)，
+    # 与 WebUI 线程池重载 / 事件循环内 auto_blacklist 等同步调用串行化
+    with _reload_lock:
+        import importlib
+        old_settings = _current_settings
+        importlib.reload(default_config)
+        _current_settings = _create_settings()
+        logger.success("配置已从文件重新加载（含 settings.json）")
+        if old_settings is not None:
+            diff = get_config_diff_summary(old_settings, _current_settings)
+            if diff["changed"]:
+                logger.success(f"共 {len(diff['changed'])} 项配置发生变更")
+                logger.success(f"✅ 已热重载: {', '.join(diff['hot_reloaded']) if diff['hot_reloaded'] else '无'}")
+                if diff["restart_needed"]:
+                    logger.warning(f"⚠️ 需要重启才能生效的字段: {', '.join(diff['restart_needed'])}")
     return validate_current_config()
 
 class _ConfigProxy:

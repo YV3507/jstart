@@ -68,6 +68,11 @@ const WeChatManage: React.FC = () => {
     qrPollRef.current = setInterval(async () => {
       try {
         const resp = await getWeChatQrcode();
+        if (resp.logged_in) {
+          // 已登录：无需继续扫码轮询，立即停止
+          stopQrPoll();
+          return;
+        }
         if (resp.qr_available && resp.qr_url && resp.qr_url.trim()) {
           setQrcodeUrl(resp.qr_url.trim());
           stopQrPoll();
@@ -98,8 +103,11 @@ const WeChatManage: React.FC = () => {
   useEffect(() => {
     if (status && !status.logged_in) {
       startQrPoll();
+    } else {
+      // 已登录（或登录状态未知）：停止二维码轮询，避免登录成功后无限空转
+      stopQrPoll();
     }
-  }, [status, startQrPoll]);
+  }, [status, startQrPoll, stopQrPoll]);
 
   const runAction = async (action: string, fn: () => Promise<any>, thenStartQr = false) => {
     setActionLoading(action);
@@ -107,7 +115,8 @@ const WeChatManage: React.FC = () => {
       const res = await fn();
       Toast.show({ icon: 'success', content: res.message });
       await fetchStatus();
-      if (thenStartQr) startQrPoll();
+      // 仅未登录时才启动扫码轮询（重连/重登成功恢复登录则无需轮询）
+      if (thenStartQr && !res.logged_in) startQrPoll();
     } catch (err: any) {
       Toast.show({ icon: 'fail', content: err.response?.data?.detail || '操作失败' });
     } finally {
@@ -231,7 +240,7 @@ const WeChatManage: React.FC = () => {
             color="danger"
             fill="outline"
             loading={actionLoading === 'disconnect'}
-            disabled={!status.logged_in}
+            disabled={!status.logged_in || actionLoading !== null}
             onClick={() => runAction('disconnect', disconnectWeChat)}
           >
             断开连接
@@ -241,6 +250,7 @@ const WeChatManage: React.FC = () => {
             size="small"
             color="primary"
             loading={actionLoading === 'reconnect'}
+            disabled={actionLoading !== null}
             onClick={() => runAction('reconnect', reconnectWeChat, true)}
           >
             重新连接
@@ -250,6 +260,7 @@ const WeChatManage: React.FC = () => {
             size="small"
             color="danger"
             loading={actionLoading === 'relogin'}
+            disabled={actionLoading !== null}
             onClick={() => runAction('relogin', reloginWeChat, true)}
           >
             强制重新登录

@@ -16,7 +16,11 @@ const baseURL = import.meta.env.PROD
   ? '/webui/api'               // 生产环境 Nginx 代理
   : '/api';                    // 开发环境 Vite 代理
 
-const request = axios.create({ baseURL });
+const request = axios.create({
+  baseURL,
+  // 全局超时兜底：后端挂起时避免 loading 永不结束（测试类接口后端另有自己的超时）
+  timeout: 15000,
+});
 
 // 请求拦截器：自动注入 Token
 request.interceptors.request.use(config => {
@@ -37,10 +41,20 @@ request.interceptors.response.use(
     const status = error.response?.status;
 
     if (status === 401) {
-      // Token 过期/无效 → 清除登录态并重定向
-      localStorage.removeItem('token');
-      message.error('登录已过期，请重新登录');
-      setTimeout(() => { window.location.href = '/login'; }, 800);
+      const url: string = error.config?.url || '';
+      // 登录接口的 401 是业务失败（密码错误/账号无效/锁定），由调用方处理，
+      // 不触发"登录过期"全局提示与跳转
+      if (!url.includes('/auth/login')) {
+        // Token 过期/无效 → 清除登录态并重定向
+        localStorage.removeItem('token');
+        message.error('登录已过期，请重新登录');
+        // 延迟跳转前再次确认：若用户在窗口期内已重新登录，则不再强制跳转
+        setTimeout(() => {
+          if (!localStorage.getItem('token')) {
+            window.location.href = '/login';
+          }
+        }, 800);
+      }
     } else if (status === 429) {
       // 后端全局限流触发
       message.warning('请求过于频繁，请稍后重试');

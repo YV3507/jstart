@@ -84,7 +84,13 @@ class FileMaintenanceMixin:
                         conv_id = record.get("conversation_id", "")
                         ts = record.get("timestamp", 0)
                         role = record.get("role", "user")
-                        doc_id = make_doc_id(conv_id, ts, role)
+                        try:
+                            doc_id = make_doc_id(conv_id, ts, role)
+                        except (TypeError, ValueError):
+                            # 脏数据（如 timestamp 为非数字）：跳过该行继续对账，
+                            # 避免单条坏数据抛异常中断整个循环（外层会 sleep 300s 重试）
+                            logger.warning(f"对账: 跳过损坏记录行（doc_id 构造失败）: {jsonl_path.name}")
+                            continue
 
                         conn = await self._get_conn()
                         cursor = await conn.execute(

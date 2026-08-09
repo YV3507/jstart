@@ -30,6 +30,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from cachetools import TTLCache
 from base.bot_protocol import BotSelf, ForwardNode
 from base.events import MessageEvent
 from base.message import MessageId, OutgoingMessage
@@ -91,6 +92,11 @@ class WeChatBotAdapter:
         # ── 心跳保活 ────────────────────────────────────────────────
         self._heartbeat_task: asyncio.Task | None = None
 
+        # ── 启动互斥 ────────────────────────────────────────────────
+        # 串行化 start()：同一时刻至多一个启动/长轮询生命周期在运行，
+        # 防止并发 start() 覆盖 _bot / _heartbeat_task 引用导致旧任务泄漏
+        self._start_lock: asyncio.Lock = asyncio.Lock()
+
         # ── 限流器（滑动窗口，独立于主项目限流） ─────────────────────
         self._rate_limiter = SlidingWindowRateLimiter(cfg.wechat_rate_limit)
 
@@ -109,6 +115,14 @@ class WeChatBotAdapter:
         self._callback_last_error: str | None = None
         self._whitelist_blocked: int = 0
         self._ratelimit_blocked: int = 0
+        self._dedup_skipped: int = 0
+
+        # ── 入站消息去重 ─────────────────────────────────────────
+        # 微信 SDK 在会话过期重登后会重置 get_updates cursor，导致历史消息
+        # 被重新投递；而微信消息 ID 是伪造的自增序列，主管线按 message_id
+        # 的去重完全失效。此处以 (user_id, create_time_ms, text) 为键做
+        # 短窗口去重（同一消息重复投递时三个字段完全一致）。
+        self._msg_dedup_cache: TTLCache = TTLCache(maxsize=5000, ttl=300)
 
         # ── 注入表情包标签解析器 ────────────────────────────────────
         # 让 message.onebot_message_to_text() 在将图片段降级为文本时，
@@ -134,6 +148,15 @@ class WeChatBotAdapter:
           - WebUI 可通过 /relogin 清除凭证触发重新扫码
           - 此方法不会返回直到 SDK 停止或发生不可恢复错误
         """
+        # 互斥启动：串行化 start()（同一时刻至多一个启动/长轮询生命周期在运行）。
+        # 若前一个 start() 仍在运行（/reconnect、/relogin 会先 ensure_stopped 停掉
+        # SDK，旧任务即将退出），此处等待其退出后再启动，避免 _bot / _heartbeat_task
+        # 引用互相覆盖导致旧后台任务永久泄漏。
+        async with self._start_lock:
+            await self._start_locked()
+
+    async def _start_locked(self) -> None:
+        """执行实际启动流程（须已持有 _start_lock）。"""
         from wechatbot import WeChatBot
 
         self._latest_qr_url = None
@@ -360,17 +383,37 @@ class WeChatBotAdapter:
 
     # ────────────────────────── 消息接收 ──────────────────────────
 
+    @staticmethod
+    def _dedup_key(msg) -> str | None:
+        """计算微信消息的去重键，无法唯一定位时返回 None（不参与去重）。
+
+        微信 SDK 的 IncomingMessage 没有真实消息 ID，但 raw 中携带
+        create_time_ms（毫秒级服务器时间戳）。同一用户在同一毫秒发出的
+        同一条消息（含重连后的重复投递）三个字段必然一致，可作为去重键。
+        """
+        try:
+            raw = getattr(msg, "raw", None) or {}
+            ts = raw.get("create_time_ms")
+            if ts is None:
+                return None
+            user_id = getattr(msg, "user_id", "")
+            text = getattr(msg, "text", "") or ""
+            return f"{user_id}:{ts}:{text}"
+        except Exception:
+            return None
+
     async def _handle_incoming_message(self, msg) -> None:
         """
         处理 WeChatBot SDK 收到的微信消息。
 
         流程：
-          1. 白名单检查
-          2. 限流检查
-          3. 更新活跃时间（心跳用）
-          4. 分配/获取伪 QQ 号
-          5. 转换为 base.events.MessageEvent
-          6. 调用 on_message_callback 注入主管线
+          1. 消息去重（会话过期重登后 SDK 会重置 cursor，导致重复投递）
+          2. 白名单检查
+          3. 限流检查
+          4. 更新活跃时间（心跳用）
+          5. 分配/获取伪 QQ 号
+          6. 转换为 base.events.MessageEvent
+          7. 调用 on_message_callback 注入主管线
 
         Args:
             msg: WeChatBot SDK IncomingMessage 对象
@@ -378,6 +421,15 @@ class WeChatBotAdapter:
         wx_user_id = getattr(msg, "user_id", None)
         if not wx_user_id:
             return
+
+        # ── 消息去重 ────────────────────────────────────────────
+        dedup_key = self._dedup_key(msg)
+        if dedup_key is not None:
+            if dedup_key in self._msg_dedup_cache:
+                self._dedup_skipped += 1
+                logger.debug(f"WeChat | 跳过重复消息: {dedup_key}")
+                return
+            self._msg_dedup_cache[dedup_key] = True
 
         self._message_count += 1
         self._last_message_time = __import__("time").time()
@@ -596,6 +648,7 @@ class WeChatBotAdapter:
             "callback_last_error": self._callback_last_error,
             "whitelist_blocked": self._whitelist_blocked,
             "ratelimit_blocked": self._ratelimit_blocked,
+            "dedup_skipped": self._dedup_skipped,
             "known_users": [
                 {"wx_user_id": uid, "fake_qq": fqq}
                 for uid, fqq in _user_to_fake_qq.items()

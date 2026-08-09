@@ -27,6 +27,7 @@
   - 表情包解析：utils/text/meme_utils.py（五级回退链解析）
 """
 
+import asyncio
 import random
 from pathlib import Path
 
@@ -205,9 +206,12 @@ class MemeService:
         import uuid as _uuid
         temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}_{_uuid.uuid4().hex}.jpg"
         try:
-            temp_path.write_bytes(img_data)  # 直接写入二进制数据
+            # 写盘 + 读盘哈希放入线程池，避免事件循环内同步 IO 阻塞消息热路径
+            def _write_and_hash() -> str | None:
+                temp_path.write_bytes(img_data)  # 直接写入二进制数据
+                return calculate_file_hash(temp_path)
 
-            file_hash = calculate_file_hash(temp_path)
+            file_hash = await asyncio.to_thread(_write_and_hash)
             if not file_hash:
                 return -1
 

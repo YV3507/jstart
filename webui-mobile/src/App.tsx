@@ -21,8 +21,12 @@ import MemoryManage from './pages/MemoryManage';
 import WeChatManage from './pages/WeChatManage';
 import ExpressionManage from './pages/ExpressionManage';
 import ConnectionTest from './pages/ConnectionTest';
+import { useBackButton } from './hooks/useBackButton';
 
 const App: React.FC = () => {
+  // Android 硬件返回键：登录页退栈/退出 App
+  useBackButton(true);
+
   return (
     <BrowserRouter>
       <Routes>

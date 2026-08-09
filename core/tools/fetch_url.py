@@ -9,7 +9,10 @@ URL 获取与内容提取工具。
 """
 
 import asyncio
-from typing import TYPE_CHECKING
+import ipaddress
+import socket
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
@@ -38,6 +41,75 @@ try:
 except ImportError:
     HAS_CLOUDSCRAPER = False
     logger.info("[FetchUrlTool] cloudscraper 未安装，将跳过 cloudscraper 降级")
+
+# ── SSRF 防护 ──────────────────────────────────────────────
+
+# 重定向最大跟随跳数：手动逐跳校验，防止 302 → 内网地址绕过 SSRF
+_MAX_REDIRECTS = 5
+
+
+def _is_restricted_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """内网/回环/链路本地（含云元数据 169.254.169.254）/保留/组播/未指定地址均不可访问。"""
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_multicast
+        or addr.is_unspecified
+    )
+
+
+def _resolve_redirect(location: str | None, current_url: str) -> str | None:
+    """将 Location 头解析为绝对 URL；缺失/非 http(s) scheme 时返回 None（停止跟随）。"""
+    from urllib.parse import urljoin
+
+    if not location:
+        return None
+    resolved = urljoin(current_url, location.strip())
+    if resolved.lower().startswith(("http://", "https://")):
+        return resolved
+    return None
+
+
+class _SSRFBlockedError(Exception):
+    """SSRF 防护拦截：目标（含重定向后）解析到内网/保留地址。"""
+
+
+def _assert_public_url(url: str) -> str | None:
+    """SSRF 防护：校验 URL 目标必须解析到公网地址。
+
+    返回 None 表示允许访问；否则返回错误描述文本。
+    域名解析后检查所有结果，任一命中内网/保留段即拒绝，
+    防止 prompt injection 诱导 Agent 访问内网服务/云元数据接口。
+    """
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        if not host:
+            return "URL 缺少有效的主机名。"
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(host, None)
+            except OSError:
+                return f"无法解析主机名: {host}"
+            for info in infos:
+                try:
+                    ip = ipaddress.ip_address(info[4][0])
+                except ValueError:
+                    continue
+                if _is_restricted_ip(ip):
+                    return f"目标 {host} 解析到内网/保留地址（{info[4][0]}），已拒绝访问"
+            return None
+        else:
+            if _is_restricted_ip(addr):
+                return f"目标地址 {host} 为内网/保留地址，已拒绝访问"
+            return None
+    except Exception as e:
+        return f"URL 安全校验失败: {e}"
+
 
 # ── 浏览器级请求头 ────────────────────────────────────────
 _BROWSER_HEADERS = {
@@ -227,6 +299,35 @@ class FetchUrlTool(BaseTool):
         except Exception:
             return None
 
+    async def _curl_get_with_redirects(self, s, url: str, headers: dict,
+                                       timeout: float, **kw) -> Any:
+        """curl_cffi GET：逐跳 SSRF 校验 + 手动跟随重定向（最多 _MAX_REDIRECTS 跳）。
+
+        关闭自动跟随（allow_redirects=False），每一跳都重新解析目标地址，
+        防止公网 URL 302 重定向到内网/云元数据地址绕过顶层 SSRF 校验。
+        """
+        current = url
+        resp = None
+        for _ in range(_MAX_REDIRECTS + 1):
+            block_reason = await asyncio.to_thread(_assert_public_url, current)
+            if block_reason:
+                raise _SSRFBlockedError(block_reason)
+            resp = await s.get(
+                current, headers=headers, timeout=timeout,
+                allow_redirects=False, **kw,
+            )
+            if 300 <= resp.status_code < 400:
+                location = resp.headers.get("Location") or resp.headers.get("location")
+                next_url = _resolve_redirect(location, current)
+                if not next_url:
+                    return resp
+                current = next_url
+                continue
+            return resp
+        # 重定向次数超限：返回最后一条 3xx 响应（不再继续请求）
+        assert resp is not None  # 循环至少执行一次且每轮都绑定 resp
+        return resp
+
     async def _fetch_via_curl(self, url: str, headers: dict,
                               proxy: str | None = None) -> bytes | None:
         """使用 curl_cffi 获取页面原始字节（模拟 TLS 指纹）。
@@ -257,12 +358,13 @@ class FetchUrlTool(BaseTool):
                     s = CurlSession(impersonate=imp)  # type: ignore[arg-type]
                 async with s:
                     # 预热：用相同 session 先请求根域名（获取 Cloudflare cookies）
-                    # 超时短，失败不关键
+                    # 超时短，失败不关键；不跟随重定向，避免预热请求落到校验外地址
                     if root_url and root_url.rstrip("/") != url.rstrip("/"):
                         try:
                             warm_resp = await s.get(
                                 root_url, headers=curl_headers,
                                 timeout=_CURL_WARMUP_TIMEOUT,
+                                allow_redirects=False,
                             )
                             if warm_resp.ok:
                                 logger.info(
@@ -272,10 +374,9 @@ class FetchUrlTool(BaseTool):
                         except Exception:
                             pass
 
-                    # 目标请求 — 获取原始字节用于编码检测
-                    resp = await s.get(
-                        url, headers=curl_headers,
-                        timeout=self._DEFAULT_TIMEOUT,
+                    # 目标请求 — 获取原始字节用于编码检测（逐跳 SSRF 校验 + 手动跟随重定向）
+                    resp = await self._curl_get_with_redirects(
+                        s, url, curl_headers, self._DEFAULT_TIMEOUT
                     )
                     if resp.ok:
                         logger.info(
@@ -306,9 +407,8 @@ class FetchUrlTool(BaseTool):
                     impersonate=_CURL_IMPERSONATE_FALLBACKS[0],  # type: ignore[arg-type]
                 )
             async with s:
-                resp = await s.get(
-                    url, headers=curl_headers,
-                    timeout=self._DEFAULT_TIMEOUT,
+                resp = await self._curl_get_with_redirects(
+                    s, url, curl_headers, self._DEFAULT_TIMEOUT,
                     http_version=CurlHttpVersion.V1_1,
                 )
                 if resp.ok:
@@ -340,20 +440,36 @@ class FetchUrlTool(BaseTool):
             scraper = cloudscraper.create_scraper()
             try:
                 loop = asyncio.get_running_loop()
-                resp = await loop.run_in_executor(
-                    None,
-                    lambda: scraper.get(
-                        url,
-                        timeout=self._DEFAULT_TIMEOUT,
-                        headers={
-                            "User-Agent": _BROWSER_HEADERS["User-Agent"],
-                            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                        },
-                    ),
-                )
+                current = url
+                resp = None
+                # 逐跳 SSRF 校验 + 手动跟随重定向（关闭自动跟随）
+                for _ in range(_MAX_REDIRECTS + 1):
+                    block_reason = await asyncio.to_thread(_assert_public_url, current)
+                    if block_reason:
+                        raise _SSRFBlockedError(block_reason)
+                    resp = await loop.run_in_executor(
+                        None,
+                        lambda: scraper.get(
+                            current,
+                            timeout=self._DEFAULT_TIMEOUT,
+                            headers={
+                                "User-Agent": _BROWSER_HEADERS["User-Agent"],
+                                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                            },
+                            allow_redirects=False,
+                        ),
+                    )
+                    if 300 <= resp.status_code < 400:
+                        next_url = _resolve_redirect(resp.headers.get("location"), current)
+                        if not next_url:
+                            break
+                        current = next_url
+                        continue
+                    break
             finally:
                 # 关闭 scraper 连接池，避免每次降级调用泄漏 socket/文件描述符
                 scraper.close()
+            assert resp is not None  # 循环至少执行一次且每轮都绑定 resp
             if resp.status_code == 200:
                 logger.info(f"[FetchUrlTool] cloudscraper 成功: {url}")
                 return resp.content
@@ -368,45 +484,51 @@ class FetchUrlTool(BaseTool):
     # ── httpx 实现（降级路径） ────────────────────────────────
 
     async def _fetch_via_httpx(self, url: str, headers: dict) -> bytes:
-        """使用 httpx 获取页面原始字节（含 403 自动重试）"""
-        import httpx
-
+        """使用 httpx 获取页面原始字节（含 403 自动重试 + 逐跳 SSRF 校验）"""
         for attempt in range(1 + self._MAX_RETRIES):
-            try:
+            current_url = url
+            resp = None
+            # 关闭自动跟随，手动循环跟随重定向并逐跳校验（防 302 → 内网绕过）
+            for _ in range(_MAX_REDIRECTS + 1):
+                block_reason = await asyncio.to_thread(_assert_public_url, current_url)
+                if block_reason:
+                    raise _SSRFBlockedError(block_reason)
                 async with build_async_client(
-                    follow_redirects=True,
                     timeout=self._DEFAULT_TIMEOUT,
                     headers=headers,
                 ) as client:
-                    resp = await client.get(url)
+                    resp = await client.get(current_url)
+                if 300 <= resp.status_code < 400:
+                    next_url = _resolve_redirect(
+                        resp.headers.get("location"), current_url
+                    )
+                    if not next_url:
+                        break
+                    current_url = next_url
+                    continue
+                break
 
-                if resp.is_success:
-                    return resp.content  # 原始字节
+            assert resp is not None  # 内层循环至少执行一次且每轮都绑定 resp
+            if resp.is_success:
+                return resp.content  # 原始字节
 
-                # 403 — 换 User-Agent 重试
-                if resp.status_code == 403:
-                    if attempt < self._MAX_RETRIES:
-                        ua = _FALLBACK_USER_AGENTS[attempt]
-                        headers = self._build_headers(user_agent=ua)
-                        headers["Referer"] = self._get_referer(url)
-                        logger.info(
-                            f"[FetchUrlTool] httpx 403，第 {attempt+1} 次重试 "
-                            f"（UA #{attempt+1}）: {url}"
-                        )
-                        await asyncio.sleep(0.5)
-                        continue
-                    # 最后一次尝试仍是 403 — 退出循环，抛 CloudflareBlockError
-                    break
+            # 403 — 换 User-Agent 重试
+            if resp.status_code == 403:
+                if attempt < self._MAX_RETRIES:
+                    ua = _FALLBACK_USER_AGENTS[attempt]
+                    headers = self._build_headers(user_agent=ua)
+                    headers["Referer"] = self._get_referer(url)
+                    logger.info(
+                        f"[FetchUrlTool] httpx 403，第 {attempt+1} 次重试 "
+                        f"（UA #{attempt+1}）: {url}"
+                    )
+                    await asyncio.sleep(0.5)
+                    continue
+                # 最后一次尝试仍是 403 — 退出循环，抛 CloudflareBlockError
+                break
 
-                # 其它 HTTP 错误
-                resp.raise_for_status()
-
-            except httpx.TimeoutException:
-                raise
-            except httpx.HTTPStatusError:
-                raise
-            except httpx.RequestError:
-                raise
+            # 其它 HTTP 错误
+            resp.raise_for_status()
 
         raise _CloudflareBlockError(url)
 
@@ -434,7 +556,19 @@ class FetchUrlTool(BaseTool):
         if not url.lower().startswith(self._ALLOWED_SCHEMES):
             return "错误：仅支持 http:// 和 https:// 协议的 URL。"
 
-        max_chars = max(self._MAX_CHARS_MIN, min(self._MAX_CHARS_MAX, int(max_chars)))
+        # SSRF 防护：目标必须解析到公网地址（防止访问内网/云元数据接口）
+        # getaddrinfo 为同步阻塞调用，放入线程池避免卡住事件循环
+        block_reason = await asyncio.to_thread(_assert_public_url, url)
+        if block_reason:
+            logger.warning(f"[FetchUrlTool] SSRF 防护拦截: {url} → {block_reason}")
+            return f"错误：{block_reason}"
+
+        try:
+            max_chars = int(max_chars)
+        except (TypeError, ValueError):
+            # LLM 可能传入非法非数字 max_chars，容错回退默认值，避免工具直接抛错
+            max_chars = self._DEFAULT_MAX_CHARS
+        max_chars = max(self._MAX_CHARS_MIN, min(self._MAX_CHARS_MAX, max_chars))
         headers = self._build_headers()
         headers["Referer"] = self._get_referer(url)
 
@@ -448,7 +582,11 @@ class FetchUrlTool(BaseTool):
             proxy = _get_curl_proxy()
             if proxy:
                 logger.info(f"[FetchUrlTool] 使用代理: {proxy}")
-            raw_bytes = await self._fetch_via_curl(url, headers, proxy=proxy)
+            try:
+                raw_bytes = await self._fetch_via_curl(url, headers, proxy=proxy)
+            except _SSRFBlockedError as e:
+                logger.warning(f"[FetchUrlTool] SSRF 防护拦截（curl）: {url} → {e}")
+                return f"错误：{e}"
             if raw_bytes is None:
                 logger.warning(
                     f"[FetchUrlTool] curl_cffi 未返回结果，"
@@ -457,7 +595,11 @@ class FetchUrlTool(BaseTool):
 
         # 次降级路径：cloudscraper（JS 挑战绕过）
         if raw_bytes is None:
-            raw_bytes = await self._fetch_via_cloudscraper(url)
+            try:
+                raw_bytes = await self._fetch_via_cloudscraper(url)
+            except _SSRFBlockedError as e:
+                logger.warning(f"[FetchUrlTool] SSRF 防护拦截（cloudscraper）: {url} → {e}")
+                return f"错误：{e}"
             if raw_bytes:
                 method = "cloudscraper"
             else:
@@ -471,6 +613,9 @@ class FetchUrlTool(BaseTool):
             method = "httpx"
             try:
                 raw_bytes = await self._fetch_via_httpx(url, headers)
+            except _SSRFBlockedError as e:
+                logger.warning(f"[FetchUrlTool] SSRF 防护拦截（httpx）: {url} → {e}")
+                return f"错误：{e}"
             except _CloudflareBlockError:
                 logger.error(f"[FetchUrlTool] Cloudflare 拦截: {url}")
                 return (

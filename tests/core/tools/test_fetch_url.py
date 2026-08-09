@@ -347,8 +347,74 @@ class TestFetchUrlToolRetry(unittest.IsolatedAsyncioTestCase):
 
 
 # ═══════════════════════════════════════════════════════════
-# 请求头
+# SSRF 重定向防护
 # ═══════════════════════════════════════════════════════════
+
+@patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
+@patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
+class TestFetchUrlRedirectProtection(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    def test_resolve_redirect_rejects_non_http_scheme(self):
+        from core.tools.fetch_url import _resolve_redirect
+        # file:// scheme 跳变必须被拒绝
+        self.assertIsNone(_resolve_redirect("file:///etc/passwd", "https://a.com/x"))
+        # 相对/绝对 http URL 正常解析
+        self.assertEqual(
+            _resolve_redirect("/wiki/Test", "https://a.com/path"),
+            "https://a.com/wiki/Test",
+        )
+        self.assertEqual(
+            _resolve_redirect("https://b.com/x", "https://a.com/path"),
+            "https://b.com/x",
+        )
+        # 缺失 Location 返回 None
+        self.assertIsNone(_resolve_redirect(None, "https://a.com/x"))
+
+    @patch("httpx.AsyncClient")
+    async def test_redirect_to_internal_ip_blocked(self, mock_client_class):
+        """公网 URL 302 重定向到内网地址 → 逐跳校验拦截，不跟随"""
+        def fake_assert(url):
+            if "169.254" in url or "10.0.0" in url:
+                return "目标地址为内网/保留地址，已拒绝访问"
+            return None
+
+        mock_client = MagicMock()
+        # 第一跳返回 302 → Location 指向云元数据内网地址
+        resp302 = _mock_httpx_resp(302)
+        resp302.headers = {"location": "http://169.254.169.254/latest/meta-data/"}
+        mock_client.get = AsyncMock(return_value=resp302)
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        with patch("core.tools.fetch_url._assert_public_url", side_effect=fake_assert):
+            result = await self.tool.execute(url="http://example.com/redirect")
+        # 未跟随到内网；返回拦截提示
+        self.assertIn("内网/保留地址", result)
+        self.assertNotIn("latest/meta-data", result)
+
+    @patch("httpx.AsyncClient")
+    async def test_redirect_chain_to_public_followed(self, mock_client_class):
+        """公网 → 公网重定向正常跟随"""
+        mock_client = MagicMock()
+        resp302 = _mock_httpx_resp(302)
+        resp302.headers = {"location": "http://example.com/final"}
+        mock_client.get = AsyncMock(
+            side_effect=[resp302, _mock_httpx_resp(200, text="<html>Final</html>")]
+        )
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(url="http://example.com/start")
+        self.assertIn("Final", result)
+        self.assertEqual(mock_client.get.call_count, 2)
+
+
 
 class TestFetchUrlToolHeaders(unittest.TestCase):
     def setUp(self):

@@ -1,14 +1,14 @@
 # TODO
 
-## 一、重构与技术债清理（已完成 2026-08-01）
+> **维护说明**：已完成事项已从本文档移除（历史见 git 提交历史与 `docs/archive/`）。
+> 最近一轮已完成（2026-08-08）：
+> - 全盘 bug 修复（14 项，全量 pytest 1790 passed）
+> - NapCat P0-P3 借鉴落地：全局错误边界（双端）、路由懒加载分包（桌面主包 1.39MB → 282KB）、
+>   页面过渡动画、命令面板 Ctrl+K、useConfig 事务化配置（双端）、WS 调试面板
+>   （双端构建通过、`tests/webui` 73 passed）
+> - APK Phase 1 / 3 / 4②③ / 5①~④（详见 [docs/webui-mobile.md](webui-mobile.md) §4）
 
-> P0 基线提交（c81730b）+ P1 四项修复 + P2 ①~⑦ 重构 + 小项 1.5~1.10 清理
-> 已全部完成，收敛详情见 git 提交历史。以下保持现状、不纳入重构：
-> - `core/plugins/`（~500 行）不从 core 剥离——与 `agent_hook_mixin` 桥接层紧密耦合
-> - `core/tools/` 不从 core 剥离——`agent.py` 硬编码注册全部工具，工具即 Agent 编排面的一部分
-> - `agent` 三件套（agent.py + agent_compaction.py + agent_hook_mixin.py，~1,700 行）不顶层剥离——属于同一业务单元的职责拆分，可原地子包化 `core/services/agent/`
-
-## 二、Numen Proxy — Minecraft AI 代理入口
+## 一、Numen Proxy — Minecraft AI 代理入口（未实施）
 
 为 Minecraft Numen Mod 提供 OpenAI 兼容的 LLM 代理端点，Jstart 作为中间层完成**认证 → 限流 → 记忆注入 → 上游透传**。
 
@@ -129,6 +129,7 @@ Session 内有 seen_hashes: Dict[content_hash, timestamp]
 > **流式限制**：当请求 `stream=true`（Numen 默认行为）时，记忆注入必须在
 > SendingResponse 开始之前完成。注入发生在步骤 ③（见架构图），早于
 > 步骤 ④ 的流式转发判断。流开始后不能再修改 messages。
+```
 
 #### 去重粒度
 
@@ -172,14 +173,14 @@ Session 内有 seen_hashes: Dict[content_hash, timestamp]
 
 class MemoryInjector:
     """记忆注入器，管理 session 级去重。"""
-    
+
     _sessions: Dict[str, "_SessionState"] = {}  # session_id → state
     _lock = asyncio.Lock()
-    
+
     class _SessionState:
         seen_hashes: Dict[str, float]  # hash → timestamp
         last_access: float
-    
+
     async def inject(
         self,
         session_id: str,
@@ -189,13 +190,13 @@ class MemoryInjector:
     ) -> List[Dict]:
         """
         将相关记忆注入到 messages 中（去重后）。
-        
+
         Args:
             session_id: 会话标识（API Key hash / 客户端 IP）
             messages: 原始消息列表（会被修改）
             query: 搜索查询（从用户消息提取）
             top_k: 最大检索条数
-            
+
         Returns:
             修改后的 messages（原地修改 + 返回）
         """
@@ -356,9 +357,9 @@ Round 3  （LLM 调用 #3，携 Tool 结果）
 
 ---
 
-## 三、技术债待办（2026-08-05）
+## 二、技术债待办（2026-08-05）
 
-### 3.1 WECHAT_DEGRADE_MODE 门控实现
+### 2.1 WECHAT_DEGRADE_MODE 门控实现
 
 **现状**：`config/fields/wechat.py` 定义了 `WECHAT_DEGRADE_MODE`（`normal` / `text_only`）两种模式，
 但发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）**恒定执行降级**，
@@ -374,7 +375,7 @@ Round 3  （LLM 调用 #3，携 Tool 结果）
 **涉及文件**：`adapters/wechat/bot.py`、`adapters/wechat/degrade.py`、`config/fields/wechat.py`
 （完成后同步回写 quick-start.md §11.4 与 wechat.py docstring）。
 
-### 3.2 ruff 基线 lint 错误治理
+### 2.2 ruff 基线 lint 错误治理
 
 **现状**：HEAD 基线 `ruff check .` 存在约 1099 个错误（多为 E501 长中文 docstring、ANN 缺失类型标注等），
 CI 的 `Lint with ruff` 步骤实际处于失败状态。
@@ -387,39 +388,69 @@ CI 的 `Lint with ruff` 步骤实际处于失败状态。
 
 ---
 
-## 四、APK 移动端应用（webui-mobile，2026-08-05）
+## 三、APK 移动端应用 — 剩余工作（webui-mobile，2026-08-05）
 
 > **定位**：`webui-mobile/` 是 Jstart 的移动端管理前端，最终形态为 **Android APK**（非网站）。
 > 当前以 React Web 形式开发，经 Capacitor 壳打包为 APK 分发。桌面端 `webui-frontend/` 保持不变。
-> 详细文档见 `docs/webui-mobile.md`。
-
-### 4.1 已完成
-
-| 阶段 | 内容 | 状态 |
-|------|------|------|
-| Phase 1 App 化三件套 | ① `request.ts` 服务器地址运行时配置（localStorage，`saveServerUrl`）；② 登录页服务器地址输入；③ `WEBUI_CORS_ORIGINS` 默认放行 `https://localhost` / `capacitor://localhost`；④ AndroidManifest `usesCleartextTraffic="true"` | ✅ |
-| Phase 3 Capacitor 壳工程 | `cap init`（`com.jstart.mobile` / Jstart / webDir=dist）+ `cap add android`；debug APK 产出（4.27 MB）；后端 webui+config 94 测试全绿 | ✅ |
+> 详细文档见 [docs/webui-mobile.md](webui-mobile.md)。
+> **已完成**：Phase 1 App 化三件套、Phase 3 Capacitor 壳工程、Phase 4 ②版本同步 ③版本检查、
+> Phase 5 ①图标/启动屏 ②back 键 ③扫码配置（待真机验证）④首启引导（记录见 git 历史）。
 
 **环境备注（本机）**：Node 22.23.2（nvm，Capacitor CLI 要求 ≥22）；Gradle wrapper 已改腾讯云镜像
 （[gradle-wrapper.properties](../webui-mobile/android/gradle/wrapper/gradle-wrapper.properties)，
 国内 `services.gradle.org` SSL 证书校验失败）；Android SDK 位于 `D:\Android\Sdk`。
 
-### 4.2 关键决策
+### 关键决策
 
 - **技术路线**：Capacitor（零重写，现有 React 代码原样打包）。
 - **OTA 方案已废弃**：壳内远程加载服务器托管的前端资源会导致 Jstart 运行机器 OOM（低配服务器静态资源负担）→
   改为 **纯离线 APK**：前端资源构建期内联，运行时仅 API JSON 往返。
 - **分发对象**：其他 Jstart 使用者，用户自主配置服务器地址（app 内输入），需 release 签名与版本管理。
 - **与本体同步**：`/api/config/` 后端数据驱动已保证配置项同步；前端双端（frontend/mobile）的
-  fieldConfig/services/types 需收敛为单一代码源（见 4.3 Phase 2）。
+  fieldConfig/services/types 需收敛为单一代码源（见下方 Phase 2）。
 
-### 4.3 剩余工作
+### 剩余工作
 
 | 阶段 | 内容 | 优先级 |
 |------|------|--------|
-| Phase 4 分发就绪 | ① release keystore 签名（生成 keystore + `signingConfigs` + CI/脚本）；② APK 版本号与 Jstart 版本（`pyproject.toml` `0.1.0`）同步（脚本写入 `versionCode/versionName`）；③ 轻量版本检查接口（app 内检测新版本，一个 JSON 接口，不构成 OOM 风险）；④ 分发渠道（GitHub Releases / 直链，服务器零参与） | P0 |
+| Phase 4 分发就绪 | ① release keystore 签名（**暂缓**：生成 keystore + `signingConfigs` + CI/脚本，私钥不入库）；④ 分发渠道（GitHub Releases / 直链，发布时将直链填入 `WEBUI_APP_DOWNLOAD_URL`）——②版本同步、③版本检查接口已 ✅ | P0 |
 | Phase 2 共享层收敛 | 抽 `webui-shared`（services API 层 / types / fieldConfig 渲染逻辑 / request 拦截器）为单一代码源，双端引用；消除双端 40 个同路径文件（5364 LOC）分叉 | P1 |
-| Phase 5 打磨 | ① 应用图标 / 启动屏定制（当前 Capacitor 默认）；② back 键行为（`@capacitor/app`）；③ 扫码配置（桌面端出二维码 → app 扫码填地址，`qrcode.react` 已在依赖）；④ 首启引导复用 ConnectionTest 面板做连通性校验 | P2 |
+| Phase 5 打磨 | ①②④ 已 ✅；③ 扫码配置已实现（桌面端出码 + App 扫码填地址），**待真机验证摄像头**后收尾 | P2 |
 
-**涉及文件**：`webui-mobile/`（React + Vite + antd-mobile + Capacitor）、`config/fields/webui.py`、
-`webui/server.py`（版本检查接口）、`docs/webui-mobile.md`、`webui-mobile/README.md`。
+**涉及文件**：`webui-mobile/`（React + Vite + antd-mobile + Capacitor）、`webui/api/app_version.py`、
+`webui/server.py`（版本检查接口挂载）、`config/fields/webui.py` + `base/config_views/system_configs.py`
+（`WEBUI_APP_VERSION_CHECK`）、`.env.example`（`WEBUI_APP_DOWNLOAD_URL` / `WEBUI_APP_VERSION_CHECK`）、
+`webui-frontend/src/pages/Login`（二维码）、`scripts/generate_icons.ps1`、
+`docs/webui-mobile.md`、`webui-mobile/README.md`。
+
+---
+
+## 四、NapCat WebUI 借鉴 — P4 待办与决策记录（2026-08-08 调研）
+
+> **参考来源**：`NapNeko/NapCatQQ/packages/napcat-webui-frontend`（本项目 webui 的直接借鉴对象）。
+> **结论先行**：不迁移 HeroUI / Redux / Tailwind，仅借鉴"可独立抽取的组件 + 工程化模式"，
+> 全部与现有 Ant Design + 后端驱动配置（`/api/config/` sections/items）体系兼容。
+> **已完成**：P0 工程化三件套（错误边界 / 路由懒加载 / 过渡动画）、P1 命令面板（桌面端）、
+> P2 useConfig 事务化（双端）、P3 WS 调试面板（HTTP 面板已有）——详见 docs/webui-frontend.md。
+> 移动端 P1 命令面板列为二期未实施。
+
+### 4.1 P4 — 其他可借鉴（按需，暂不排期）
+
+| 要素 | 参考 | 说明 |
+|------|------|------|
+| 文件管理 / 配置备份 | [file_manager.tsx](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-webui-frontend/src/pages/dashboard/file_manager.tsx) + [file_manage/](https://github.com/NapNeko/NapCatQQ/tree/main/packages/napcat-webui-frontend/src/components/file_manage) + [file_icon.tsx](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-webui-frontend/src/components/file_icon.tsx) | 配置导出/导入、日志在线查看；需严格路径校验防目录穿越 |
+| 镜像源选择器 | [mirror_selector_modal.tsx](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-webui-frontend/src/components/mirror_selector_modal.tsx) | APK 分发 / 依赖下载 / LLM provider 切换场景 |
+| 字体子集化 | `scripts/fontmin.cjs` | 中文字体对 APK 体积优化显著 |
+| 构建优化 | `vite-plugin-image-optimizer` + `vite-plugin-compression` | APK / 前端资源体积 |
+| 富文本聊天输入 | [chat_input/](https://github.com/NapNeko/NapCatQQ/tree/main/packages/napcat-webui-frontend/src/components/chat_input)（Quill + 9 种插入组件 + 自定义 blot） | 仅当需要聊天消息管理界面时再考虑 |
+| 实时终端 / 日志流 | [xterm.tsx](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-webui-frontend/src/components/xterm.tsx) + [terminal.ts](https://github.com/NapNeko/NapCatQQ/blob/main/packages/napcat-webui-frontend/src/utils/terminal.ts) | [Logs/index.tsx](file:///d:/jstart/webui-frontend/src/pages/Logs/index.tsx) 可先上 xterm 只读模式 |
+
+### 4.2 明确不借鉴（决策记录）
+
+| 特性 | 排除原因 |
+|------|----------|
+| HeroUI 整套组件库 | 与 AntD 体系重复，迁移成本 > 收益 |
+| Redux Toolkit | 仅设置页做事务化钩子即可，不引入全局状态管理 |
+| QQ 扫码登录全流程 | NapCat 扫腾讯 QQ 码（机器人账号体系），本项目是"扫桌面端 WebUI 二维码"，仅参考其轮询状态机 / 二维码过期刷新 |
+| typebox / zod 双轨校验 | 本项目后端 pydantic 已承担运行时校验 |
+| @dnd-kit 拖拽排序 | 无强需求场景（表情包排序当前用普通列表即可） |

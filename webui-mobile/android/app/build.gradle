@@ -1,3 +1,25 @@
+// ── 版本同步 ──────────────────────────────────────────────────
+// 从 Jstart 根目录 pyproject.toml 读取版本号，保证 APK 与后端版本一致：
+//   versionName = pyproject 版本（如 0.1.0）
+//   versionCode = 数字编码（0.1.0 → 100，主×10000 + 次×100 + 修订）
+def _readJstartVersion() {
+    def file = new File(rootDir, '../../pyproject.toml')
+    if (!file.exists()) return '0.0.0'
+    def matcher = file.text =~ /version\s*=\s*"([^"]+)"/
+    return matcher.find() ? matcher.group(1) : '0.0.0'
+}
+
+def jstartVersionName = _readJstartVersion()
+// 仅匹配开头为纯数字的 x.y.z 语义化版本（如 0.1.0 或 0.1.0-beta），
+// 避免 toInteger() 在非数字段（如 "beta"）上崩溃
+def jstartVersionMatch = (jstartVersionName =~ /^(\d+)\.(\d+)\.(\d+)/).find()
+def jstartVersionCode = 1
+if (jstartVersionMatch && jstartVersionMatch.size() >= 4) {
+    jstartVersionCode = jstartVersionMatch[1].toInteger() * 10000 +
+            jstartVersionMatch[2].toInteger() * 100 +
+            jstartVersionMatch[3].toInteger()
+}
+
 apply plugin: 'com.android.application'
 
 android {
@@ -7,8 +29,8 @@ android {
         applicationId "com.jstart.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode jstartVersionCode
+        versionName jstartVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

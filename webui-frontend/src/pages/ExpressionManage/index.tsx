@@ -40,6 +40,8 @@ const FaceImg: React.FC<{ src: string }> = ({ src }) => {
   const [failed, setFailed] = React.useState(false);
   const imgRef = React.useRef<HTMLImageElement>(null);
   React.useEffect(() => {
+    // src 变化时重置失败态，否则旧失败会永久阻塞新 URL 的加载
+    setFailed(false);
     if (!imgRef.current) return;
     const img = imgRef.current;
     const onError = () => setFailed(true);

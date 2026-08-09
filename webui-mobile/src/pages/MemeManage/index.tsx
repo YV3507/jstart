@@ -53,21 +53,29 @@ const MemeManage: React.FC = () => {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const pageRef = React.useRef(1);
+  // 请求序号：筛选/翻页切换时丢弃旧响应，避免 stale response 覆盖新数据
+  const fetchSeqRef = React.useRef(0);
 
-  const fetchPage = useCallback(async (p: number, append: boolean, tag?: string) => {
+  const fetchPage = useCallback(async (p: number, append: boolean, tag?: string): Promise<boolean> => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await getMemeList({ page: p, page_size: 20, tag });
+      if (seq !== fetchSeqRef.current) return false;
       if (append) {
         setData((prev) => [...prev, ...res.items]);
       } else {
         setData(res.items);
       }
       setHasMore(p * 20 < res.total);
+      return true;
     } catch {
+      if (seq !== fetchSeqRef.current) return false;
       Toast.show({ icon: 'fail', content: '加载失败' });
+      return false;
     } finally {
-      setLoading(false);
+      // 仅最新请求负责 loading 状态，避免旧请求提前清除新请求的 loading
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -80,8 +88,9 @@ const MemeManage: React.FC = () => {
   const loadMore = async () => {
     if (loading) return;
     const next = pageRef.current + 1;
-    pageRef.current = next;
-    await fetchPage(next, true, tagFilter);
+    const ok = await fetchPage(next, true, tagFilter);
+    // 仅成功后推进页码：失败时保留当前页，避免缺页空洞
+    if (ok) pageRef.current = next;
   };
 
   const handlePreview = async (filePath: string) => {

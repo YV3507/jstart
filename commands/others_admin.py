@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import asyncio
-import sys
+import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -60,7 +60,10 @@ async def handle_hot_reload(
     async def _exit():
         await asyncio.sleep(1)
         logger.info("重启命令触发，机器人主动退出")
-        sys.exit(0)
+        # 不能使用 sys.exit()：asyncio.Task 会捕获 SystemExit，异常无法到达主线程，
+        # 进程不会退出（/重启 会"假死"）。os._exit 立即终止进程，
+        # 由外部 supervisor / 启动脚本按退出码拉起新进程。
+        os._exit(0)
 
     def _log_exit_error(exc: BaseException) -> None:
         # sys.exit(0) 抛出的 SystemExit 是正常退出信号，不算异常

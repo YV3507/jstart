@@ -22,6 +22,8 @@ import {
   WechatOutlined,
   NodeIndexOutlined,
 } from '@ant-design/icons';
+import CommandPalette from './CommandPalette';
+import type { CommandItem } from './CommandPalette';
 
 const { Header, Content, Sider } = Layout;
 
@@ -36,6 +38,18 @@ const ROUTE_TITLES: Record<string, string> = {
   '/test': '连接测试',
 };
 
+// 命令面板命令源：全部页面导航
+const PALETTE_COMMANDS: CommandItem[] = [
+  { id: '/', title: '仪表盘', group: '页面' },
+  { id: '/memes', title: '表情包管理', group: '页面' },
+  { id: '/logs', title: '实时日志', group: '页面' },
+  { id: '/memory', title: '记忆管理', group: '页面' },
+  { id: '/wechat', title: '微信桥接', group: '页面' },
+  { id: '/expressions', title: '表情映射', group: '页面' },
+  { id: '/settings', title: '系统配置', group: '页面' },
+  { id: '/test', title: '连接测试', group: '页面' },
+];
+
 interface AppLayoutProps {
   children: React.ReactNode;
 }
@@ -45,10 +59,28 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<string[]>(['/']);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     setSelectedKeys([location.pathname]);
   }, [location.pathname]);
+
+  // 全局监听 Ctrl/Cmd + K 呼出命令面板
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handlePaletteExecute = (commandId: string) => {
+    setSelectedKeys([commandId]);
+    navigate(commandId);
+  };
 
   const pageTitle = useMemo(
     () => ROUTE_TITLES[location.pathname] || '页面',
@@ -258,6 +290,13 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
           {children}
         </Content>
       </Layout>
+
+      <CommandPalette
+        isOpen={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={PALETTE_COMMANDS}
+        onExecute={handlePaletteExecute}
+      />
     </Layout>
   );
 };

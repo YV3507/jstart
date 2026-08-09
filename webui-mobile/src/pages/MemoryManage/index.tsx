@@ -74,9 +74,12 @@ const ListView: React.FC<{
   const [keyword, setKeyword] = useState<string | undefined>(undefined);
   const [roleFilter, setRoleFilter] = useState<string | undefined>(undefined);
   const pageRef = React.useRef(1);
+  // 请求序号：筛选/关键词/会话切换时丢弃旧响应，避免 stale response 覆盖新数据
+  const fetchSeqRef = React.useRef(0);
 
   const fetchPage = useCallback(
-    async (p: number, append: boolean) => {
+    async (p: number, append: boolean): Promise<boolean> => {
+      const seq = ++fetchSeqRef.current;
       setLoading(true);
       try {
         const res = await getMemoryList({
@@ -86,6 +89,7 @@ const ListView: React.FC<{
           keyword,
           role: roleFilter,
         });
+        if (seq !== fetchSeqRef.current) return false;
         if (append) {
           setData((prev) => [...prev, ...res.items]);
         } else {
@@ -93,10 +97,14 @@ const ListView: React.FC<{
         }
         setTotal(res.total);
         setHasMore(p * 20 < res.total);
+        return true;
       } catch {
+        if (seq !== fetchSeqRef.current) return false;
         Toast.show({ icon: 'fail', content: '加载记忆失败' });
+        return false;
       } finally {
-        setLoading(false);
+        // 仅最新请求负责 loading 状态
+        if (seq === fetchSeqRef.current) setLoading(false);
       }
     },
     [conversationId, keyword, roleFilter],
@@ -110,8 +118,9 @@ const ListView: React.FC<{
   const loadMore = async () => {
     if (loading) return;
     const next = pageRef.current + 1;
-    pageRef.current = next;
-    await fetchPage(next, true);
+    const ok = await fetchPage(next, true);
+    // 仅成功后推进页码：失败时保留当前页，避免缺页空洞
+    if (ok) pageRef.current = next;
   };
 
   return (

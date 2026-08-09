@@ -75,6 +75,20 @@ class FileAdminMixin:
         role: str | None = None,
         sort_order: str = "desc",
     ) -> dict:
+        # 防御性钳制：服务层不信任上层传入值。
+        # SQLite 的 LIMIT -1 语义为"不限制"，page_size<=0 会把全表一次性拉回内存；
+        # page<1 会产生负 OFFSET（SQLite 视为 0）。这里统一钳到合法区间。
+        try:
+            page = int(page) if page is not None else 1
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = int(page_size) if page_size is not None else 20
+        except (TypeError, ValueError):
+            page_size = 20
+        page = max(1, page)
+        page_size = max(1, min(page_size, 200))
+
         conn = await self._get_conn()
         conditions = []
         params = []
@@ -94,29 +108,36 @@ class FileAdminMixin:
                 # keyword 通过 ? 参数绑定，无需转义单引号；
                 # % 和 _ 是 LIKE 通配符，需转义并显式声明 ESCAPE 子句（否则转义无效）
                 safe_keyword = keyword.replace("%", "\\%").replace("_", "\\_")
+                count_cursor = await conn.execute(
+                    f"SELECT COUNT(*) FROM memory_fts "
+                    f"WHERE {where_clause} AND content LIKE ? ESCAPE '\\'",
+                    params + [f"%{safe_keyword}%"],
+                )
+                total = (await count_cursor.fetchone())[0]
+                # SQL 层分页：避免全表拉取后 Python 切片（记忆表大时内存/IO 翻页开销大）
                 cursor = await conn.execute(
                     f"SELECT rowid, conversation_id, role, source_type, timestamp, content "
                     f"FROM memory_fts "
                     f"WHERE {where_clause} AND content LIKE ? ESCAPE '\\' "
-                    f"ORDER BY timestamp {sql_order}",
-                    params + [f"%{safe_keyword}%"],
+                    f"ORDER BY timestamp {sql_order} LIMIT ? OFFSET ?",
+                    params + [f"%{safe_keyword}%", page_size, (page - 1) * page_size],
                 )
             else:
+                count_cursor = await conn.execute(
+                    f"SELECT COUNT(*) FROM memory_fts WHERE {where_clause}",
+                    params,
+                )
+                total = (await count_cursor.fetchone())[0]
                 cursor = await conn.execute(
                     f"SELECT rowid, conversation_id, role, source_type, timestamp, content "
                     f"FROM memory_fts "
-                    f"WHERE {where_clause} ORDER BY timestamp {sql_order}",
-                    params,
+                    f"WHERE {where_clause} ORDER BY timestamp {sql_order} LIMIT ? OFFSET ?",
+                    params + [page_size, (page - 1) * page_size],
                 )
-            all_rows = await cursor.fetchall()
+            page_rows = await cursor.fetchall()
         except Exception as e:
             logger.error(f"列出记忆 SQL 查询失败: {e}")
             return {"items": [], "total": 0, "page": page, "page_size": page_size}
-
-        total = len(all_rows)
-        start = (page - 1) * page_size
-        end = start + page_size
-        page_rows = all_rows[start:end]
 
         items = []
         for row in page_rows:

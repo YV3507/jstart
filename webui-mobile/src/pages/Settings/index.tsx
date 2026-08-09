@@ -6,7 +6,7 @@
  * - API 密钥独立 Tab（write_only 字段）
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Tabs, Form, Button, SpinLoading, Dialog, Toast, Tag, Badge } from 'antd-mobile';
 import { getConfigs, updateConfigs } from '../../services/config';
 import { testLLM } from '../../services/connectionTest';
@@ -24,6 +24,8 @@ const Settings: React.FC = () => {
   const [changedKeys, setChangedKeys] = useState<Set<string>>(new Set());
   const [form] = Form.useForm();
   const [testing, setTesting] = useState(false);
+  // 最近一次成功加载/保存的全量快照，用于保存失败回滚
+  const savedSnapshot = useRef<Record<string, any> | null>(null);
 
   const fetchConfig = useCallback(async () => {
     setLoading(true);
@@ -32,13 +34,16 @@ const Settings: React.FC = () => {
       patchMemoryWeightFields(data.sections, data.items);
       setConfigMap(data.items);
       setSections(data.sections);
-      if (data.sections.length > 0 && !activeTab) {
-        setActiveTab(data.sections[0].key);
+      // 函数式更新：仅在尚未设置默认 Tab 时赋值，避免依赖 activeTab
+      // （否则切换 Tab 会使 fetchConfig 引用变化 → useEffect 重跑 → 覆盖未保存编辑）
+      if (data.sections.length > 0) {
+        setActiveTab((prev) => prev || data.sections[0].key);
       }
       const initial: Record<string, any> = {};
       for (const [key, meta] of Object.entries(data.items)) {
         initial[key] = meta.value;
       }
+      savedSnapshot.current = initial;
       form.setFieldsValue(initial);
       setChangedKeys(new Set());
     } catch {
@@ -46,7 +51,7 @@ const Settings: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [form, activeTab]);
+  }, [form]);
 
   useEffect(() => {
     fetchConfig();
@@ -107,8 +112,18 @@ const Settings: React.FC = () => {
       if (res.warnings.length > 0) {
         Toast.show({ icon: 'fail', content: '校验警告：' + res.warnings.join('；') });
       }
-      await fetchConfig();
+      // 保存已成功；刷新快照失败不视为保存失败，避免误回滚到旧快照导致表单与后端不一致
+      try {
+        await fetchConfig();
+      } catch {
+        // 忽略刷新失败，下次点刷新按钮可同步
+      }
     } catch (err: any) {
+      // 保存失败：回滚到最近一次成功快照，避免表单停留在脏状态
+      if (savedSnapshot.current) {
+        form.setFieldsValue(savedSnapshot.current);
+        setChangedKeys(new Set());
+      }
       Toast.show({ icon: 'fail', content: err.response?.data?.detail || '保存失败' });
     } finally {
       setSaving(false);
@@ -256,7 +271,22 @@ const Settings: React.FC = () => {
           <span style={{ fontSize: 12, color: '#999' }}>已修改</span>
         )}
         <div style={{ flex: 1 }} />
-        <Button size="small" fill="outline" onClick={fetchConfig} loading={loading}>
+        <Button
+          size="small"
+          fill="outline"
+          loading={loading}
+          onClick={() => {
+            // 有未保存修改时刷新会覆盖编辑，先确认再刷新
+            if (changedCount > 0) {
+              Dialog.confirm({
+                content: '有未保存的修改，刷新将丢弃这些修改。确定刷新？',
+                onConfirm: () => fetchConfig(),
+              });
+            } else {
+              fetchConfig();
+            }
+          }}
+        >
           刷新
         </Button>
         <Button size="small" fill="outline" onClick={handleTestLLM} loading={testing} disabled={!configMap}>

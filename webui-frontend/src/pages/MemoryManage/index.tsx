@@ -191,6 +191,8 @@ const MemoryManage: React.FC = () => {
 
   const [expandedRowKeys, setExpandedRowKeys] = useState<readonly React.Key[]>([]);
   const { tableWrapperRef, scrollY } = useTableHeight({ loading, deps: [data] });
+  // 请求序号：筛选/翻页/切换会话时丢弃旧响应，避免 stale response 覆盖新数据
+  const fetchSeqRef = React.useRef(0);
 
   const fetchConversations = useCallback(async () => {
     setConversationsLoading(true);
@@ -205,6 +207,7 @@ const MemoryManage: React.FC = () => {
   }, [message]);
 
   const fetchMemoryList = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const res = await getMemoryList({
@@ -214,12 +217,15 @@ const MemoryManage: React.FC = () => {
         keyword: keyword || undefined,
         role: roleFilter,
       });
+      // 仅最新请求应用结果，避免筛选/翻页/切换会话时旧响应覆盖新数据
+      if (seq !== fetchSeqRef.current) return;
       setData(res.items);
       setTotal(res.total);
     } catch {
+      if (seq !== fetchSeqRef.current) return;
       message.error('加载记忆失败');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
   }, [selectedConversation, page, keyword, roleFilter, message]);
 

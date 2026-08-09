@@ -45,10 +45,12 @@ export const useStatus = (options: UseStatusOptions = {}): UseStatusReturn => {
 
   const fetchStatus = useCallback(async () => {
     try {
-      setError(null);
       const params = { logs_limit: safeLogsLimit };
       const data = await getStatus(params);
       setStatus(data);
+      // 成功时清除错误；React 对相同值不触发重渲染，
+      // 持续故障期间错误字符串保持同值，不会每轮重复弹提示
+      setError(null);
     } catch (err) {
       console.error('获取状态失败:', err);
       setError('获取状态失败');

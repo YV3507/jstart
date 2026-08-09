@@ -495,6 +495,9 @@ _FIELD_LABEL_OVERRIDES = {
     "webui_token_expire_hours": "WebUI令牌有效期(小时)",
     "webui_max_login_attempts": "最大登录失败次数",
     "webui_cors_origins": "CORS 允许来源",
+    "webui_trust_proxy_headers": "信任反向代理头",
+    "webui_app_version_check": "启用 App 版本检查",
+    "webui_app_download_url": "App 下载直链",
 }
 
 
@@ -802,7 +805,11 @@ CONFIG_SECTIONS = [
                         "webui_secret_key", "webui_password",
                         "webui_token_expire_hours",
                         "webui_max_login_attempts",
-                        "webui_cors_origins"]},
+                        "webui_cors_origins",
+                        "webui_trust_proxy_headers"]},
+            {"key": "webui_app", "label": "移动端 App",
+             "fields": ["webui_app_version_check",
+                        "webui_app_download_url"]},
         ]
     },
     {

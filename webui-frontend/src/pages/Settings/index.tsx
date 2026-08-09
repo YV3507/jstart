@@ -7,52 +7,44 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Tabs, Form, Button, Space, App, Typography, Spin, Modal, Descriptions, Tag } from 'antd';
 import { ReloadOutlined, SaveOutlined, InfoCircleOutlined, WarningOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { getConfigs, updateConfigs } from '../../services/config';
 import { testLLM } from '../../services/connectionTest';
 import ConfigCard from './ConfigCard';
 import ApiKeysPanel from './ApiKeysPanel';
-import type { ConfigMap, ConfigSection } from '../../types';
-import { transformConfigValues, patchMemoryWeightFields, INT_LIST_FIELDS } from './configTransform';
+import { useConfig } from '../../hooks/useConfig';
+import { transformConfigValues, INT_LIST_FIELDS } from './configTransform';
 
 const { Text } = Typography;
 
 const Settings: React.FC = () => {
-  const [configMap, setConfigMap] = useState<ConfigMap | null>(null);
-  const [sections, setSections] = useState<ConfigSection[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState<string>('');
-  const [changedKeys, setChangedKeys] = useState<Set<string>>(new Set());
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const [testing, setTesting] = useState(false);
 
-  const fetchConfig = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await getConfigs();
-      patchMemoryWeightFields(data.sections, data.items);
-      setConfigMap(data.items);
-      setSections(data.sections);
-      if (data.sections.length > 0 && !activeTab) {
-        setActiveTab(data.sections[0].key);
-      }
-      const initial: Record<string, any> = {};
-      for (const [key, meta] of Object.entries(data.items)) {
-        initial[key] = meta.value;
-      }
-      form.setFieldsValue(initial);
-      setChangedKeys(new Set());
-    } catch {
-      message.error('加载配置失败');
-    } finally {
-      setLoading(false);
-    }
-  }, [form, message, activeTab]);
+  // 配置数据 + 事务化保存（fetchConfig 记录快照，保存失败 rollback 恢复）
+  const {
+    configMap,
+    sections,
+    loading,
+    saving,
+    activeTab,
+    setActiveTab,
+    changedKeys,
+    setChangedKeys,
+    fetchConfig,
+    saveConfig,
+    rollback,
+  } = useConfig({ form });
 
   useEffect(() => {
-    fetchConfig();
-  }, [fetchConfig]);
+    const doFetch = async () => {
+      try {
+        await fetchConfig();
+      } catch {
+        message.error('加载配置失败');
+      }
+    };
+    doFetch();
+  }, [fetchConfig, message]);
 
   const normalizeValue = useCallback((key: string, val: any) => {
     if (INT_LIST_FIELDS.includes(key) && Array.isArray(val)) {
@@ -74,7 +66,7 @@ const Settings: React.FC = () => {
       }
       setChangedKeys(changed);
     },
-    [configMap, normalizeValue],
+    [configMap, normalizeValue, setChangedKeys],
   );
 
   const handleSave = async () => {
@@ -102,18 +94,16 @@ const Settings: React.FC = () => {
 
     const transformedDiff = transformConfigValues(diff, configMap!);
 
-    setSaving(true);
     try {
-      const res = await updateConfigs(transformedDiff);
+      const res = await saveConfig(transformedDiff);
       message.success(res.message);
       if (res.warnings.length > 0) {
         message.warning('校验警告：' + res.warnings.join('；'));
       }
-      await fetchConfig();
     } catch (err: any) {
+      // 保存失败：回滚到最近一次成功快照，避免表单停留在脏状态
+      rollback();
       message.error(err.response?.data?.detail || '保存失败');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -178,7 +168,24 @@ const Settings: React.FC = () => {
         </Space>
         <Space>
           <Text type="secondary" style={{ fontSize: 12 }}><WarningOutlined /> 需重启字段已禁用</Text>
-          <Button icon={<ReloadOutlined />} onClick={fetchConfig} loading={loading}>刷新</Button>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={loading}
+            onClick={() => {
+              // 有未保存修改时刷新会覆盖编辑，先确认再刷新
+              if (changedCount > 0) {
+                Modal.confirm({
+                  title: '丢弃未保存修改？',
+                  content: '当前有未保存的修改，刷新将丢弃这些修改。',
+                  onOk: () => fetchConfig(),
+                });
+              } else {
+                fetchConfig();
+              }
+            }}
+          >
+            刷新
+          </Button>
           <Button icon={<ThunderboltOutlined />} onClick={handleTestLLM} loading={testing} disabled={!configMap}>测试连接</Button>
           <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={handleSave} disabled={changedCount === 0}>保存修改 ({changedCount})</Button>
         </Space>

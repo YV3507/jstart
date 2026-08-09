@@ -24,13 +24,24 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 | `/expressions` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
 | `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
 | `/settings` | 系统配置 | 后端驱动渲染的配置管理 |
-| `/test` | 连接测试 | LLM/Embedding/Rerank/代理/百度服务 |
+| `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
 
 ## 核心架构
 
 ### 配置页面：后端驱动渲染
 
 设置页面的 Tab、Card、字段全由 `GET /api/config/` 的 `sections` 数组动态生成。后端新增配置项无需改前端代码。
+
+#### 配置保存事务化（useConfig）
+
+设置页保存采用"快照回滚"事务模式（借鉴 NapCat `use-config.ts`，见 `src/hooks/useConfig.ts`）：
+
+1. 加载/保存成功后记录全量表单快照（`savedSnapshot`）
+2. 保存时仅提交 `changedKeys` 差异项到 `PUT /api/config/`
+3. 成功后重新拉取配置；**失败则回滚到快照**，表单不残留脏状态
+4. `warnings` / `restart_needed` 与后端 `update_config` 返回联动提示
+
+桌面端抽为 `useConfig` 钩子；移动端为内联实现（同模式，见 docs/webui-mobile.md）。
 
 ### visibility 四级可见性 + needs_restart 独立元数据
 
@@ -60,6 +71,25 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 > 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
 
+### 全局错误边界
+
+`main.tsx` 内层包裹 `<AppErrorBoundary>`（react-error-boundary），捕获子树渲染异常防白屏，
+错误页展示 `error.message`（React 19 中 error 为 `unknown`，需 `instanceof Error` 判断）+ 重试按钮。
+移动端以 antd-mobile `ErrorBlock` 同构实现。
+
+### 路由懒加载与过渡动画
+
+- 全部 9 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
+  构建收益：桌面主包从 1.39MB 降至 ~282KB，各页面独立 chunk 按需加载。
+- 路由切换动画：`AnimatedOutlet`（`AnimatePresence mode="wait"` + `motion.div`，
+  按 `location.pathname` 淡入上移 0.2s），布局（AppLayout）不参与动画。
+
+### 命令面板（Ctrl/Cmd+K）
+
+`AppLayout` 全局监听 `Ctrl/Cmd+K` 呼出 `CommandPalette`（AntD 复刻 NapCat 交互）：
+8 个页面导航命令（id 为路由 path），模糊匹配 + path 前缀优先排序，
+`↑↓` 键盘导航、`Enter` 执行、`Esc` 关闭。移动端命令面板列为二期。
+
 ### 后端 API 路由一览
 
 所有 API 挂载在 `WEBUI_MOUNT_PATH`（默认 `/webui`）下，需 JWT 鉴权（除 login 外）。
@@ -82,14 +112,18 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 ```
 webui-frontend/src/
-├── App.tsx               # 路由 + Ant Design 主题
-├── types/index.ts        # TypeScript 类型定义
-├── utils/                # request.ts, format.ts, logParser.ts, stringify.ts
-├── hooks/                # useStatus (轮询), useTableHeight (自适应)
+├── main.tsx               # 入口（包裹全局错误边界）
+├── App.tsx                # 路由（页面懒加载）+ Ant Design 主题 + Suspense 兜底
+├── types/index.ts         # TypeScript 类型定义
+├── utils/                 # request.ts, format.ts, logParser.ts, stringify.ts
+├── hooks/                 # useStatus (轮询), useTableHeight (自适应), useConfig (配置事务化)
 ├── services/             # API 服务层 (auth, config, meme, memory, status, wechat, connectionTest 等)
 ├── components/           # 通用组件
-│   ├── AppLayout.tsx     # 应用布局
-│   ├── ProtectedRoute.tsx# JWT 路由守卫
+│   ├── AppLayout.tsx      # 应用布局（含 Ctrl/Cmd+K 命令面板注册）
+│   ├── ProtectedRoute.tsx # JWT 路由守卫
+│   ├── AppErrorBoundary.tsx # 全局错误边界（React 19 unknown error 适配）
+│   ├── AnimatedOutlet.tsx # 路由过渡动画载体（懒加载 + 淡入上移）
+│   ├── CommandPalette.tsx # 命令面板（Ctrl/Cmd+K 全局呼出）
 │   ├── Hitokoto.tsx      # 仪表盘一言展示
 │   ├── TestPanelLayout.tsx # 连接测试面板布局
 │   └── common/           # 通用业务组件
@@ -97,13 +131,14 @@ webui-frontend/src/
 │       ├── MemoryRankWeights.tsx  # 记忆评分权重滑块
 │       ├── RoleBonusSlider.tsx    # 角色加成滑块
 │       └── ResizableHeader.tsx    # 可调宽表头（表格列宽拖动）
-└── pages/                # 页面组件 (Login, Dashboard, MemeManage, Settings 等)
-    ├── ConnectionTest/   # 连接测试页（含 LLM/Embedding/Rerank/IQS/代理/百度子面板）
+└── pages/                # 页面组件（Login, Dashboard, MemeManage, Settings 等，均懒加载）
+    ├── ConnectionTest/   # 连接测试页（LLM/Embedding/Rerank/IQS/代理/百度/WebSocket 子面板）
+    │   └── panels/       # WebSocketTestPanel（浏览器直连 WS 调试）
     ├── Dashboard/        # 仪表盘
     ├── ExpressionManage/ # 表情映射管理
     ├── Login/            # 登录
     ├── Logs/             # 实时日志
     ├── MemeManage/       # 表情包管理
     ├── MemoryManage/     # 记忆管理
-    ├── Settings/         # 系统配置（后端驱动渲染）
+    ├── Settings/         # 系统配置（后端驱动渲染，useConfig 事务化）
     └── WeChatManage/     # 微信管理

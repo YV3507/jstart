@@ -115,6 +115,7 @@ CONFIG_VIEW_CLIENTS: dict[type, list[Path]] = {
         Path("webui/api/auth.py"),
         Path("webui/server.py"),
         Path("webui/api/test_endpoints.py"),
+        Path("webui/api/app_version.py"),
     ],
 }
 

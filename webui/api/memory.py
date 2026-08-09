@@ -87,7 +87,7 @@ async def memory_timeline(
 async def list_memories(
     conversation_id: str | None = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, le=100),
+    page_size: int = Query(20, ge=1, le=100),
     keyword: str | None = Query(None),
     role: str | None = Query(None),
     _=Depends(verify_admin)

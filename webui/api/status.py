@@ -101,7 +101,8 @@ def get_log_lines(lines: int | None = None):
     if not log_path.exists():
         return ["日志文件不存在"]
     try:
-        limit = lines if lines and lines > 0 else _MAX_LOG_LINES
+        # 双重钳制：显式传入超大值也在 _MAX_LOG_LINES 内，防止内存被大日志读爆
+        limit = min(lines if lines and lines > 0 else _MAX_LOG_LINES, _MAX_LOG_LINES)
         if limit <= 0:
             return []
         tail_lines: list[bytes] = []
@@ -138,6 +139,7 @@ async def get_status(
     logs_limit: int = Query(
         default=None,
         ge=0,
+        le=_MAX_LOG_LINES,
         description="返回最近日志条数。不传或为0则返回最近2000条日志。"
     ),
     _=Depends(verify_admin)
@@ -170,8 +172,8 @@ async def get_status(
         except Exception:
             pass
 
-    # 系统资源
-    cpu_info = get_cpu_info()
+    # 系统资源（同步 IO 放入线程池，避免阻塞事件循环）
+    cpu_info = await asyncio.to_thread(get_cpu_info)
     try:
         # interval=0.5 是真实等待，async 端点中同步调用会阻塞事件循环 0.5s，
         # 仪表盘轮询期间机器人消息处理会周期性卡顿 → 放入线程池
@@ -179,13 +181,13 @@ async def get_status(
     except Exception:
         # psutil 在受限环境（容器/沙箱）可能无法读取 CPU 使用率，降级为 0
         cpu_percent = 0.0
-    mem_info = get_memory_info()
+    mem_info = await asyncio.to_thread(get_memory_info)
 
-    # 根据 logs_limit 参数决定读取日志的行数
+    # 根据 logs_limit 参数决定读取日志的行数（大日志反向分块读取，放入线程池）
     if logs_limit and logs_limit > 0:
-        logs = get_log_lines(logs_limit)
+        logs = await asyncio.to_thread(get_log_lines, logs_limit)
     else:
-        logs = get_log_lines()  # None -> 全部
+        logs = await asyncio.to_thread(get_log_lines)  # None -> 全部
 
     return {
         "bot_online": bot_online,

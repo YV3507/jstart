@@ -48,6 +48,26 @@ def _get_cfg() -> WebUIConfig:
 
 router = APIRouter()
 
+# 上传限制：单文件大小与允许的真实图片类型（按 magic bytes 校验，不信任客户端声明的 Content-Type）
+_MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5 MB
+_IMAGE_EXT_MAP = (
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"GIF87a", ".gif"),
+    (b"GIF89a", ".gif"),
+    (b"BM", ".bmp"),
+)
+
+
+def _detect_image_ext(content: bytes) -> str | None:
+    """根据文件头（magic bytes）检测图片真实类型，非图片返回 None。"""
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return ".webp"
+    for magic, ext in _IMAGE_EXT_MAP:
+        if content.startswith(magic):
+            return ext
+    return None
+
 
 class MemeInfo(BaseModel):
     id: int
@@ -99,11 +119,6 @@ async def upload_meme(
     """上传表情包图片并设置标签（逗号分隔）"""
     meme_service = get_meme_service()
 
-    # 验证文件类型
-    content_type = file.content_type or ""
-    if not content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Only image files allowed")
-
     storage_path = _get_cfg().meme_storage_path
     if not storage_path:
         raise HTTPException(status_code=500, detail="Meme storage path not configured")
@@ -111,6 +126,22 @@ async def upload_meme(
     # 保存并计算哈希：直接从内存 bytes 算 sha256（免去一次落盘），
     # 磁盘写入放入线程池，避免大文件上传阻塞事件循环
     content = await file.read()
+
+    # 大小限制：防止超大文件耗尽内存与磁盘
+    if len(content) > _MAX_UPLOAD_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件过大，最大支持 {_MAX_UPLOAD_SIZE // (1024 * 1024)}MB",
+        )
+
+    # 真实类型校验：按 magic bytes 检测，文件名/Content-Type 可伪造，不可作为依据
+    detected_ext = _detect_image_ext(content) if content else None
+    if not detected_ext:
+        raise HTTPException(status_code=400, detail="仅支持图片文件（jpg/png/gif/webp/bmp）")
+    content_type = file.content_type or ""
+    if content_type and not content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Only image files allowed")
+
     storage_path_str = storage_path or ""
 
     file_hash = hashlib.sha256(content).hexdigest()
@@ -121,19 +152,24 @@ async def upload_meme(
     if exists:
         raise HTTPException(status_code=400, detail="Image already exists in meme library")
 
-    ext = Path(file.filename or ".jpg").suffix or ".jpg"
-    assert storage_path_str is not None
-    new_path = Path(storage_path_str) / f"{file_hash}{ext}"
-    await asyncio.to_thread(new_path.write_bytes, content)
+    # 扩展名以真实检测结果为准，杜绝 .html/.svg 等危险扩展名落盘
+    new_path = Path(storage_path_str) / f"{file_hash}{detected_ext}"
+    try:
+        await asyncio.to_thread(new_path.write_bytes, content)
 
-    tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
-    meme_id = await meme_service.add_meme(
-        file_hash=file_hash,
-        file_path=str(new_path),
-        source="webui",
-        tags=tag_list
-    )
+        tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
+        meme_id = await meme_service.add_meme(
+            file_hash=file_hash,
+            file_path=str(new_path),
+            source="webui",
+            tags=tag_list
+        )
+    except Exception:
+        # DB 写入异常：清理已落盘文件，避免孤立文件累积在存储目录
+        await asyncio.to_thread(new_path.unlink, missing_ok=True)
+        raise
     if meme_id == -1:
+        await asyncio.to_thread(new_path.unlink, missing_ok=True)
         raise HTTPException(status_code=500, detail="Database insert failed")
     return {"id": meme_id, "tags": tag_list}
 

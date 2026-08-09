@@ -8,8 +8,9 @@
  */
 
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import AppLayout from './AppLayout';
+import AnimatedOutlet from './AnimatedOutlet';
 
 /**
  * 解码 JWT payload 检查是否过期
@@ -36,10 +37,10 @@ const ProtectedRoute: React.FC = () => {
     return <Navigate to="/login" replace />;
   }
 
-  // 已登录，渲染管理后台布局，Outlet 对应匹配的子路由元素
+  // 已登录，渲染管理后台布局；AnimatedOutlet 承载子路由的懒加载与过渡动画
   return (
     <AppLayout>
-      <Outlet />
+      <AnimatedOutlet />
     </AppLayout>
   );
 };

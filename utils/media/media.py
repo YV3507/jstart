@@ -10,6 +10,7 @@ import asyncio
 
 from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
+from core.tools.fetch_url import _assert_public_url
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.network.http_client import build_async_client
@@ -73,6 +74,12 @@ async def download_image(url: str, timeout: float = 10.0) -> bytes | None:
     Returns:
         图片二进制内容，失败时返回 None
     """
+    # SSRF 防护：图片 URL 来自群消息等用户可控输入，必须校验目标解析到公网地址，
+    # 防止恶意消息诱导机器人访问内网服务/云元数据接口（169.254.169.254 等）
+    block_reason = await asyncio.to_thread(_assert_public_url, url)
+    if block_reason:
+        logger.warning(f"下载图片被 SSRF 防护拦截: {url[:80]} → {block_reason}")
+        return None
     try:
         async with build_async_client(timeout=timeout) as client:
             resp = await client.get(url)

@@ -1,24 +1,39 @@
 // webui-frontend/src/App.tsx
 /**
  * 顶层路由与主题配置
- * - 使用 ProtectedRoute 封装受保护路由，消除重复认证检查
- * - 统一主题配置（Ant Design ConfigProvider）
- * - 路由结构：/login 公开；/、/memes、/logs、/settings、/test 受保护
+ * - React.lazy 路由级代码分割（减少首屏体积），懒加载由 AnimatedOutlet / 外层 Suspense 兜底
+ * - ProtectedRoute 统一认证 + AppLayout 布局
+ * - 页面切换过渡动画由 AnimatedOutlet 承载（AnimatePresence + motion）
  */
 
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ConfigProvider, theme } from 'antd';
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import MemeManage from './pages/MemeManage';
-import Logs from './pages/Logs';
-import MemoryManage from './pages/MemoryManage';
-import WeChatManage from './pages/WeChatManage';
-import ExpressionManage from './pages/ExpressionManage';
+import { ConfigProvider, theme, Spin } from 'antd';
 import ProtectedRoute from './components/ProtectedRoute';
-import Settings from './pages/Settings';
-import ConnectionTest from './pages/ConnectionTest';
+
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const MemeManage = lazy(() => import('./pages/MemeManage'));
+const Logs = lazy(() => import('./pages/Logs'));
+const MemoryManage = lazy(() => import('./pages/MemoryManage'));
+const WeChatManage = lazy(() => import('./pages/WeChatManage'));
+const ExpressionManage = lazy(() => import('./pages/ExpressionManage'));
+const Settings = lazy(() => import('./pages/Settings'));
+const ConnectionTest = lazy(() => import('./pages/ConnectionTest'));
+
+// 兜底 loading（覆盖 AnimatedOutlet 之外的懒加载页面，如 /login 首次加载）
+const pageFallback = (
+  <div
+    style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    }}
+  >
+    <Spin size="large" />
+  </div>
+);
 
 const App: React.FC = () => {
   return (
@@ -29,19 +44,21 @@ const App: React.FC = () => {
       }}
     >
       <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route element={<ProtectedRoute />}>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/memes" element={<MemeManage />} />
-            <Route path="/logs" element={<Logs />} />
-            <Route path="/memory" element={<MemoryManage />} />
-            <Route path="/wechat" element={<WeChatManage />} />
-            <Route path="/expressions" element={<ExpressionManage />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/test" element={<ConnectionTest />} />
-          </Route>
-        </Routes>
+        <Suspense fallback={pageFallback}>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route element={<ProtectedRoute />}>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/memes" element={<MemeManage />} />
+              <Route path="/logs" element={<Logs />} />
+              <Route path="/memory" element={<MemoryManage />} />
+              <Route path="/wechat" element={<WeChatManage />} />
+              <Route path="/expressions" element={<ExpressionManage />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/test" element={<ConnectionTest />} />
+            </Route>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </ConfigProvider>
   );

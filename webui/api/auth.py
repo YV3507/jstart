@@ -19,6 +19,7 @@ WebUI 认证 API — JWT 登录与会话管理。
 """
 
 import datetime
+import ipaddress
 import time
 from datetime import timezone
 
@@ -42,12 +43,32 @@ security = HTTPBearer()
 
 ALGORITHM = "HS256"
 
+# 公开可预测的默认密钥标记：命中即视为"生产未配置随机密钥"
+_WEAK_SECRET_MARKERS = ("change-this-secret-key-in-production", "jstart-secret-")
+_secret_warned: list[bool] = [False]
+
+
+def _warn_weak_secret(secret: str) -> None:
+    """检测到默认/派生密钥时记录一条告警（进程内只告警一次）。"""
+    if _secret_warned[0]:
+        return
+    if not secret or any(
+        secret.startswith(m) or secret == m for m in _WEAK_SECRET_MARKERS
+    ):
+        logger.error(
+            "WEBUI_SECRET_KEY 为默认/派生值（可从源码推导），"
+            "生产环境务必通过 .env 或环境变量设置随机密钥，"
+            "否则攻击者可伪造管理员 JWT！"
+        )
+        _secret_warned[0] = True
+
 class LoginRequest(BaseModel):
     user_id: int
     password: str | None = None
 
 def create_token(user_id: int) -> str:
     cfg = _get_cfg()
+    _warn_weak_secret(cfg.webui_secret_key)
     payload = {
         "sub": str(user_id),
         "exp": datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=cfg.webui_token_expire_hours),
@@ -59,9 +80,17 @@ def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) 
     """验证 JWT 并返回管理员 QQ 号"""
     token = credentials.credentials
     cfg = _get_cfg()
+    _warn_weak_secret(cfg.webui_secret_key)
     try:
         payload = jwt.decode(token, cfg.webui_secret_key, algorithms=[ALGORITHM])
-        user_id = int(payload["sub"])
+        sub = payload.get("sub")
+        if sub is None:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        try:
+            user_id = int(sub)
+        except (ValueError, TypeError):
+            # 恶意构造的 sub 非法数字（如用可推导默认密钥伪造），统一按无效令牌拒绝
+            raise HTTPException(status_code=401, detail="Invalid token")
         if user_id not in cfg.admin_ids:
             raise HTTPException(status_code=403, detail="Not admin")
         return user_id
@@ -70,22 +99,43 @@ def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) 
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+def _is_private_ip(ip: str) -> bool:
+    """精确判断 IP 是否为内网/回环/链路本地/保留地址（IPv4/IPv6 通用）。"""
+    try:
+        addr = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        # 无法解析的地址按非内网处理（不拦截），交由上层逻辑兜底
+        return False
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_multicast
+    )
+
+
 def get_real_ip(request: Request) -> str:
-    """从请求中获取真实 IP（支持反向代理）"""
-    # 优先从 X-Forwarded-For 获取第一个非内网 IP
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # X-Forwarded-For 格式: client, proxy1, proxy2
-        ips = [ip.strip() for ip in forwarded.split(",")]
-        for ip in ips:
-            # 跳过内网地址（简单判断，可扩展）
-            if not (ip.startswith("127.") or ip.startswith("10.") or ip.startswith("192.168.") or ip.startswith("172.")):
-                return ip
-        # 如果都是内网，返回第一个
-        return ips[0]
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip:
-        return real_ip
+    """从请求中获取真实 IP。
+
+    仅当 WEBUI_TRUST_PROXY_HEADERS=True 时信任 X-Forwarded-For / X-Real-IP
+    （适用于部署在可信反向代理之后）；否则一律使用 TCP 对端地址，
+    防止攻击者伪造代理头绕过基于 IP 的登录失败锁定。
+    """
+    if _get_cfg().webui_trust_proxy_headers:
+        # 优先从 X-Forwarded-For 获取第一个非内网 IP
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            # X-Forwarded-For 格式: client, proxy1, proxy2
+            ips = [ip.strip() for ip in forwarded.split(",")]
+            for ip in ips:
+                if ip and not _is_private_ip(ip):
+                    return ip
+            # 如果都是内网，返回第一个
+            return ips[0] if ips else "unknown"
+        real_ip = request.headers.get("X-Real-IP")
+        if real_ip:
+            return real_ip
     if request.client:
         return request.client.host
     return "unknown"

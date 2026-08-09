@@ -19,6 +19,15 @@ from collections import deque
 from collections.abc import Callable
 
 
+def _clamp_window(window_seconds: float) -> float:
+    """钳制窗口长度：非正数（含 0/负数）回退到默认 60 秒。
+
+    窗口 ≤ 0 会导致 _evict_expired 中 `now - window > now`，
+    所有记录立即过期，限流静默失效。
+    """
+    return window_seconds if window_seconds > 0 else 60.0
+
+
 class SlidingWindowRateLimiter:
     """滑动窗口限流器。
 
@@ -43,7 +52,7 @@ class SlidingWindowRateLimiter:
         now_fn: Callable[[], float] | None = None,
     ):
         self._max_requests = max_per_minute
-        self._window_seconds = window_seconds
+        self._window_seconds = _clamp_window(window_seconds)
         self._records: deque[float] = deque()
         self._lock = asyncio.Lock()
         self._now = now_fn or time.time
@@ -68,7 +77,7 @@ class SlidingWindowRateLimiter:
     @window_seconds.setter
     def window_seconds(self, value: float) -> None:
         """动态调整窗口长度（秒）。"""
-        self._window_seconds = value
+        self._window_seconds = _clamp_window(value)
 
     # ── 状态访问（供状态域委托 / 热重载替换）────────────────
 
@@ -117,7 +126,11 @@ class SlidingWindowRateLimiter:
         Returns:
             True=允许通过，False=触发限流
         """
-        window = self._window_seconds if window_seconds is None else window_seconds
+        window = (
+            self._window_seconds
+            if window_seconds is None
+            else _clamp_window(window_seconds)
+        )
         max_req = self._max_requests if max_requests is None else max_requests
         if max_req <= 0:
             return True
@@ -144,7 +157,11 @@ class SlidingWindowRateLimiter:
             True=曾因配额不足阻塞等待后才获得配额（发生过限流）
             False=未阻塞直接通过
         """
-        window = self._window_seconds if window_seconds is None else window_seconds
+        window = (
+            self._window_seconds
+            if window_seconds is None
+            else _clamp_window(window_seconds)
+        )
         max_req = self._max_requests if max_requests is None else max_requests
         if max_req <= 0:
             return False

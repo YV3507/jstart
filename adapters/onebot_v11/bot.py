@@ -179,7 +179,8 @@ class OneBotBotAdapter:
                     messages=onebot_nodes,
                 )
             return result.get("message_id", 0)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"发送合并转发失败: {e}")
             return None
 
     async def get_message(self, message_id: MessageId) -> IncomingMessage | None:
@@ -198,7 +199,8 @@ class OneBotBotAdapter:
                 onebot_msg = OneBotMessage(raw_message)
                 return incoming_from_onebot(onebot_msg)
             return None
-        except Exception:
+        except Exception as e:
+            logger.warning(f"获取单条消息失败 id={message_id}: {e}")
             return None
 
     async def get_forward_message(self, message_id: MessageId) -> list[ForwardNode] | None:
@@ -299,7 +301,8 @@ class OneBotBotAdapter:
                     user_id=int(user_id),
                 )
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning(f"发送戳一戳失败 target={target} user={user_id}: {e}")
             return False
 
     async def call_api(self, action: str, **params: Any) -> Any:

@@ -95,7 +95,8 @@ const BaiduServicePanel: React.FC<Props> = ({ testing, result, onTestStart, onTe
       !!tpl.body.image;
     setNeedImage(requiresImage);
     setImageList([]);
-  }, [templateValue, baiduToken, form]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateValue, form]);
 
   const handleTest = useCallback(async () => {
     onTestStart();

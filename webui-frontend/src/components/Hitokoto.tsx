@@ -11,7 +11,7 @@
  * @remarks 修复：成功响应中缺失字段时不再错误地回退到默认值。
  * 请求使用 AbortController 控制超时，组件卸载时自动清理未完成的请求。
  */
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Card, Button, Typography, Space, Spin, App } from 'antd';
 import { ReloadOutlined, CopyOutlined } from '@ant-design/icons';
 
@@ -32,10 +32,14 @@ const DEFAULT_HITOKOTO: HitokotoData = {
 const Hitokoto: React.FC = () => {
   const [data, setData] = useState<HitokotoData | null>(null);
   const [loading, setLoading] = useState(false);
+  const controllerRef = useRef<AbortController | null>(null);
   const { message } = App.useApp();
 
   const fetchHitokoto = useCallback(async () => {
+    // 快速连点刷新：中止上一个在途请求，避免旧响应覆盖新结果
+    controllerRef.current?.abort();
     const controller = new AbortController();
+    controllerRef.current = controller;
     const timeoutId = setTimeout(() => {
       console.warn('[Hitokoto] 请求超时，已自动中止');
       controller.abort();
@@ -52,9 +56,10 @@ const Hitokoto: React.FC = () => {
       }
 
       const json = (await response.json()) as HitokotoData;
-      console.log('[Hitokoto] 数据解析成功:', json);
       setData(json);
     } catch (err: any) {
+      // 主动中止（超时/换新请求）不视为失败，不覆盖当前数据
+      if (err?.name === 'AbortError') return;
       console.error('[Hitokoto] 获取一言失败:', err);
       // 失败时将 data 置为 null，以便正确显示默认句子
       setData(null);
@@ -66,6 +71,8 @@ const Hitokoto: React.FC = () => {
 
   useEffect(() => {
     fetchHitokoto();
+    // 组件卸载时中止在途请求，避免卸载后 setState
+    return () => controllerRef.current?.abort();
   }, [fetchHitokoto]);
 
   const copyText = () => {

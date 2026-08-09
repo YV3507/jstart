@@ -40,7 +40,7 @@ def _get_cfg() -> WebUIConfig:
     return get_config_view(WebUIConfig)
 
 
-from .api import auth, expression, meme, memory, status, test_endpoints, wechat
+from .api import app_version, auth, expression, meme, memory, status, test_endpoints, wechat
 from .api import config as config_api
 from .api import metrics as metrics_api
 
@@ -65,21 +65,25 @@ def _generic_response(status_code: int) -> JSONResponse:
 
 
 async def _http_exception_handler(request: Request[Any], exc: Exception) -> JSONResponse:
-    """统一处理所有 HTTP 异常，返回泛化响应。
+    """统一处理所有 HTTP 异常。
 
-    - 401/403 → 统一返回 401（不区分 "Token expired"/"Not admin"/"Invalid"）
-    - 405 → 伪装为 404（隐藏端点是否存在）
-    - 其余 → 对应状态码的泛化消息
+    - 401/403 → 统一返回 401（不区分 "Token expired"/"Not admin"/"Invalid"，防未认证探测）
+    - 404/405 → 统一返回 404（隐藏端点是否存在，防路由枚举）
+    - 其余业务状态码（400/413/422/429/500/502/503/504 等）→ 透传原始 detail。
+      所有业务端点均需 verify_admin 认证，透传的错误详情只对已登录管理员可见，
+      是前端 err.response.data.detail 的契约来源（如配置回滚原因、模型测试失败原因）。
     """
     http_exc = cast("StarletteHTTPException", exc)
     status_code = http_exc.status_code
     if status_code in (401, 403):
         return _generic_response(401)
-    if status_code == 405:
+    if status_code in (404, 405):
         return _generic_response(404)
-    if status_code in (404, 429, 500):
-        return _generic_response(status_code)
-    return _generic_response(status_code)
+    detail = http_exc.detail
+    if not isinstance(detail, str):
+        # detail 可能是 list/dict（如手动抛出的 422 校验详情），统一转为字符串
+        detail = str(detail)
+    return JSONResponse(status_code=status_code, content={"detail": detail})
 
 
 async def _general_exception_handler(request: Request[Any], exc: Exception) -> JSONResponse:
@@ -89,7 +93,11 @@ async def _general_exception_handler(request: Request[Any], exc: Exception) -> J
 
 
 async def _request_body_size_middleware(request: Request[Any], call_next):
-    """限制请求体大小，防止恶意大请求耗尽内存。"""
+    """限制请求体大小，防止恶意大请求耗尽内存。
+
+    content-length 头可被伪造或缺失（如 HTTP chunked 编码），
+    因此无有效 content-length 时改为实际读取 body 后校验大小，再放回供下游使用。
+    """
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -97,6 +105,14 @@ async def _request_body_size_middleware(request: Request[Any], call_next):
                 return _generic_response(413)
         except ValueError:
             pass
+    else:
+        try:
+            body = await request.body()
+        except Exception:
+            return _generic_response(400)
+        if len(body) > _MAX_REQUEST_BODY_SIZE:
+            return _generic_response(413)
+        request._body = body
     return await call_next(request)
 
 
@@ -139,10 +155,15 @@ def create_webui_app() -> FastAPI:
     # CORS 配置
     cors_origins = cfg.webui_cors_origins or []
     if cors_origins:
+        # 通配符 * 与 allow_credentials=True 是不安全组合（浏览器拒收且可能被中间层利用），
+        # 出现通配符时禁用凭据携带
+        allow_credentials = "*" not in cors_origins
+        if not allow_credentials:
+            logger.warning("WEBUI_CORS_ORIGINS 包含通配符 *，已禁用携带凭据（allow_credentials=False）")
         app.add_middleware(
             CORSMiddleware,
             allow_origins=cors_origins,
-            allow_credentials=True,
+            allow_credentials=allow_credentials,
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -159,6 +180,7 @@ def create_webui_app() -> FastAPI:
     api_router.include_router(test_endpoints.test_router, prefix="/config", tags=["模型测试"])
     api_router.include_router(memory.router, prefix="/memory", tags=["记忆管理"])
     api_router.include_router(metrics_api.router, prefix="", tags=["指标"])
+    api_router.include_router(app_version.router, prefix="/app", tags=["版本"])
 
     app.include_router(api_router)
 

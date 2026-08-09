@@ -7,6 +7,8 @@
 进程重启后保留。
 """
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -58,7 +60,7 @@ async def list_emoji_mappings(_=Depends(verify_admin)) -> dict:
 @router.put("/emoji/{tag}")
 async def update_emoji_mapping(tag: str, params: EmojiParams, _=Depends(verify_admin)) -> dict:
     """添加或更新一条 emoji 映射。tag 为表情标签名，emoji 为 Unicode 字符。"""
-    set_emoji_mapping(tag, params.emoji)
+    await asyncio.to_thread(set_emoji_mapping, tag, params.emoji)
     logger.info(f"WebUI 更新 emoji 映射: {tag} -> {params.emoji}")
     return {"message": f"Emoji mapping for '{tag}' updated", "tag": tag}
 
@@ -66,7 +68,7 @@ async def update_emoji_mapping(tag: str, params: EmojiParams, _=Depends(verify_a
 @router.delete("/emoji/{tag}")
 async def remove_emoji_mapping(tag: str, _=Depends(verify_admin)) -> dict:
     """删除一条 emoji 映射。"""
-    if delete_emoji_mapping(tag):
+    if await asyncio.to_thread(delete_emoji_mapping, tag):
         logger.info(f"WebUI 删除 emoji 映射: {tag}")
         return {"message": f"Emoji mapping for '{tag}' deleted", "tag": tag}
     raise HTTPException(status_code=404, detail=f"Emoji mapping '{tag}' not found")
@@ -86,7 +88,7 @@ async def list_mface_mappings(_=Depends(verify_admin)) -> dict:
 @router.put("/mface/{tag}")
 async def update_mface_mapping(tag: str, params: MfaceParams, _=Depends(verify_admin)) -> dict:
     """添加或更新一条 mface 映射。"""
-    set_mface_mapping(tag, params.model_dump())
+    await asyncio.to_thread(set_mface_mapping, tag, params.model_dump())
     logger.info(f"WebUI 更新 mface 映射: {tag}")
     return {"message": f"Mface mapping for '{tag}' updated", "tag": tag}
 
@@ -94,7 +96,7 @@ async def update_mface_mapping(tag: str, params: MfaceParams, _=Depends(verify_a
 @router.delete("/mface/{tag}")
 async def remove_mface_mapping(tag: str, _=Depends(verify_admin)) -> dict:
     """删除一条 mface 映射。"""
-    if delete_mface_mapping(tag):
+    if await asyncio.to_thread(delete_mface_mapping, tag):
         logger.info(f"WebUI 删除 mface 映射: {tag}")
         return {"message": f"Mface mapping for '{tag}' deleted", "tag": tag}
     raise HTTPException(status_code=404, detail=f"Mface mapping '{tag}' not found")
@@ -119,7 +121,7 @@ async def list_face_mappings(_=Depends(verify_admin)) -> dict:
 @router.put("/face/{tag}")
 async def update_face_mapping(tag: str, params: FaceParams, _=Depends(verify_admin)) -> dict:
     """添加或更新一条 face 映射。"""
-    set_face_mapping(tag, params.id)
+    await asyncio.to_thread(set_face_mapping, tag, params.id)
     logger.info(f"WebUI 更新 face 映射: {tag} -> id={params.id}")
     return {"message": f"Face mapping for '{tag}' updated", "tag": tag, "id": params.id}
 
@@ -127,7 +129,7 @@ async def update_face_mapping(tag: str, params: FaceParams, _=Depends(verify_adm
 @router.delete("/face/{tag}")
 async def remove_face_mapping(tag: str, _=Depends(verify_admin)) -> dict:
     """删除一条 face 映射。"""
-    if delete_face_mapping(tag):
+    if await asyncio.to_thread(delete_face_mapping, tag):
         logger.info(f"WebUI 删除 face 映射: {tag}")
         return {"message": f"Face mapping for '{tag}' deleted", "tag": tag}
     raise HTTPException(status_code=404, detail=f"Face mapping '{tag}' not found")

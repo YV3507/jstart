@@ -730,19 +730,30 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
     async def get_personality_text(self, user_id: str = "") -> str:
         parts = []
         core_file = self._personality_dir / "core_facts.md"
-        if core_file.exists():
-            parts.append(core_file.read_text(encoding="utf-8").strip())
+        user_file = self._personality_dir / "user_facts.md"
 
-        if user_id:
-            user_file = self._personality_dir / "user_facts.md"
-            if user_file.exists():
-                content = user_file.read_text(encoding="utf-8")
-                marker = f"## 用户 {user_id}"
-                idx = content.find(marker)
-                if idx != -1:
-                    next_section = content.find("\n## ", idx + len(marker))
-                    section = content[idx:next_section] if next_section != -1 else content[idx:]
-                    parts.append(section.strip())
+        def _read_files() -> tuple[str, str]:
+            core = core_file.read_text(encoding="utf-8").strip() if core_file.exists() else ""
+            user = user_file.read_text(encoding="utf-8") if user_file.exists() else ""
+            return core, user
+
+        try:
+            # 磁盘 IO 放入线程池，避免事件循环内同步读文件阻塞聊天热路径
+            core_text, content = await asyncio.to_thread(_read_files)
+        except Exception as e:
+            logger.debug(f"读取人格文件失败: {e}")
+            core_text, content = "", ""
+
+        if core_text:
+            parts.append(core_text)
+
+        if user_id and content:
+            marker = f"## 用户 {user_id}"
+            idx = content.find(marker)
+            if idx != -1:
+                next_section = content.find("\n## ", idx + len(marker))
+                section = content[idx:next_section] if next_section != -1 else content[idx:]
+                parts.append(section.strip())
 
             recent = list(self._recent_facts.get(user_id, []))
             if recent:

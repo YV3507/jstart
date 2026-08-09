@@ -5,6 +5,7 @@ import { unstableSetRender } from 'antd-mobile';
 import 'antd-mobile/es/global';
 import 'amfe-flexible';
 import App from './App';
+import AppErrorBoundary from './components/AppErrorBoundary';
 import './styles/global.css';
 
 // antd-mobile v5 内部使用 ReactDOM.render / unmountComponentAtNode（React 19 已移除），
@@ -22,6 +23,8 @@ unstableSetRender((node, container) => {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </React.StrictMode>
 );

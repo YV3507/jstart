@@ -61,6 +61,8 @@ request.ts 每次请求动态计算 baseURL：
 ```
 webui-mobile/
 ├── src/                      # React 前端（与 webui-frontend 同构）
+│   ├── main.tsx              # 入口（包裹全局错误边界 AppErrorBoundary）
+│   ├── components/           # AppErrorBoundary（antd-mobile ErrorBlock）、ProtectedRoute、TabBarLayout、PageLayout 等
 │   ├── pages/                # Login / Dashboard / MemeManage / Logs / MemoryManage /
 │   │                         # WeChatManage / ExpressionManage / ConnectionTest / Settings
 │   ├── services/             # API 层（auth/config/status/meme/memory/...）
@@ -70,6 +72,13 @@ webui-mobile/
 ├── capacitor.config.ts       # appId=com.jstart.mobile / appName=Jstart / webDir=dist
 └── vite.config.ts            # dev 代理 + postcss-pxtorem rem 适配
 ```
+
+### 健壮性（2026-08-08，与桌面端对齐）
+
+- **全局错误边界**：`main.tsx` 包裹 `AppErrorBoundary`（react-error-boundary），
+  组件渲染异常展示 antd-mobile `ErrorBlock` + 重试按钮，防白屏。
+- **配置保存事务化**：Settings 页 `savedSnapshot` 快照模式——保存失败自动回滚表单到最近一次
+  成功快照并清空变更标记（与桌面端 `useConfig` 同模式，移动端内联实现）。
 
 ## 四、构建与发布流程
 
@@ -91,27 +100,49 @@ cd android
 .\gradlew.bat assembleDebug   # debug APK（4.27 MB @ 2026-08-05）
 ```
 
-### 4.3 发布就绪（Phase 4，未实现）
+### 4.3 发布就绪（Phase 4，2026-08-05 部分完成）
 
-- [ ] **release 签名**：生成 keystore（`keytool -genkey ...`），配置 `android/app/build.gradle` 的
-      `signingConfigs`；私钥不入库
-- [ ] **版本同步**：APK `versionCode/versionName` 与 Jstart 版本（`pyproject.toml`）对齐，脚本自动写入
-- [ ] **轻量版本检查**：后端新增一个 JSON 接口（如 `GET /api/app/version`），app 内比对并提示更新
-- [ ] **分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）
+- [x] **版本同步**：`android/app/build.gradle` 构建时从 Jstart 根目录 `pyproject.toml`
+      动态解析版本号——`versionName` 与后端一致（如 `0.1.0`），`versionCode` 数字编码
+      （`0.1.0 → 100`）；前端 `__APP_VERSION__` 由 `vite.config.ts` 构建时从同一文件注入。
+      三处（gradle / vite / pyproject）同源，改版本号不漂移。
+- [x] **轻量版本检查**：后端公开接口 `GET /api/app/version`（无需认证，单 JSON，不构成
+      OOM 风险），返回 `{name, version, download_url, check_enabled}`；`download_url` 可经
+      环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项
+      `WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck`
+      组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
+- [ ] **release 签名**（暂缓）：生成 keystore（`keytool -genkey ...`），配置
+      `android/app/build.gradle` 的 `signingConfigs`；私钥不入库
+- [ ] **分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
+      发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`。
+
+### 4.4 打磨完成（Phase 5，2026-08-05）
+
+- [x] **应用图标/启动屏**：`scripts/generate_icons.ps1` 从 `public/For_Login.png` 生成
+      各密度启动图标（方形/圆形/自适应前景）与启动屏（logo + 品牌渐变），本机
+      `powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1` 重新生成。
+- [x] **back 键行为**：`@capacitor/app` 监听 `backButton`（`src/hooks/useBackButton.ts`），
+      可回退时 `history.back()`，否则最小化 App（登录页/根路径退出）。
+- [x] **扫码配置**：桌面端登录页展示服务器地址二维码（`qrcode.react`）；App 登录页
+      「扫码」按钮经 `getUserMedia` + `jsQR` 解码填入服务器地址（AndroidManifest 已声明
+      `CAMERA`，运行时权限由 Capacitor 自动申请）。**需真机验证摄像头**。
+- [x] **首启引导**：首次配置/变更服务器地址登录成功后，Dialog 引导进入 ConnectionTest
+      面板做连通性校验（复用现有测试面板，不重复实现）。
 
 ## 五、路线图（剩余工作）
 
 | 阶段 | 内容 | 优先级 |
 |------|------|--------|
-| Phase 4 分发就绪 | release 签名、版本同步、版本检查接口、分发渠道 | P0 |
+| Phase 4 分发就绪 | 版本同步 ✅、版本检查接口 ✅；release 签名（暂缓）、分发渠道流程待办 | P0 |
 | Phase 2 共享层收敛 | 抽 `webui-shared`（services/types/fieldConfig/request）单一代码源，消除双端 40 个同路径文件（5364 LOC）分叉，保障"与本体完全同步" | P1 |
-| Phase 5 打磨 | 应用图标/启动屏定制；back 键行为（`@capacitor/app`）；桌面端扫码配置（`qrcode.react` 已在依赖）；首启引导复用 ConnectionTest 面板 | P2 |
+| Phase 5 打磨 | 图标/启动屏 ✅、back 键 ✅、扫码配置 ✅（待真机验证）、首启引导 ✅ | P2 |
 
 进度跟踪见 [`TODO.md`](TODO.md) 第四节。
 
 ## 六、已知限制与注意事项
 
-- **BrowserRouter 深链**：Capacitor 内刷新/深链需 `@capacitor/app` 处理（当前单页无深链依赖，影响低）
+- **BrowserRouter 深链**：Capacitor 内刷新/深链无特殊处理；硬件返回键已由 `useBackButton`
+  处理（可回退退栈 / 否则最小化），深链直达（deep link 拉起指定页面）未实现，影响低
 - **Token 存储**：localStorage 在 WebView 中可持久（origin 稳定为 `https://localhost`），暂不迁移
 - **WebView 兼容**：antd-mobile 需要较新 WebView；老设备（Android 5-7）体验降级，自用/分发场景可接受
 - **cleartext 全局放行**：`usesCleartextTraffic="true"` 为全局策略，如后续仅需局域网 HTTP 可改用

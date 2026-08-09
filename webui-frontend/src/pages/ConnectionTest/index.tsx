@@ -19,6 +19,7 @@ import {
   LinkOutlined,
   KeyOutlined,
   SearchOutlined,
+  DeploymentUnitOutlined,
 } from '@ant-design/icons';
 import { getConfigs } from '../../services/config';
 import LLMTestPanel from './panels/LLMTestPanel';
@@ -26,7 +27,8 @@ import EmbeddingTestPanel from './panels/EmbeddingTestPanel';
 import RerankTestPanel from './panels/RerankTestPanel';
 import ProxyTestPanel from './panels/ProxyTestPanel';
 import BaiduServicePanel from './panels/BaiduServicePanel';
-import IQSTestPanel from './panels/IQSTestPanel';   // 新增
+import IQSTestPanel from './panels/IQSTestPanel';
+import WebSocketTestPanel from './panels/WebSocketTestPanel';
 import type { TestResult } from '../../types';
 
 
@@ -36,6 +38,8 @@ const ConnectionTest: React.FC = () => {
   const [activeTab, setActiveTab] = useState('llm');
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);
+  // 记录当前测试由哪个 Tab 发起（见 handleTestStart/handleTestEnd）
+  const testOriginRef = React.useRef<string>('llm');
 
   const { message } = App.useApp();
 
@@ -57,11 +61,16 @@ const ConnectionTest: React.FC = () => {
   }, [message]);
 
   const handleTestStart = useCallback(() => {
+    // 记录发起测试时所在的 Tab：慢的旧请求返回时若用户已切换 Tab，
+    // 其结果将被 handleTestEnd 丢弃，避免类型错配/旧数据覆盖
+    testOriginRef.current = activeTab;
     setTesting(true);
     setResult(null);
-  }, []);
+  }, [activeTab]);
 
   const handleTestEnd = useCallback((res: TestResult) => {
+    // 仅接受"发起测试时所在 Tab"的结果
+    if (res.type !== testOriginRef.current) return;
     setResult(res);
     setTesting(false);
   }, []);
@@ -153,6 +162,11 @@ const ConnectionTest: React.FC = () => {
                 onTestEnd={handleTestEnd}
               />
             ),
+          },
+          {
+            key: 'ws',
+            label: <span style={{ fontWeight: 500 }}><DeploymentUnitOutlined /> WebSocket</span>,
+            children: <WebSocketTestPanel />,
           },
         ]}
       />

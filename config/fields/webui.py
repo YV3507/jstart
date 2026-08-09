@@ -13,8 +13,25 @@ WEBUI_ENABLED = True
 WEBUI_MOUNT_PATH = "/webui"
 """WebUI 在 NoneBot2 ASGI 上的挂载路径。访问地址为 http://host:port/webui。"""
 
-WEBUI_SECRET_KEY = "change-this-secret-key-in-production"
-"""WebUI JWT 令牌签名密钥。生产环境务必修改为随机字符串，防止令牌伪造。"""
+import hashlib as _hashlib
+
+from config.fields.access import ADMIN_IDS
+
+
+def _derive_default_secret_key() -> str:
+    """从 ADMIN_IDS 派生默认 JWT 密钥（与 auth.py 文档描述对齐）。
+
+    注意：ADMIN_IDS 默认值与派生算法公开于源码，因此派生值仅作为"未配置时
+    的最低保护"，生产环境必须通过 .env / 环境变量设置随机 WEBUI_SECRET_KEY，
+    否则攻击者可推导默认密钥并伪造管理员 JWT。
+    """
+    material = "jstart::" + ",".join(map(str, ADMIN_IDS))
+    return "jstart-secret-" + _hashlib.sha256(material.encode()).hexdigest()[:32]
+
+
+WEBUI_SECRET_KEY = _derive_default_secret_key()
+"""WebUI JWT 令牌签名密钥。默认从 ADMIN_IDS 派生，生产环境务必通过环境变量
+设置为随机字符串，防止令牌伪造。"""
 
 WEBUI_TOKEN_EXPIRE_HOURS = 8
 """WebUI 登录 JWT 令牌有效期（小时）。过期后需重新登录。"""
@@ -33,3 +50,17 @@ WEBUI_ENABLE_DOCS = False
 
 WEBUI_MAX_LOGIN_ATTEMPTS = 5
 """WebUI 登录最大失败尝试次数。超过后临时锁定 IP，防止暴力破解。"""
+
+WEBUI_TRUST_PROXY_HEADERS = False
+"""是否信任 X-Forwarded-For / X-Real-IP 等反向代理头。
+仅在 WebUI 部署于可信反向代理（Nginx/Caddy 等）之后时设为 True；
+否则攻击者可直接伪造代理头，绕过基于 IP 的登录失败锁定。"""
+
+WEBUI_APP_VERSION_CHECK = True
+"""是否启用移动端（webui-mobile APK）的版本检查。
+关闭后 /api/app/version 仍可用（返回版本信息），但 check_enabled=false，
+App 内的版本提示与更新引导将不再显示。"""
+
+WEBUI_APP_DOWNLOAD_URL = ""
+"""移动端 APK 下载直链（可选）。设置后 /api/app/version 的 download_url 返回该值，
+App 检测到新版本时可直接跳转下载。留空则不提供下载入口。"""
