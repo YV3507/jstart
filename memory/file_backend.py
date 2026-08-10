@@ -17,6 +17,7 @@
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
@@ -293,10 +294,8 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                     logger.info(f"从 JSONL 移除 {removed} 条已删除记录（{path.name}）")
                 except Exception as e:
                     logger.warning(f"移除 JSONL 记录: 重写 {path.name} 失败: {e}")
-                    try:
+                    with contextlib.suppress(Exception):
                         tmp.unlink(missing_ok=True)
-                    except Exception:
-                        pass
 
     async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
         """
@@ -463,7 +462,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                 f"WHERE mf.content MATCH ? AND {conv_filter} {type_filter} AND mf.timestamp < ? "
                 f"ORDER BY rank "
                 f"LIMIT ?",
-                tuple([cleaned_query] + conv_params + [exclude_before, top_k * 2]),
+                (cleaned_query, *conv_params, exclude_before, top_k * 2),
             )
             rows = await cursor.fetchall()
 
@@ -504,7 +503,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
                     f"WHERE {conv_filter} {type_filter} AND mf.timestamp < ? "
                     f"ORDER BY mf.timestamp DESC "
                     f"LIMIT ?",
-                    tuple(conv_params + [exclude_before, top_k]),
+                    (*conv_params, exclude_before, top_k),
                 )
                 rows = await cursor.fetchall()
 
@@ -681,10 +680,8 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         self._reconciliation_task = None
 
         if self._conn:
-            try:
+            with contextlib.suppress(Exception):
                 await self._conn.close()
-            except Exception:
-                pass
             self._conn = None
         await self._persist_recent_facts()
         logger.info("FileMemoryBackend 已关闭")

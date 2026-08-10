@@ -74,12 +74,13 @@ class TestDownloadImage(unittest.IsolatedAsyncioTestCase):
     @patch("httpx.AsyncClient")
     @patch("utils.media.media._get_cfg", return_value=_MOCK_NET_CFG)
     async def test_download_exception(self, mock_cfg, mock_client_class):
+        import httpx
         mock_client = AsyncMock()
-        mock_client.__aenter__.return_value.get = AsyncMock(side_effect=Exception("connection error"))
+        mock_client.__aenter__.return_value.get = AsyncMock(side_effect=httpx.ConnectError("connection error"))
         mock_client_class.return_value = mock_client
 
         # 修复后 download_image 会重抛异常使 @common_retry 生效
-        with self.assertRaises(Exception):
+        with self.assertRaises(httpx.ConnectError):
             await download_image("http://example.com/error.jpg")
 
 

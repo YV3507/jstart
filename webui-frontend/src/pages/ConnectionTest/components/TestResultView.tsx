@@ -8,7 +8,7 @@
 
 import React from 'react';
 import { Alert } from 'antd';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 import LLMResultCard from './LLMResultCard';
 import EmbeddingResultCard from './EmbeddingResultCard';
 import RerankResultCard from './RerankResultCard';

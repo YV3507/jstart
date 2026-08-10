@@ -9,10 +9,10 @@
 import React, { useCallback } from 'react';
 import { Form, Input, Button, Card } from 'antd';
 import { ThunderboltOutlined } from '@ant-design/icons';
-import { testRerank } from '../../../services/connectionTest';
+import { testRerank } from '@shared/services/connectionTest';
 import TestPanelLayout from '../../../components/TestPanelLayout';
 import TestResultView from '../components/TestResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 interface Props {
   defaultModel: string;

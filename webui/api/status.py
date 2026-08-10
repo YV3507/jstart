@@ -18,13 +18,16 @@
 """
 
 import asyncio
+import contextlib
+import json
 import os
 import platform
 import time
 from pathlib import Path
 
 import psutil
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 
 from base.config_view_base import get_config_view
 from base.service_registry import Services
@@ -167,10 +170,8 @@ async def get_status(
     memory_service = Services.memory()
     mem_stats = None
     if memory_service:
-        try:
+        with contextlib.suppress(Exception):
             mem_stats = await memory_service.get_stats()
-        except Exception:
-            pass
 
     # 系统资源（同步 IO 放入线程池，避免阻塞事件循环）
     cpu_info = await asyncio.to_thread(get_cpu_info)
@@ -208,3 +209,77 @@ async def get_status(
         "external_services": get_all_cb_stats(),
         "logs": logs,
     }
+
+
+# ── 实时日志流（SSE） ─────────────────────────────────────────
+
+def _read_log_increment(log_path: Path, pos: int) -> tuple[list[str], int]:
+    """从 pos 偏移读取新增日志行，返回 (新行列表, 新偏移)。
+
+    文件被轮转重建（当前大小 < 记录的 pos）时从头读取新文件，
+    避免 RotatingFileHandler 切分后永久丢失新日志。
+    """
+    try:
+        with open(log_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            if size < pos:
+                # 文件被轮转：从头读新文件
+                f.seek(0)
+                data = f.read()
+            else:
+                f.seek(pos)
+                data = f.read()
+            new_pos = f.tell()
+    except OSError:
+        return [], pos
+    if not data:
+        return [], new_pos
+    lines = [ln for ln in data.decode("utf-8", errors="replace").split("\n") if ln.strip()]
+    return lines, new_pos
+
+
+@router.get("/logs/stream")
+async def stream_logs(
+    request: Request,
+    tail: int = Query(default=200, ge=1, le=_MAX_LOG_LINES,
+                      description="初始回放的日志行数"),
+    _=Depends(verify_admin),
+):
+    """
+    SSE 实时日志流。
+
+    连接建立后先回放最近 tail 行（时间升序），随后每 1 秒增量推送
+    新写入日志文件的每一行；每 15 秒发送一次注释心跳防止代理超时。
+
+    客户端断开（fetch AbortController / 页面关闭）时生成器被取消，
+    轮询循环随 asyncio.CancelledError 正常退出，不残留后台任务。
+    行以 JSON 字符串传输（SSE `data:` 字段），保证换行/中文安全。
+    """
+    log_path = Path(__file__).parent.parent.parent / "logs" / "console.log"
+
+    async def event_gen():
+        if not log_path.exists():
+            yield f"event: error\ndata: {json.dumps('日志文件不存在', ensure_ascii=False)}\n\n"
+            return
+        # 初始回放
+        for line in await asyncio.to_thread(get_log_lines, tail):
+            yield f"data: {json.dumps(line, ensure_ascii=False)}\n\n"
+        # 增量轮询（初始偏移取当前文件末尾）
+        try:
+            with open(log_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                pos = f.tell()
+        except OSError:
+            return
+        tick = 0
+        while True:
+            new_lines, pos = await asyncio.to_thread(_read_log_increment, log_path, pos)
+            for line in new_lines:
+                yield f"data: {json.dumps(line, ensure_ascii=False)}\n\n"
+            tick += 1
+            if tick % 15 == 0:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")

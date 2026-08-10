@@ -9,6 +9,7 @@ MediaWiki API 仅用于后台异步更新，大幅降低请求频率避免 IP �
 """
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
@@ -161,10 +162,8 @@ class OniWikiTool(BaseTool):
         # 删除磁盘文件
         cache_path = cls._cache_path()
         if cache_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 cache_path.unlink()
-            except OSError:
-                pass
         logger.debug(f"[OniWikiTool] 持久缓存已清除: {old_count} 条记录")
 
     # ── RAG 匹配 ─────────────────────────────────────────────────

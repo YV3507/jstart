@@ -21,8 +21,14 @@ from utils.infra.savings import SavingsMeasurement, collector
 from utils.state.compaction import (
     CompactionHistoryEntry,
     is_backing_off,
+)
+from utils.state.compaction import (
     record as _record_compaction,
+)
+from utils.state.compaction import (
     record_failure as _record_compaction_failure,
+)
+from utils.state.compaction import (
     reset_backoff as _reset_compaction_backoff,
 )
 from utils.state.conversation_store import get_context as _get_conversation_context
@@ -211,7 +217,7 @@ class AgentCompactionMixin:
                         )
                         if not exempt:
                             pairs.append({
-                                "indices": [i] + tool_indices,
+                                "indices": [i, *tool_indices],
                                 "assistant": msg,
                                 "tools": tools,
                             })
@@ -410,8 +416,7 @@ class AgentCompactionMixin:
         base_dir = Path("data/tool-results")
         if not base_dir.is_absolute():
             base_dir = Path.cwd() / base_dir
-        store_dir = base_dir / conversation_id
-        return store_dir
+        return base_dir / conversation_id
 
     def _write_tool_result_file(self, content: str, tool_call_id: str, conversation_id: str) -> Path:
         """将工具结果落盘为 JSON 文件（同步 IO，供 async/sync 两处复用）。

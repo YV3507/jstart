@@ -26,8 +26,8 @@ import {
   Col,
 } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import type { ProxyTestResponse } from '../../types';
-import { formatJsonBody, isValidJson } from '../../utils/stringify';
+import type { ProxyTestResponse } from '@shared/types';
+import { formatJsonBody, isValidJson } from '@shared/utils/stringify';
 
 /** GenericResultCard 组件 Props */
 interface Props {

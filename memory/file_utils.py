@@ -11,7 +11,8 @@
 
 import re
 import warnings
-from typing import TYPE_CHECKING
+
+import jieba
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
 
@@ -28,8 +29,6 @@ with warnings.catch_warnings():
     except ImportError:
         _HAS_JEBA_IMPORT = False
 
-if TYPE_CHECKING:
-    import jieba
 
 if _HAS_JEBA:
     import logging

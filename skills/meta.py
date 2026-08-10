@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-
 # ── 异常 ──────────────────────────────────────────────────────
 
 
@@ -92,11 +91,11 @@ class SkillMeta:
             with open(json_path, encoding="utf-8") as f:
                 data = json.load(f)
         except json.JSONDecodeError as e:
-            raise SkillValidationError(f"skill.json 格式错误: {e}")
+            raise SkillValidationError(f"skill.json 格式错误: {e}") from None
         except FileNotFoundError:
-            raise SkillValidationError(f"文件不存在: {json_path}")
+            raise SkillValidationError(f"文件不存在: {json_path}") from None
         except OSError as e:
-            raise SkillValidationError(f"读取文件失败: {e}")
+            raise SkillValidationError(f"读取文件失败: {e}") from None
 
         return cls._from_dict(data, source_path)
 

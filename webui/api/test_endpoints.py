@@ -121,7 +121,7 @@ async def test_llm(
             timeout=cfg.llm_timeout
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"无法初始化 LLM 客户端: {e}")
+        raise HTTPException(status_code=500, detail=f"无法初始化 LLM 客户端: {e}") from None
 
     start = time.time()
     try:
@@ -136,13 +136,13 @@ async def test_llm(
         )
     except asyncio.TimeoutError:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=504, detail=f"请求超时（{cfg.llm_timeout}秒），耗时 {elapsed:.0f} ms")
+        raise HTTPException(status_code=504, detail=f"请求超时（{cfg.llm_timeout}秒），耗时 {elapsed:.0f} ms") from None
     except OpenAIError as e:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=502, detail=f"LLM 请求失败: {e}（耗时 {elapsed:.0f} ms）")
+        raise HTTPException(status_code=502, detail=f"LLM 请求失败: {e}（耗时 {elapsed:.0f} ms）") from None
     except Exception as e:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=500, detail=f"未知错误: {e}（耗时 {elapsed:.0f} ms）")
+        raise HTTPException(status_code=500, detail=f"未知错误: {e}（耗时 {elapsed:.0f} ms）") from None
     finally:
         # 显式关闭客户端，避免每次测试泄漏底层 httpx 连接池
         await client.close()
@@ -206,10 +206,10 @@ async def test_embedding(
             }
     except httpx.TimeoutException:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms")
+        raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms") from None
     except Exception as e:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=500, detail=f"嵌入测试异常: {e}，耗时 {elapsed:.0f} ms")
+        raise HTTPException(status_code=500, detail=f"嵌入测试异常: {e}，耗时 {elapsed:.0f} ms") from None
 
 
 @test_router.post("/test-rerank")
@@ -260,10 +260,10 @@ async def test_rerank(
             }
     except httpx.TimeoutException:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms")
+        raise HTTPException(status_code=504, detail=f"请求超时，耗时 {elapsed:.0f} ms") from None
     except Exception as e:
         elapsed = (time.time() - start) * 1000
-        raise HTTPException(status_code=500, detail=f"重排序测试异常: {e}，耗时 {elapsed:.0f} ms")
+        raise HTTPException(status_code=500, detail=f"重排序测试异常: {e}，耗时 {elapsed:.0f} ms") from None
 
 
 @test_router.post("/proxy-test")
@@ -348,7 +348,7 @@ async def proxy_test(
                 resp = await client.post(url, headers=headers, data=body)
             elif encoding == "raw":
                 # 原始字符串透传，需前端在 headers 中提供 Content-Type
-                if isinstance(body, dict) or isinstance(body, list):
+                if isinstance(body, (dict, list)):
                     raise HTTPException(status_code=400, detail="raw 编码要求 body 为字符串")
                 resp = await client.request(method, url, headers=headers, content=body)
 
@@ -367,10 +367,10 @@ async def proxy_test(
             }
     except httpx.TimeoutException:
         elapsed = int((time.time() - start) * 1000)
-        raise HTTPException(status_code=504, detail=f"请求超时 ({timeout}s)，耗时 {elapsed}ms")
+        raise HTTPException(status_code=504, detail=f"请求超时 ({timeout}s)，耗时 {elapsed}ms") from None
     except Exception as e:
         elapsed = int((time.time() - start) * 1000)
-        raise HTTPException(status_code=500, detail=f"代理请求异常: {e}，耗时 {elapsed}ms")
+        raise HTTPException(status_code=500, detail=f"代理请求异常: {e}，耗时 {elapsed}ms") from None
 
 
 @test_router.post("/baidu-token")
@@ -423,6 +423,6 @@ async def get_baidu_token(_=Depends(verify_admin)):
                 "source": "fresh"
             }
     except httpx.TimeoutException:
-        raise HTTPException(status_code=504, detail="请求百度鉴权接口超时")
+        raise HTTPException(status_code=504, detail="请求百度鉴权接口超时") from None
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取百度 token 异常: {e}")
+        raise HTTPException(status_code=500, detail=f"获取百度 token 异常: {e}") from None

@@ -18,17 +18,20 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger as loguru_logger
 from nonebot.adapters.onebot.v11 import Adapter as ONEBOT_V11_ADAPTER
 
 from base.runtime import RuntimeProtocol
 from config.logging_config import setup_nonebot_log_level
-from core.config_view import EntryConfig
 from utils.infra.logger import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
+
+    from core.config_view import EntryConfig
 
 
 class NoneBotRuntime(RuntimeProtocol):
@@ -45,6 +48,8 @@ class NoneBotRuntime(RuntimeProtocol):
         """启动时间戳"""
         self._startup_hooks: list[Callable[[], Coroutine[Any, Any, None]]] = []
         """待注册的启动协程列表"""
+        self._shutdown_hooks: list[Callable[[], Coroutine[Any, Any, None]]] = []
+        """待注册的关闭协程列表"""
 
     # ── 初始化 ───────────────────────────────────────────────────
 
@@ -74,6 +79,13 @@ class NoneBotRuntime(RuntimeProtocol):
                 await _hook()
         self._startup_hooks.clear()
 
+        # 注册之前收集的 on_shutdown 钩子
+        for hook in self._shutdown_hooks:
+            @driver.on_shutdown
+            async def _run_shutdown_hook(_hook=hook):
+                await _hook()
+        self._shutdown_hooks.clear()
+
         # loguru 文件输出
         log_file = Path(__file__).resolve().parent.parent / "logs" / "console.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +114,22 @@ class NoneBotRuntime(RuntimeProtocol):
             self._startup_hooks.append(coro)
         else:
             @self.driver.on_startup
+            async def _run(_coro=coro):
+                await _coro()
+
+    def on_shutdown(self, coro: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """注册关闭协程（NoneBot driver.on_shutdown 钩子）。
+
+        与 on_startup 相同：init() 之前调用时暂存，init() 时统一注册到 driver。
+        用于在框架自身事件循环内执行清理逻辑，避免跨循环操作。
+
+        Args:
+            coro: 无参数异步函数，在框架关闭时执行
+        """
+        if self.driver is None:
+            self._shutdown_hooks.append(coro)
+        else:
+            @self.driver.on_shutdown
             async def _run(_coro=coro):
                 await _coro()
 

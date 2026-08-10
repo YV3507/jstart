@@ -196,7 +196,7 @@ async def update_meme_tags(
         return {"message": "Tags updated"}
     except Exception as e:
         logger.error(f"更新标签失败: {e}")
-        raise HTTPException(status_code=500, detail=f"Database error: {e!s}")
+        raise HTTPException(status_code=500, detail=f"Database error: {e!s}") from None
 
 
 @router.delete("/{meme_id}")

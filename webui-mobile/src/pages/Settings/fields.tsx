@@ -6,8 +6,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Switch, Selector, Slider, TextArea, Tag } from 'antd-mobile';
-import type { ConfigItem } from '../../types';
-import { FIELD_TOOLTIPS, FIELD_OPTIONS } from './fieldConfig';
+import type { ConfigItem } from '@shared/types';
+import { FIELD_TOOLTIPS, FIELD_OPTIONS } from '@shared/config/fieldConfig';
 
 /** Slider 单值模式：将 SliderValue（number | [number, number]）收敛为 number */
 const toSliderNumber = (v: number | [number, number]): number =>

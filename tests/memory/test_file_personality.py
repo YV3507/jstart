@@ -54,11 +54,13 @@ class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
              "content": "今天天气怎么样？", "timestamp": now},
         ]
 
-        with patch("memory.file_personality.os.replace") as mock_replace:
-            with patch("memory.file_personality.generate_narrative_summary",
-                       AsyncMock(return_value="叙事摘要内容")):
-                await FilePersonalityMixin._update_personality_file(host, records, retention_days=90)
-                self.assertGreaterEqual(mock_replace.call_count, 2)
+        with (
+            patch("memory.file_personality.os.replace") as mock_replace,
+            patch("memory.file_personality.generate_narrative_summary",
+                  AsyncMock(return_value="叙事摘要内容")),
+        ):
+            await FilePersonalityMixin._update_personality_file(host, records, retention_days=90)
+            self.assertGreaterEqual(mock_replace.call_count, 2)
 
     async def test_narrative_summary_with_enough_records(self):
         from memory.file_personality import FilePersonalityMixin
@@ -74,10 +76,12 @@ class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
             })
 
         mock_narrative = AsyncMock(return_value="叙事摘要内容")
-        with patch("memory.file_personality.generate_narrative_summary", mock_narrative):
-            with patch("memory.file_personality.os.replace"):
-                await FilePersonalityMixin._update_personality_file(host, many_records, retention_days=90)
-                mock_narrative.assert_awaited_once()
+        with (
+            patch("memory.file_personality.generate_narrative_summary", mock_narrative),
+            patch("memory.file_personality.os.replace"),
+        ):
+            await FilePersonalityMixin._update_personality_file(host, many_records, retention_days=90)
+            mock_narrative.assert_awaited_once()
 
 
 class TestExtractEntities(unittest.IsolatedAsyncioTestCase):

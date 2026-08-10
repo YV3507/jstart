@@ -12,8 +12,8 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
-import { getStatus } from '../services/status';
-import type { SystemStatus } from '../types';
+import { getStatus } from '@shared/services/status';
+import type { SystemStatus } from '@shared/types';
 
 /** useStatus 配置选项 */
 interface UseStatusOptions {

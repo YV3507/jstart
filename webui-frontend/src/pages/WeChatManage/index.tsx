@@ -21,8 +21,8 @@ import {
   CloseCircleOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { getWeChatStatus, getWeChatQrcode, disconnectWeChat, reconnectWeChat, reloginWeChat, calcFakeQq } from '../../services/wechat';
-import type { WeChatStatus } from '../../services/wechat';
+import { getWeChatStatus, getWeChatQrcode, disconnectWeChat, reconnectWeChat, reloginWeChat, calcFakeQq } from '@shared/services/wechat';
+import type { WeChatStatus } from '@shared/services/wechat';
 
 const { Text } = Typography;
 

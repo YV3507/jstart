@@ -23,9 +23,12 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from utils.infra.logger import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class _AggregationBuffer:

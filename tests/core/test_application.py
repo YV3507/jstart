@@ -87,7 +87,7 @@ class TestApplicationPhaseOrder(unittest.TestCase):
         app.mount_wechat = track_phase("mount_wechat")  # type: ignore[assignment]
 
         # Mock run 方法本身以避免实际启动
-        with patch.object(app, "run", wraps=app.run) as wrapped_run:
+        with patch.object(app, "run", wraps=app.run):
             # 手动模拟 run 的核心逻辑
             app.bootstrap()
             app.init_framework(None)  # type: ignore[arg-type]

@@ -232,7 +232,7 @@ async def _build_agent_messages(
         # 以 context 的时间正序为基准合并 history，保证消息时间正序。
         # 不能凭"集合差"推断新旧：普通模式轮次的消息进 context 但不进 history，
         # 简单把差集整体放 history 之前或之后都会产生时间倒序（此前缺陷）。
-        history_keys = {_msg_key(h, normalize=True) for h in agent_history}
+        {_msg_key(h, normalize=True) for h in agent_history}
         history_by_key = {_msg_key(h, normalize=True): h for h in agent_history}
         consumed: set = set()
         merged: list = []

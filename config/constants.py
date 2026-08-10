@@ -149,7 +149,6 @@ def validate_field_visibility() -> list[tuple[str, str]]:
         classified = set(FIELD_VISIBILITY.keys())
 
         extra = classified - settings_fields
-        implicit_read_write = settings_fields - classified
 
         if extra:
             results.append(("error",

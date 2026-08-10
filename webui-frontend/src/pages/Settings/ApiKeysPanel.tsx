@@ -9,9 +9,9 @@
 import React, { useState, useMemo } from 'react';
 import { Form, Input, Button, Card, Typography, App } from 'antd';
 import { KeyOutlined, SaveOutlined } from '@ant-design/icons';
-import { updateApiKeys } from '../../services/config';
-import type { ConfigMap } from '../../types';
-import { FIELD_TOOLTIPS } from './fieldConfig';
+import { updateApiKeys } from '@shared/services/config';
+import type { ConfigMap } from '@shared/types';
+import { FIELD_TOOLTIPS } from '@shared/config/fieldConfig';
 
 const { Text } = Typography;
 

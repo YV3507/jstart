@@ -30,14 +30,14 @@ if str(PROJECT_ROOT) not in sys.path:
 
 def _make_cfg(**overrides):
     """构造 parser 测试配置（覆盖 _get_cfg 的返回值）。"""
-    defaults = dict(
-        max_context_length=2000,
-        reply_max_depth=3,
-        parse_cache_size=100,
-        parse_cache_ttl=300,
-        enable_reply_context=True,
-        enable_forward_context=True,
-    )
+    defaults = {
+        "max_context_length": 2000,
+        "reply_max_depth": 3,
+        "parse_cache_size": 100,
+        "parse_cache_ttl": 300,
+        "enable_reply_context": True,
+        "enable_forward_context": True,
+    }
     defaults.update(overrides)
     return MagicMock(**defaults)
 

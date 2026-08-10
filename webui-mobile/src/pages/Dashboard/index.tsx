@@ -9,7 +9,7 @@
 import React, { useEffect } from 'react';
 import { Card, Tag, ProgressCircle, Grid, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
-import { formatUptime } from '../../utils/format';
+import { formatUptime } from '@shared/utils/format';
 import { useStatus } from '../../hooks/useStatus';
 import Hitokoto from '../../components/Hitokoto';
 import VersionCheck from '../../components/VersionCheck';

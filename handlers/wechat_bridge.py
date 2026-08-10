@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import contextlib
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -53,14 +54,12 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
         )
     except Exception as e:
         logger.error(f"微信消息处理管线异常: {e}", exc_info=True)
-        try:
+        with contextlib.suppress(Exception):
             await adapter.send_message(
                 target=str(event.user_id),
                 message=OutgoingMessage.text("处理消息时遇到错误，请稍后再试。"),
                 is_group=False,
             )
-        except Exception:
-            pass
 
 
 def setup_wechat_bridge() -> list[Callable[[], Coroutine[Any, Any, None]]]:

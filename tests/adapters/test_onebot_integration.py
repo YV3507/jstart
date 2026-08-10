@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 _HAS_NONEBOT = False
 try:
-    import nonebot
+    import nonebot  # noqa: F401 — 仅用于探测 nonebot 可用性
     _HAS_NONEBOT = True
 except ImportError:
     pass
@@ -211,7 +211,7 @@ class TestOneBotMessageConversion(unittest.TestCase):
         try:
             from nonebot.adapters.onebot.v11 import Message, MessageSegment
         except ImportError:
-            raise unittest.SkipTest("需要 nonebot-adapters-onebot 包")
+            raise unittest.SkipTest("需要 nonebot-adapters-onebot 包") from None
         self.MSG_SEG = MessageSegment
         self.MSG = Message
 
@@ -312,7 +312,7 @@ class TestNapCatCompat(unittest.TestCase):
         try:
             from nonebot.adapters.onebot.v11 import Message, MessageSegment
         except ImportError:
-            raise unittest.SkipTest("需要 nonebot-adapters-onebot 包")
+            raise unittest.SkipTest("需要 nonebot-adapters-onebot 包") from None
         self.MSG_SEG = MessageSegment
         self.MSG = Message
 

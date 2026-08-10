@@ -7,7 +7,7 @@
  * 提交时再反解回原始 5 个字段写入后端。
  */
 
-import type { ConfigMap, ConfigSection } from '../../types';
+import type { ConfigMap, ConfigSection } from '../types';
 
 export const INT_LIST_FIELDS = [
   'admin_ids',

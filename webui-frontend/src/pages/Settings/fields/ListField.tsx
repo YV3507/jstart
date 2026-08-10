@@ -11,7 +11,7 @@
 import React, { useState } from 'react';
 import { Select, Button, Modal, Input, Typography, Form } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
-import type { ConfigItem } from '../../../types';
+import type { ConfigItem } from '@shared/types';
 import FieldWrapper from './FieldWrapper';
 
 const { Text } = Typography;

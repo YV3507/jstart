@@ -29,9 +29,11 @@ from utils.text.meme_utils import (
     split_meme_segments,
 )
 from utils.text.mermaid_renderer import _MERMAID_TAG_RE, get_mermaid_image_path
-from utils.throttle.throttle import wait_for_send_capacity
 
-from utils.text.text_utils import log_sent_message
+# 保留该导入：tests/pipeline/test_message_sender.py 有 24 处
+# @patch("pipeline.message_sender.log_sent_message") 以此为补丁目标
+from utils.text.text_utils import log_sent_message  # noqa: F401 — 测试补丁目标
+from utils.throttle.throttle import wait_for_send_capacity
 
 if TYPE_CHECKING:
     from base.bot_protocol import BotProtocol
@@ -308,12 +310,12 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             return await self._send_with_retry(
                 OutgoingMessage(segments=segments), seg_desc, is_first,
             )
-        elif seg_type == "image":
+        if seg_type == "image":
             seg_desc = f"image:{seg.get('content', '')[:30]}"
             return await self._send_with_retry(
                 OutgoingMessage.image(seg["content"]), seg_desc, is_first,
             )
-        elif seg_type == "mface":
+        if seg_type == "mface":
             seg_desc = f"mface:{seg.get('summary', '')}"
             return await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.mface(
@@ -324,7 +326,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                 )]),
                 seg_desc, is_first,
             )
-        elif seg_type == "face":
+        if seg_type == "face":
             seg_desc = f"face:{seg.get('id', '')}"
             return await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.face(seg["id"])]),
@@ -505,9 +507,7 @@ class MessageSender:
         """判断是否使用合并转发。"""
         cfg = _get_cfg()
         total_text_len = sum(len(s["content"]) for s in resolved if s["type"] == "text")
-        if cfg.forward_threshold <= 0 or total_text_len <= cfg.forward_threshold:
-            return False
-        return True
+        return not (cfg.forward_threshold <= 0 or total_text_len <= cfg.forward_threshold)
 
     async def _resolve_and_filter_segments(
         self, raw_segments: list, meme_service: Any | None,

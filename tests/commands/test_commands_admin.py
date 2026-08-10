@@ -79,9 +79,13 @@ class TestHotReloadLogic(unittest.TestCase):
         async def run():
             async def task():
                 results.append("done")
-            asyncio.create_task(task())
-            await asyncio.sleep(0.01)
-            self.assertIn("done", results)
+            # 持有引用防 GC 取消；done 时显式回收
+            t = asyncio.create_task(task())
+            try:
+                await asyncio.sleep(0.01)
+                self.assertIn("done", results)
+            finally:
+                t.cancel()
 
         asyncio.run(run())
 

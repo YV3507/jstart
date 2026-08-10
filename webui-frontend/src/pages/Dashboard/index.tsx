@@ -20,7 +20,7 @@ import {
   CloudServerOutlined,
   ApiOutlined,
 } from '@ant-design/icons';
-import { formatUptime } from '../../utils/format';
+import { formatUptime } from '@shared/utils/format';
 import { useStatus } from '../../hooks/useStatus';
 import Hitokoto from '../../components/Hitokoto';
 

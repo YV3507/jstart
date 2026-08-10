@@ -94,11 +94,15 @@ webui-mobile/
 ### 4.2 构建命令
 
 ```bash
-npm run build                 # 前端构建（dist/）
+npm run build                 # 前端构建（dist/，含图片压缩 + gzip 预压缩）
 npx cap sync android          # 同步资源到 Android 工程
 cd android
 .\gradlew.bat assembleDebug   # debug APK（4.27 MB @ 2026-08-05）
 ```
+
+> 构建优化（与桌面端一致）：`vite-plugin-image-optimizer`（PNG/JPEG/WebP 质量 80，图标/启动图
+> 总体积缩减约 2/3）+ `vite-plugin-compression`（gzip 预压缩）。APK 为纯离线资源内联，
+> 图片优化直接反映为 APK 体积下降。
 
 ### 4.3 发布就绪（Phase 4，2026-08-05 部分完成）
 
@@ -111,10 +115,14 @@ cd android
       环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项
       `WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck`
       组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
-- [ ] **release 签名**（暂缓）：生成 keystore（`keytool -genkey ...`），配置
-      `android/app/build.gradle` 的 `signingConfigs`；私钥不入库
-- [ ] **分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
-      发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`。
+- [x] **release 签名**：`python scripts/generate_release_keystore.py`（跨平台）一键生成
+      keystore（RSA 2048 + 随机密码）与 `keystore.properties`；`android/app/build.gradle`
+      读取该文件配置 `signingConfigs.release`，缺失时 release 构建退化为 debug 签名
+      （开发/CI 验证），正式分发前执行脚本并妥善备份私钥。私钥不入库
+      （`*.jks` / `keystore.properties` 均被 `.gitignore` 忽略）。
+- [x] **分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
+      发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`
+      （App 内 `VersionCheck` 组件在检测到新版本时直接展示下载链接）。
 
 ### 4.4 打磨完成（Phase 5，2026-08-05）
 
@@ -133,8 +141,8 @@ cd android
 
 | 阶段 | 内容 | 优先级 |
 |------|------|--------|
-| Phase 4 分发就绪 | 版本同步 ✅、版本检查接口 ✅；release 签名（暂缓）、分发渠道流程待办 | P0 |
-| Phase 2 共享层收敛 | 抽 `webui-shared`（services/types/fieldConfig/request）单一代码源，消除双端 40 个同路径文件（5364 LOC）分叉，保障"与本体完全同步" | P1 |
+| Phase 4 分发就绪 | 版本同步 ✅、版本检查接口 ✅、release 签名 ✅（脚本+signingConfigs）、分发渠道 ✅（Releases 直链，发布时填 `WEBUI_APP_DOWNLOAD_URL`） | P0 |
+| Phase 2 共享层收敛 | 已抽 `webui-shared/`（types / services 8 个 / utils：format·logParser·stringify·request / fieldConfig·configTransform，共 15 文件），双端经 `@shared` 别名引用单一代码源；本地重复副本已删除（frontend 40→25、mobile 26→11 文件引用共享层），双端构建通过 | P1 |
 | Phase 5 打磨 | 图标/启动屏 ✅、back 键 ✅、扫码配置 ✅（待真机验证）、首启引导 ✅ | P2 |
 
 进度跟踪见 [`TODO.md`](TODO.md) 第四节。

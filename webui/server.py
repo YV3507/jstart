@@ -40,7 +40,17 @@ def _get_cfg() -> WebUIConfig:
     return get_config_view(WebUIConfig)
 
 
-from .api import app_version, auth, expression, meme, memory, status, test_endpoints, wechat
+from .api import (
+    app_version,
+    auth,
+    expression,
+    files,
+    meme,
+    memory,
+    status,
+    test_endpoints,
+    wechat,
+)
 from .api import config as config_api
 from .api import metrics as metrics_api
 
@@ -181,6 +191,7 @@ def create_webui_app() -> FastAPI:
     api_router.include_router(memory.router, prefix="/memory", tags=["记忆管理"])
     api_router.include_router(metrics_api.router, prefix="", tags=["指标"])
     api_router.include_router(app_version.router, prefix="/app", tags=["版本"])
+    api_router.include_router(files.router, prefix="/files", tags=["文件管理"])
 
     app.include_router(api_router)
 

@@ -22,8 +22,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Coroutine
 
 
 @runtime_checkable
@@ -47,6 +49,14 @@ class RuntimeProtocol(Protocol):
 
         Args:
             coro: 无参数异步函数，在框架启动时执行
+        """
+        ...
+
+    def on_shutdown(self, coro: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """注册关闭协程（在框架事件循环内执行，避免跨循环操作）。
+
+        Args:
+            coro: 无参数异步函数，在框架关闭时执行
         """
         ...
 

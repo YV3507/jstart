@@ -227,8 +227,8 @@ def save_personality_files(personality_dir: Path, all_records: list, retention_d
     for uid, records in sorted(user_groups.items()):
         user_facts += f"## 用户 {uid}\n\n"
         user_facts += f"- 相关消息数: {len(records)}\n"
-        user_names = set(r.get("user_name", "") for r in records
-                         if r.get("role") == "user" and r.get("user_name"))
+        user_names = {r.get("user_name", "") for r in records
+                         if r.get("role") == "user" and r.get("user_name")}
         if user_names:
             user_facts += f"- 曾用昵称: {', '.join(user_names)}\n"
 

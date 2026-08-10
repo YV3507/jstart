@@ -205,7 +205,7 @@ class TestParsePokeTargets(unittest.TestCase):
             at_targets=[],
             self_id=10000,
             sender_id=55555,
-            command_starts=tuple(),
+            command_starts=(),
         )
         self.assertEqual(targets, [123])
 

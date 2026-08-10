@@ -90,14 +90,14 @@ def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) 
             user_id = int(sub)
         except (ValueError, TypeError):
             # 恶意构造的 sub 非法数字（如用可推导默认密钥伪造），统一按无效令牌拒绝
-            raise HTTPException(status_code=401, detail="Invalid token")
+            raise HTTPException(status_code=401, detail="Invalid token") from None
         if user_id not in cfg.admin_ids:
             raise HTTPException(status_code=403, detail="Not admin")
         return user_id
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
+        raise HTTPException(status_code=401, detail="Token expired") from None
     except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        raise HTTPException(status_code=401, detail="Invalid token") from None
 
 def _is_private_ip(ip: str) -> bool:
     """精确判断 IP 是否为内网/回环/链路本地/保留地址（IPv4/IPv6 通用）。"""

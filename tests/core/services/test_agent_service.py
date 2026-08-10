@@ -187,7 +187,7 @@ class TestAgentService(unittest.IsolatedAsyncioTestCase):
     async def test_get_tools(self):
         from core.services.agent import AgentService
         service = AgentService(cfg=_MOCK_AGENT_CFG)
-        tools = service.get_tools()
+        service.get_tools()
         self._mock_registry.to_openai_functions.assert_called_once()
 
 

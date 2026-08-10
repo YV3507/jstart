@@ -13,7 +13,6 @@
     get_or_create_fake_qq（伪QQ映射）
 """
 
-import asyncio
 import sys
 import time
 import unittest
@@ -28,8 +27,8 @@ from adapters.wechat import degrade as _wechat_degrade
 from adapters.wechat import event as _wechat_event
 from adapters.wechat import heartbeat as _wechat_heartbeat
 from adapters.wechat import message as _wechat_message
-from utils.throttle import sliding_window as _wechat_rate_limiter
 from adapters.wechat.bot import WeChatBotAdapter
+from utils.throttle import sliding_window as _wechat_rate_limiter
 
 
 def _make_msg(text: str = "", msg_type: str = "text",
@@ -207,6 +206,14 @@ class TestResolveImageLabel(unittest.TestCase):
         mock_resolver.assert_called_once_with("a" * 64)
         self.assertEqual(result, "[表情：开心]")
 
+    def test_meme_resolver_skipped_in_text_only(self):
+        """text_only 模式：不查询 memes.db，直接降为 [图片]。"""
+        mock_resolver = MagicMock(return_value="开心")
+        _wechat_message.try_resolve_meme_label = mock_resolver
+        result = _wechat_message._resolve_image_label("a" * 64, use_meme_label=False)
+        mock_resolver.assert_not_called()
+        self.assertEqual(result, "[表情]")
+
     def test_url_cleaned(self):
         result = _wechat_message._resolve_image_label(
             "http://example.com/img.jpg?token=abc#frag"
@@ -253,6 +260,44 @@ class TestOnebotMessageToText(unittest.TestCase):
         ])
         self.assertIn("看", result)
         self.assertIn("[图片]", result)
+
+    def test_meme_label_kept_in_normal_mode(self):
+        """normal 模式：图片哈希命中 memes.db 时保留 [表情：标签]。"""
+        _wechat_message.try_resolve_meme_label = MagicMock(return_value="开心")
+        try:
+            result = _wechat_message.onebot_message_to_text(
+                [{"type": "image", "data": {"file": "a" * 64}}]
+            )
+            self.assertEqual(result, "[表情：开心]")
+        finally:
+            _wechat_message.try_resolve_meme_label = None
+
+    def test_meme_label_skipped_in_text_only(self):
+        """text_only 模式：图片统一降为 [图片]，不解析 memes.db 标签。"""
+        _wechat_message.try_resolve_meme_label = MagicMock(return_value="开心")
+        try:
+            result = _wechat_message.onebot_message_to_text(
+                [{"type": "image", "data": {"file": "a" * 64}}],
+                use_meme_label=False,
+            )
+            self.assertEqual(result, "[表情]")
+        finally:
+            _wechat_message.try_resolve_meme_label = None
+
+    def test_mface_normal_keeps_key(self):
+        """normal 模式：mface 保留 key 标记。"""
+        result = _wechat_message.onebot_message_to_text(
+            [{"type": "mface", "data": {"key": "doge"}}]
+        )
+        self.assertEqual(result, "[doge]")
+
+    def test_mface_text_only_generic(self):
+        """text_only 模式：mface 降为通用 [表情]。"""
+        result = _wechat_message.onebot_message_to_text(
+            [{"type": "mface", "data": {"key": "doge"}}],
+            use_meme_label=False,
+        )
+        self.assertEqual(result, "[表情]")
 
 
 # =============================================================================

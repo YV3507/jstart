@@ -11,7 +11,6 @@ NapCat 扩展管理员命令。
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from nonebot.exception import FinishedException
@@ -21,6 +20,8 @@ from utils.infra.errors import is_api_error
 from utils.infra.logger import logger
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
 

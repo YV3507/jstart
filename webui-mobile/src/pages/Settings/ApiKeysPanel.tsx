@@ -6,9 +6,9 @@
 
 import React, { useState, useMemo } from 'react';
 import { Form, Input, Button, Card, Toast } from 'antd-mobile';
-import { updateApiKeys } from '../../services/config';
-import type { ConfigMap } from '../../types';
-import { FIELD_TOOLTIPS } from './fieldConfig';
+import { updateApiKeys } from '@shared/services/config';
+import type { ConfigMap } from '@shared/types';
+import { FIELD_TOOLTIPS } from '@shared/config/fieldConfig';
 
 interface Props {
   configMap: ConfigMap;

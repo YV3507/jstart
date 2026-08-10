@@ -1,9 +1,10 @@
 // webui-mobile/src/main.tsx
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { unstableSetRender } from 'antd-mobile';
+import { unstableSetRender, Toast } from 'antd-mobile';
 import 'antd-mobile/es/global';
 import 'amfe-flexible';
+import { configureApiClient } from '@shared/utils/request';
 import App from './App';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import './styles/global.css';
@@ -20,6 +21,9 @@ unstableSetRender((node, container) => {
     root.unmount();
   };
 });
+
+// 配置共享请求层的全局错误提示（使用 antd-mobile 的 Toast 通知用户）
+configureApiClient({ notifyError: (msg) => Toast.show(msg) });
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

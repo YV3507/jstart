@@ -14,8 +14,8 @@
 
 import React from 'react';
 import { Tooltip, Tag, Form } from 'antd';
-import type { ConfigItem } from '../../types';
-import { FIELD_TOOLTIPS, FIELD_OPTIONS } from './fieldConfig';
+import type { ConfigItem } from '@shared/types';
+import { FIELD_TOOLTIPS, FIELD_OPTIONS } from '@shared/config/fieldConfig';
 
 // 导入各独立字段组件
 import BoolField from './fields/BoolField';

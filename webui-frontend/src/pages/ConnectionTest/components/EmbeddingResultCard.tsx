@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { Card, Typography, Row, Col } from 'antd';
-import type { EmbeddingTestResponse } from '../../../types';
+import type { EmbeddingTestResponse } from '@shared/types';
 
 const { Text } = Typography;
 

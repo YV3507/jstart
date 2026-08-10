@@ -100,7 +100,7 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
 
         from skills.meta import SkillMeta
 
-        meta = SkillMeta(
+        return SkillMeta(
             name=name,
             description="A test skill",
             language=language,
@@ -108,7 +108,6 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             mode=mode,
             source_path=Path(f"data/skills/{name}/main.py"),
         )
-        return meta
 
     def _make_pool(self, result: dict | None = None):
         """构造进程池 Mock：async_execute 为 AsyncMock，其余方法为同步 Mock。
@@ -408,11 +407,13 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             skill_worker_timeout=60,
             skill_worker_memory_mb=16,
         )
-        with patch("core.tools.skill_execution._get_cfg", return_value=cfg):
-            with patch(
+        with (
+            patch("core.tools.skill_execution._get_cfg", return_value=cfg),
+            patch(
                 "skills.sandbox.apply_sandbox", return_value="safe"
-            ) as m_sandbox:
-                await tool.execute(skill_name="cap_memory")
+            ) as m_sandbox,
+        ):
+            await tool.execute(skill_name="cap_memory")
         self.assertEqual(m_sandbox.call_args.kwargs["memory_mb"], 16)
 
     async def test_execute_applies_max_workers_config(self):

@@ -7,9 +7,9 @@
 
 import React, { useCallback } from 'react';
 import { Form, Input, Stepper, Switch, Selector, Button, Card } from 'antd-mobile';
-import { proxyTest } from '../../../services/connectionTest';
+import { proxyTest } from '@shared/services/connectionTest';
 import ResultView from '../ResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 interface Props {
   defaultEndpoint: string;

@@ -14,8 +14,8 @@ import type {
   EmbeddingTestResponse,
   RerankTestResponse,
   ProxyTestResponse,
-} from '../../types';
-import { formatJsonBody, isValidJson } from '../../utils/stringify';
+} from '@shared/types';
+import { formatJsonBody, isValidJson } from '@shared/utils/stringify';
 
 /** 复制文本到剪贴板 */
 const copyText = (text: string, msg = '已复制到剪贴板') => {

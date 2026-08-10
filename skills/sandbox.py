@@ -239,9 +239,8 @@ class ASTSanitizer(ast.NodeTransformer):
             return _make_fallback_code(f"AST 反编译失败: {e}")
 
         # 注入 _sandbox_blocked 辅助函数
-        safe_code = _SANDBOX_BLOCKED_FUNC + safe_code
+        return _SANDBOX_BLOCKED_FUNC + safe_code
 
-        return safe_code
 
     # ── 辅助方法 ──────────────────────────────────────────────
 
@@ -355,7 +354,7 @@ def _inject_resource_limits_code(timeout: int, memory_mb: int) -> str:
     此代码段会被注入到 Skill 源码头部，在 exec() 之前执行。
     Windows 下跳过 rlimit 设置（仅日志）。
     """
-    code = textwrap.dedent(f"""\
+    return textwrap.dedent(f"""\
     import sys as _rs_sys
     # 预绑定为 None：Windows 下不会执行 import resource，
     # 若 _rs_resource 未绑定，末尾的 del 会抛 NameError 导致 Skill 代码无法执行
@@ -373,7 +372,6 @@ def _inject_resource_limits_code(timeout: int, memory_mb: int) -> str:
     del _rs_sys, _rs_resource
 
     """)
-    return code
 
 
 def apply_resource_limits(timeout: int, memory_mb: int) -> None:

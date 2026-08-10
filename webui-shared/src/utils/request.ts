@@ -1,17 +1,18 @@
-// webui-mobile/src/utils/request.ts
+// webui-shared/src/utils/request.ts
 /**
- * Axios 实例与拦截器（移动端版）
- * - 服务器地址在运行时从 localStorage 读取（APK 分发场景必需）：
- *   用户在登录页输入 Jstart 服务器根地址（如 http://192.168.1.100:8080），
- *   保存后自动拼接 /webui/api
- * - 未配置时回退：VITE_API_BASE 环境变量 > 相对路径 /webui/api（同源 Nginx 反向代理）
- * - 开发环境：通过 Vite 代理（/api → 远程后端 /webui/api）
- * - 错误提示使用 antd-mobile 的 Toast
+ * Axios 实例与拦截器（桌面端 / 移动端共享）。
+ *
+ * 设计要点：
+ *  - baseURL 每次请求动态计算：优先读取 localStorage 中用户配置的服务器地址
+ *    （SERVER_URL_KEY，APK 分发场景登录页写入），否则回退静态路径
+ *    （生产 /webui/api 同源代理，开发 Vite 代理 /api）。
+ *  - 错误提示不直接依赖任一 UI 库：各端入口调用 configureApiClient 注入
+ *    自己的通知实现（antd message / antd-mobile Toast），默认仅 console。
+ *  - 401 处理：清除 token 并延迟重定向到 /login（登录接口自身 401 除外）。
  */
 
 import axios from 'axios';
 import type { AxiosRequestConfig } from 'axios';
-import { Toast } from 'antd-mobile';
 
 /** localStorage 中服务器地址的存储键 */
 export const SERVER_URL_KEY = 'serverUrl';
@@ -22,9 +23,14 @@ export function getApiBase(): string {
   if (rootUrl && /^https?:\/\//i.test(rootUrl)) {
     return rootUrl.replace(/\/+$/, '') + '/webui/api';
   }
+  // import.meta.env 的完整类型由各端（frontend/mobile 的 vite/client）提供，
+  // shared 自身不依赖 vite，故通过类型断言访问，避免引入 vite/client 类型定义
+  const metaEnv = (import.meta as ImportMeta & {
+    env?: { VITE_API_BASE?: string; PROD?: boolean };
+  }).env;
   return (
-    import.meta.env.VITE_API_BASE ||
-    (import.meta.env.PROD ? '/webui/api' : '/api')
+    metaEnv?.VITE_API_BASE ||
+    (metaEnv?.PROD ? '/webui/api' : '/api')
   );
 }
 
@@ -37,6 +43,14 @@ export function saveServerUrl(url: string): void {
     localStorage.removeItem(SERVER_URL_KEY);
   }
   localStorage.removeItem('token');
+}
+
+/** 错误通知注入点（无 UI 依赖，默认 console 兜底） */
+let notifyError: (msg: string) => void = (msg) => console.warn(msg);
+
+/** 各端入口调用：注入自己的错误提示实现（antd message / antd-mobile Toast） */
+export function configureApiClient(options: { notifyError?: (msg: string) => void }): void {
+  if (options.notifyError) notifyError = options.notifyError;
 }
 
 const request = axios.create({
@@ -69,7 +83,7 @@ request.interceptors.response.use(
       if (!url.includes('/auth/login')) {
         // Token 过期/无效 → 清除登录态并重定向
         localStorage.removeItem('token');
-        Toast.show('登录已过期，请重新登录');
+        notifyError('登录已过期，请重新登录');
         // 延迟跳转前再次确认：若用户在窗口期内已重新登录，则不再强制跳转
         setTimeout(() => {
           if (!localStorage.getItem('token')) {
@@ -78,19 +92,22 @@ request.interceptors.response.use(
         }, 800);
       }
     } else if (status === 429) {
-      Toast.show('请求过于频繁，请稍后重试');
+      notifyError('请求过于频繁，请稍后重试');
     } else if (status === 413) {
-      Toast.show('请求内容过大，请减小文件大小后重试');
+      notifyError('请求内容过大，请减小文件大小后重试');
     } else if (status === 502) {
-      Toast.show('后端服务暂时不可用（502 Bad Gateway）');
+      notifyError('后端服务暂时不可用（502 Bad Gateway）');
     } else if (status === 504) {
-      Toast.show('请求超时（504 Gateway Timeout）');
+      notifyError('请求超时（504 Gateway Timeout）');
     }
 
     return Promise.reject(error);
   }
 );
 
+// 由于拦截器改变了实际的返回值（从 AxiosResponse 变为 response.data），
+// TypeScript 默认的类型签名无法自动跟踪这种变化。
+// 此处通过类型断言，让调用方可以安全地使用 request.get<MyType>(...) 并获得 Promise<MyType>
 interface TypedAxiosInstance {
   get<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>;
   post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T>;

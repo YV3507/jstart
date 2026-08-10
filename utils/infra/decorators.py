@@ -18,12 +18,15 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 from nonebot.exception import FinishedException
 
 from utils.infra.logger import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 # ══════════════════════════════════════════════════════════════════
 # 纯函数权限检查（可直接测试，无 NoneBot matcher 依赖）

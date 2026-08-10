@@ -116,7 +116,7 @@ def export_memory(output_file: str = "file_memory_export.jsonl", with_entities: 
     output_lines = []
     system_prompt = EntryConfig.from_global().system_prompt.strip()
 
-    for conv_id, messages in sorted(sessions.items()):
+    for _conv_id, messages in sorted(sessions.items()):
         messages.sort(key=lambda x: x.get("timestamp", 0))
         msgs = [{"role": "system", "content": system_prompt}]
 

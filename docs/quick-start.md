@@ -342,9 +342,12 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 ### 11.4 降级模式
 
-微信仅支持纯文本消息，发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）**恒定执行降级**：所有非文本消息段（图片/语音/视频/表情等）统一替换为 `[图片]`、`[语音]`、`[表情]` 等文字标记。
+微信仅支持纯文本消息，发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）将非文本消息段降级为文字描述，并按 `WECHAT_DEGRADE_MODE` 分支：
 
-> 注意：`WECHAT_DEGRADE_MODE` 配置项（`normal` / `text_only`）当前仅用于 WebUI 状态展示，两种取值暂不改变发送行为。若需实现模式差异，需在发送链路补充模式门控。
+| 模式 | 行为 |
+|------|------|
+| `normal`（默认） | 保留 `[表情:标签]` 标记，非文本段替换为文字描述（发送时查询 memes.db 解析图片表情标签） |
+| `text_only` | 所有非文本段统一替换为 `[图片]`、`[语音]`、`[表情]` 等通用文字标记（跳过表情标签解析） |
 
 ---
 

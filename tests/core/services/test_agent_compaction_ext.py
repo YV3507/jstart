@@ -64,7 +64,7 @@ class TestBatchBudget(unittest.IsolatedAsyncioTestCase):
             {"content": "A" * 60000, "tool_call_id": "call_large"},
             {"content": "small", "tool_call_id": "call_small"},
         ]
-        result = await self.mixin._enforce_batch_budget(
+        await self.mixin._enforce_batch_budget(
             tool_responses, self.conversation_id, _MOCK_EXT_CFG
         )
         # call_large (60k) 是最大结果，应优先卸载；卸载后总额回到预算内
@@ -78,7 +78,7 @@ class TestBatchBudget(unittest.IsolatedAsyncioTestCase):
             {"content": "【工具结果已卸载到本地文件】\n路径: /tmp/result.json", "tool_call_id": "call_offloaded"},
             {"content": "A" * 50000, "tool_call_id": "call_big"},
         ]
-        result = await self.mixin._enforce_batch_budget(
+        await self.mixin._enforce_batch_budget(
             tool_responses, self.conversation_id, _MOCK_EXT_CFG
         )
         self._offload_mock.assert_awaited_once()
@@ -91,7 +91,7 @@ class TestBatchBudget(unittest.IsolatedAsyncioTestCase):
             {"content": "A" * 50000, "tool_call_id": "call_big"},
             {"content": "small", "tool_call_id": "call_small"},
         ]
-        result = await self.mixin._enforce_batch_budget(
+        await self.mixin._enforce_batch_budget(
             tool_responses, self.conversation_id, _MOCK_EXT_CFG
         )
         # call_small（5 chars < 4096）被豁免，仅 call_big 被卸载
@@ -118,7 +118,7 @@ class TestBatchBudget(unittest.IsolatedAsyncioTestCase):
             {"content": "A" * 50000, "tool_call_id": "call_raw"},
             {"content": "some <compressed: abc123> text", "tool_call_id": "call_compressed"},
         ]
-        result = await self.mixin._enforce_batch_budget(
+        await self.mixin._enforce_batch_budget(
             tool_responses, self.conversation_id, _MOCK_EXT_CFG
         )
         # call_compressed 包含 "<compressed:" 标记，豁免；仅 call_raw 被卸载

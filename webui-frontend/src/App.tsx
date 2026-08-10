@@ -20,6 +20,7 @@ const WeChatManage = lazy(() => import('./pages/WeChatManage'));
 const ExpressionManage = lazy(() => import('./pages/ExpressionManage'));
 const Settings = lazy(() => import('./pages/Settings'));
 const ConnectionTest = lazy(() => import('./pages/ConnectionTest'));
+const Files = lazy(() => import('./pages/Files'));
 
 // 兜底 loading（覆盖 AnimatedOutlet 之外的懒加载页面，如 /login 首次加载）
 const pageFallback = (
@@ -56,6 +57,7 @@ const App: React.FC = () => {
               <Route path="/expressions" element={<ExpressionManage />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/test" element={<ConnectionTest />} />
+              <Route path="/files" element={<Files />} />
             </Route>
           </Routes>
         </Suspense>

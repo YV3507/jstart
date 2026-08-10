@@ -42,7 +42,7 @@ MessageContext 保留为轻量编排器，负责：
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import contextlib
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -86,6 +86,8 @@ from utils.text.text_utils import mask_qq
 from utils.throttle import is_rate_limited, wait_for_capacity
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent as BaseMessageEvent
     from base.interfaces import MemoryService
@@ -397,10 +399,9 @@ class MessageContext:
     async def ensure_enhanced_message(self) -> None:
         """确保引用/转发消息解析完成（消费方在需要前调用）。"""
         if self._enhance_task is not None:
-            try:
+            # 错误已在 _do_enhance_message 中记录，此处静默等待任务完成
+            with contextlib.suppress(Exception):
                 await self._enhance_task
-            except Exception:
-                pass  # 错误已在 _do_enhance_message 中记录
 
     # ── 步骤 2：权限检查 ──────────────────────────────────────────
     async def check_permission(self) -> bool:

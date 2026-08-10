@@ -8,11 +8,11 @@
 
 import React, { useCallback, useEffect } from 'react';
 import { Form, Input, TextArea, Stepper, Selector, Button, Card } from 'antd-mobile';
-import { proxyTest } from '../../../services/connectionTest';
+import { proxyTest } from '@shared/services/connectionTest';
 import { GENERAL_PROXY_TEMPLATES } from '../templates';
 import { formatJsonField, parseRequestBody, parseHeaders } from '../utils';
 import ResultView from '../ResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 interface Props {
   testing: boolean;

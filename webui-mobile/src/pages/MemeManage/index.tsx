@@ -29,8 +29,8 @@ import {
   updateMemeTags,
   deleteMeme,
   getMemeImage,
-} from '../../services/meme';
-import type { MemeItem } from '../../types';
+} from '@shared/services/meme';
+import type { MemeItem } from '@shared/types';
 
 const MemeManage: React.FC = () => {
   const [data, setData] = useState<MemeItem[]>([]);

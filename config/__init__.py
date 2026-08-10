@@ -82,5 +82,4 @@ from config.fields.security import *
 from config.fields.vision import *
 from config.fields.webui import *
 from config.fields.wechat import *
-
 from config.presets import CONFIG_PRESETS  # noqa: F401 — 配置预设，供 WebUI 和测试使用

@@ -257,9 +257,7 @@ def _retry_if_allowed(exception):
         return False
     if isinstance(exception, RETRYABLE_EXCEPTIONS):
         return True
-    if _retry_if_http_5xx(exception):
-        return True
-    return False
+    return bool(_retry_if_http_5xx(exception))
 
 
 def _make_retry(retry_condition):

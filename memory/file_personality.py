@@ -49,7 +49,7 @@ def _extract_json(content: str) -> dict:
         if start != -1 and end > start:
             data = json.loads(text[start : end + 1])
             if not isinstance(data, dict):
-                raise json.JSONDecodeError("JSON 顶层不是对象", text, 0)
+                raise json.JSONDecodeError("JSON 顶层不是对象", text, 0) from None
             return data
         raise
 
@@ -315,7 +315,7 @@ class FilePersonalityMixin:
             if not rel_rows:
                 return []
             result_lines = []
-            for subj, pred, obj, conf in rel_rows:
+            for subj, pred, obj, _conf in rel_rows:
                 result_lines.append(f"{subj} {pred} {obj}")
             return result_lines or []
         except Exception as e:

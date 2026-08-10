@@ -8,7 +8,7 @@
 
 import { useState, useCallback } from 'react';
 import { Toast } from 'antd-mobile';
-import { getBaiduToken } from '../../../services/connectionTest';
+import { getBaiduToken } from '@shared/services/connectionTest';
 
 export const useBaiduToken = () => {
   const [baiduToken, setBaiduToken] = useState<string | null>(null);

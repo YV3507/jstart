@@ -8,9 +8,9 @@
 
 import React, { useCallback } from 'react';
 import { Form, Input, TextArea, Stepper, Button, Card } from 'antd-mobile';
-import { testLLM } from '../../../services/connectionTest';
+import { testLLM } from '@shared/services/connectionTest';
 import ResultView from '../ResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 interface Props {
   defaultModel: string;

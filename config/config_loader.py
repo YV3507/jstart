@@ -187,9 +187,8 @@ class _SettingsMeta(type(BaseSettings)):
             field_name = const_name.lower()
             if field_name in existing_fields:
                 continue
-            if not const_name.isupper():
-                if const_name not in ("onebot_access_token", "onebot_secret"):
-                    continue
+            if not const_name.isupper() and const_name not in ("onebot_access_token", "onebot_secret"):
+                continue
 
             # 运行时从 sys.modules 获取当前 config 模块（支持热重载）
             # 不捕获 default_config 引用在闭包中，避免 reload_settings() 后引用旧模块。
@@ -304,6 +303,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
                 pass
             logger.warning("PII_CUSTOM_PATTERNS 环境变量格式错误，应为 JSON 数组")
             return []
+        return None
 
     @field_validator("private_chat_list_mode", mode="before")
     @classmethod
@@ -389,7 +389,7 @@ def get_config_diff_summary(old_settings: Settings | None, new_settings: Setting
     changed = {}
     restart_needed = []
     hot_reloaded = []
-    for field_name in Settings.model_fields.keys():
+    for field_name in Settings.model_fields:
         old_val = getattr(old_settings, field_name)
         new_val = getattr(new_settings, field_name)
         if old_val != new_val:

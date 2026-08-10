@@ -111,8 +111,7 @@ class TestSkillProcessPoolExecute(unittest.IsolatedAsyncioTestCase):
             process = self._make_mock_process()
         from skills.executor import _WorkerHandle
 
-        handle = _WorkerHandle(worker_id, process)
-        return handle
+        return _WorkerHandle(worker_id, process)
 
     async def test_execute_simple_code(self):
         """执行简单 python 代码返回结果"""
@@ -127,13 +126,15 @@ class TestSkillProcessPoolExecute(unittest.IsolatedAsyncioTestCase):
         async def fake_communicate(worker, cmd, timeout):
             return {"ok": True, "result": "hello world"}
 
-        with patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)):
-            with patch.object(pool, "_communicate", fake_communicate):
-                result = await pool.async_execute(
-                    code='print("hello")', args={}, timeout=30
-                )
-                self.assertTrue(result["ok"])
-                self.assertEqual(result["result"], "hello world")
+        with (
+            patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)),
+            patch.object(pool, "_communicate", fake_communicate),
+        ):
+            result = await pool.async_execute(
+                code='print("hello")', args={}, timeout=30
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["result"], "hello world")
 
     async def test_execute_with_args(self):
         """带参数执行"""
@@ -150,16 +151,18 @@ class TestSkillProcessPoolExecute(unittest.IsolatedAsyncioTestCase):
             captured_args.update(cmd.get("args", {}))
             return {"ok": True, "result": f"input was {cmd['args'].get('input', '')}"}
 
-        with patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)):
-            with patch.object(pool, "_communicate", fake_communicate):
-                result = await pool.async_execute(
-                    code="def main(args): return args['input']",
-                    args={"input": "test_value"},
-                    timeout=30,
-                )
-                self.assertTrue(result["ok"])
-                self.assertEqual(result["result"], "input was test_value")
-                self.assertEqual(captured_args.get("input"), "test_value")
+        with (
+            patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)),
+            patch.object(pool, "_communicate", fake_communicate),
+        ):
+            result = await pool.async_execute(
+                code="def main(args): return args['input']",
+                args={"input": "test_value"},
+                timeout=30,
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["result"], "input was test_value")
+            self.assertEqual(captured_args.get("input"), "test_value")
 
     async def test_execute_timeout(self):
         """超时处理（mock 超时场景）"""
@@ -174,16 +177,18 @@ class TestSkillProcessPoolExecute(unittest.IsolatedAsyncioTestCase):
             raise asyncio.TimeoutError()
 
         # Mock _terminate_worker 和 _auto_replace 避免实际终止
-        with patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)):
-            with patch.object(pool, "_communicate", fake_communicate):
-                with patch.object(pool, "_terminate_worker", AsyncMock()):
-                    with patch.object(pool, "_auto_replace", AsyncMock()):
-                        result = await pool.async_execute(
-                            code="", args={}, timeout=1
-                        )
-                        self.assertFalse(result["ok"])
-                        self.assertEqual(result["error"], "TimeoutError")
-                        self.assertIn("超时", result.get("stderr", ""))
+        with (
+            patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)),
+            patch.object(pool, "_communicate", fake_communicate),
+            patch.object(pool, "_terminate_worker", AsyncMock()),
+            patch.object(pool, "_auto_replace", AsyncMock()),
+        ):
+            result = await pool.async_execute(
+                code="", args={}, timeout=1
+            )
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "TimeoutError")
+            self.assertIn("超时", result.get("stderr", ""))
 
     async def test_execute_pool_exhausted(self):
         """所有 Worker 不可用时返回 PoolExhausted"""
@@ -194,11 +199,13 @@ class TestSkillProcessPoolExecute(unittest.IsolatedAsyncioTestCase):
         # 但我们可以设置为 max_workers=1 并让 acquire 返回 None
 
         # Mock _ensure_started 和 _acquire_worker 返回 None
-        with patch.object(pool, "_ensure_started", AsyncMock()):
-            with patch.object(pool, "_acquire_worker", AsyncMock(return_value=None)):
-                result = await pool.async_execute("code", {})
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["error"], "PoolExhausted")
+        with (
+            patch.object(pool, "_ensure_started", AsyncMock()),
+            patch.object(pool, "_acquire_worker", AsyncMock(return_value=None)),
+        ):
+            result = await pool.async_execute("code", {})
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "PoolExhausted")
 
 
 class TestSkillProcessPoolHealthCheck(unittest.IsolatedAsyncioTestCase):
@@ -230,14 +237,16 @@ class TestSkillProcessPoolHealthCheck(unittest.IsolatedAsyncioTestCase):
         async def fake_communicate(worker, cmd, timeout):
             return {"ok": True, "pong": True}
 
-        with patch.object(pool, "_communicate", fake_communicate):
-            with patch.object(pool, "_spawn_worker", AsyncMock()) as mock_spawn:
-                results = await pool.health_check()
-                self.assertEqual(len(results), 1)
-                self.assertEqual(results[0]["status"], "healthy")
-                self.assertEqual(results[0]["worker_id"], 0)
-                # 不应创建新 Worker
-                mock_spawn.assert_not_called()
+        with (
+            patch.object(pool, "_communicate", fake_communicate),
+            patch.object(pool, "_spawn_worker", AsyncMock()) as mock_spawn,
+        ):
+            results = await pool.health_check()
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["status"], "healthy")
+            self.assertEqual(results[0]["worker_id"], 0)
+            # 不应创建新 Worker
+            mock_spawn.assert_not_called()
 
     async def test_health_check_dead_worker_replaced(self):
         """健康检查替换已死亡的 Worker"""
@@ -261,13 +270,15 @@ class TestSkillProcessPoolHealthCheck(unittest.IsolatedAsyncioTestCase):
         new_mock_proc.pid = 54321
         new_worker = _WorkerHandle(1, new_mock_proc)
 
-        with patch.object(pool, "_communicate", fake_communicate):
-            with patch.object(pool, "_spawn_worker", AsyncMock(return_value=new_worker)):
-                with patch.object(pool, "_terminate_worker", AsyncMock()):
-                    results = await pool.health_check()
-                    # 死亡的 Worker 状态应为 dead
-                    self.assertEqual(len(results), 1)
-                    self.assertEqual(results[0]["status"], "dead")
+        with (
+            patch.object(pool, "_communicate", fake_communicate),
+            patch.object(pool, "_spawn_worker", AsyncMock(return_value=new_worker)),
+            patch.object(pool, "_terminate_worker", AsyncMock()),
+        ):
+            results = await pool.health_check()
+            # 死亡的 Worker 状态应为 dead
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["status"], "dead")
 
 
 class TestSkillProcessPoolShutdown(unittest.IsolatedAsyncioTestCase):
@@ -301,11 +312,13 @@ class TestSkillProcessPoolShutdown(unittest.IsolatedAsyncioTestCase):
             # 模拟 shutdown 响应
             return {"ok": True}
 
-        with patch.object(pool, "_communicate", fake_communicate):
-            with patch.object(pool, "_terminate_worker", AsyncMock()):
-                await pool.shutdown()
-                self.assertEqual(pool.get_worker_count(), 0)
-                self.assertFalse(pool._started)
+        with (
+            patch.object(pool, "_communicate", fake_communicate),
+            patch.object(pool, "_terminate_worker", AsyncMock()),
+        ):
+            await pool.shutdown()
+            self.assertEqual(pool.get_worker_count(), 0)
+            self.assertFalse(pool._started)
 
     async def test_shutdown_empty_pool(self):
         """空进程池关闭不报错"""
@@ -328,11 +341,13 @@ class TestSkillProcessPoolShutdown(unittest.IsolatedAsyncioTestCase):
         pool._workers = [worker]
         pool._started = True
 
-        with patch.object(pool, "_communicate", AsyncMock(return_value={"ok": True})):
-            with patch.object(pool, "_terminate_worker", AsyncMock()):
-                await pool.shutdown()
-                await pool.shutdown()  # 第二次不应崩溃
-                self.assertEqual(pool.get_worker_count(), 0)
+        with (
+            patch.object(pool, "_communicate", AsyncMock(return_value={"ok": True})),
+            patch.object(pool, "_terminate_worker", AsyncMock()),
+        ):
+            await pool.shutdown()
+            await pool.shutdown()  # 第二次不应崩溃
+            self.assertEqual(pool.get_worker_count(), 0)
 
 
 class TestSkillProcessPoolWorkerRecovery(unittest.IsolatedAsyncioTestCase):
@@ -406,15 +421,17 @@ class TestSkillProcessPoolWorkerRecovery(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             raise ConnectionError("Worker crashed")
 
-        with patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)):
-            with patch.object(pool, "_communicate", failing_communicate):
-                with patch.object(pool, "_terminate_worker", AsyncMock()):
-                    with patch.object(pool, "_auto_replace", AsyncMock()) as mock_replace:
-                        result = await pool.async_execute("code", {})
-                        self.assertFalse(result["ok"])
-                        self.assertEqual(result["error"], "ConnectionError")
-                        # _auto_replace 应该被调用
-                        mock_replace.assert_called_once()
+        with (
+            patch.object(pool, "_spawn_worker", AsyncMock(return_value=mock_worker)),
+            patch.object(pool, "_communicate", failing_communicate),
+            patch.object(pool, "_terminate_worker", AsyncMock()),
+            patch.object(pool, "_auto_replace", AsyncMock()) as mock_replace,
+        ):
+            result = await pool.async_execute("code", {})
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "ConnectionError")
+            # _auto_replace 应该被调用
+            mock_replace.assert_called_once()
 
     def _make_mock_worker(self, worker_id):
         proc = self._make_mock_process()

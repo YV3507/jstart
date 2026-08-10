@@ -43,3 +43,4 @@ NoneBot 2 是插件化框架，典型使用方式是多文件注册。
 |------|--------|
 | 2024-09-15 | 初始采纳 |
 | 2026-07-28 | 修订 Decision 声明（绑定操作限定于单文件），补充例外第 4 项；运行时封装已提取 RuntimeProtocol 接口；工具注册数 8→9 |
+| 2026-08-10 | RuntimeProtocol 补齐 `on_shutdown` 钩子（与 on_startup 对称，init 前暂存 / init 时注册到 driver.on_shutdown） |

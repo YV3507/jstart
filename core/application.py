@@ -25,12 +25,12 @@ import asyncio
 import os
 import time
 
+from base.runtime import RuntimeProtocol
 from config.config_loader import config as _raw_config
 from config.config_loader import validate_current_config
 from config.constants import sync_webui_editable_fields, validate_field_visibility
 from config.logging_config import setup_root_logger
 from core.config_view import EntryConfig
-from base.runtime import RuntimeProtocol
 from core.init_modules import init_all
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
@@ -141,7 +141,7 @@ class Application:
     def bind_handlers(self) -> None:
         """导入事件处理器并绑定到框架。"""
         # 主消息处理器（handlers.message 使用 NoneBot 装饰器，副作用导入）
-        import handlers.message  # noqa: F401  # type: ignore[reportUnusedImport]
+        import handlers.message  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
         # 通过 dispatcher 注册的命令/处理器绑定到 NoneBot
         from core.event_bindings import bind_all

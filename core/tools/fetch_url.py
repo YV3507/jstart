@@ -449,8 +449,8 @@ class FetchUrlTool(BaseTool):
                         raise _SSRFBlockedError(block_reason)
                     resp = await loop.run_in_executor(
                         None,
-                        lambda: scraper.get(
-                            current,
+                        lambda _current=current: scraper.get(
+                            _current,
                             timeout=self._DEFAULT_TIMEOUT,
                             headers={
                                 "User-Agent": _BROWSER_HEADERS["User-Agent"],

@@ -143,8 +143,7 @@ _WHITELIST_FUNCTIONS: set[str] = {
     # 逻辑/聚合
     "any", "all",
     # 数学
-    "pow", "divmod", "abs",
-    # 反射（纯查询）
+    "pow", "divmod", # 反射（纯查询）
     "isinstance", "type", "hasattr",
     # 序列操作
     "slice", "next", "iter",
@@ -211,18 +210,16 @@ def perform_ast_analysis(source_code: str) -> bool:
             return False
 
         # 检查函数调用
-        if isinstance(node, ast.Call):
-            if not _check_call_safety(node):
-                return False
+        if isinstance(node, ast.Call) and not _check_call_safety(node):
+            return False
 
         # 检查变量名称不能是禁止的
-        if isinstance(node, ast.Name):
-            if node.id in _FORBIDDEN_NAMES:
-                logger.warning(
-                    f"AST 分析: 禁止使用 '{node.id}' "
-                    f"(行 {getattr(node, 'lineno', '?')})"
-                )
-                return False
+        if isinstance(node, ast.Name) and node.id in _FORBIDDEN_NAMES:
+            logger.warning(
+                f"AST 分析: 禁止使用 '{node.id}' "
+                f"(行 {getattr(node, 'lineno', '?')})"
+            )
+            return False
 
     return True
 

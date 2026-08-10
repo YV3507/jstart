@@ -1,5 +1,6 @@
 # utils/throttle/__init__.py
 from utils.infra.errors import RateLimitExceeded
+
 from .throttle import (
     check_global_rate_limit,
     common_retry,

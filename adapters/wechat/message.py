@@ -198,18 +198,19 @@ def _parse_message_item(msg_item: dict | None) -> str:
     return ""
 
 
-def _resolve_image_label(file_path: str | None) -> str:
+def _resolve_image_label(file_path: str | None, use_meme_label: bool = True) -> str:
     """
     将 image 消息段的 file 字段解析为微信端可读的文本标签。
 
     解析策略（按优先级）：
       1. 取 path 的最后一段文件名（去掉查询参数），如 "abc123.jpg"
-      2. 若文件名含 64 位 hex 哈希，且 try_resolve_meme_label 已注入，
+      2. 若 use_meme_label 且文件名含 64 位 hex 哈希，且 try_resolve_meme_label 已注入，
          则通过回调查询表情包标签 → 返回 "[表情：开心]"
       3. 降级为 "[图片]"
 
     Args:
         file_path: OneBot image 段 data.file 的值，可能是 URL、本地路径或 file:// URI
+        use_meme_label: 是否查询 memes.db 解析表情标签（text_only 降级模式传 False）
 
     Returns:
         文本标签字符串，如 "[图片]" 或 "[表情：开心]"
@@ -219,7 +220,7 @@ def _resolve_image_label(file_path: str | None) -> str:
 
     path_only = file_path.split("?")[0].split("#")[0]
 
-    if try_resolve_meme_label:
+    if use_meme_label and try_resolve_meme_label:
         m = _HASH_PATTERN.search(file_path)
         if m:
             tag = try_resolve_meme_label(m.group(1))
@@ -234,7 +235,7 @@ def _resolve_image_label(file_path: str | None) -> str:
     return "[图片]"
 
 
-def onebot_message_to_text(message) -> str:
+def onebot_message_to_text(message, use_meme_label: bool = True) -> str:
     """
     将 OneBot V11 message 字段转换为纯文本（用于发送到微信）。
 
@@ -246,6 +247,8 @@ def onebot_message_to_text(message) -> str:
     Args:
         message: OneBot 消息内容，可以是字符串、消息段数组、Message 对象、
                  OutgoingMessage 或 OutgoingSegment
+        use_meme_label: 是否查询 memes.db 解析图片表情标签
+            （WECHAT_DEGRADE_MODE=text_only 时传 False，所有非文本段统一降为通用文字标记）
 
     Returns:
         提取的纯文本字符串，至少为 "[空消息]"
@@ -253,9 +256,9 @@ def onebot_message_to_text(message) -> str:
     from base.message import OutgoingMessage, OutgoingSegment
 
     if isinstance(message, OutgoingMessage):
-        return onebot_message_to_text(message.segments)
+        return onebot_message_to_text(message.segments, use_meme_label=use_meme_label)
     if isinstance(message, OutgoingSegment):
-        return onebot_message_to_text([message])
+        return onebot_message_to_text([message], use_meme_label=use_meme_label)
 
     if isinstance(message, str):
         return message
@@ -269,7 +272,7 @@ def onebot_message_to_text(message) -> str:
                 if seg_type == "text":
                     parts.append(seg_data.get("text", ""))
                 elif seg_type == "image":
-                    label = _resolve_image_label(seg_data.get("file", ""))
+                    label = _resolve_image_label(seg_data.get("file", ""), use_meme_label)
                     parts.append(label)
                 elif seg_type == "face":
                     parts.append("[表情]")
@@ -281,8 +284,11 @@ def onebot_message_to_text(message) -> str:
                 elif seg_type == "reply":
                     parts.append("[引用]")
                 elif seg_type == "mface":
-                    key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
-                    parts.append(f"[{key}]")
+                    if use_meme_label:
+                        key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
+                        parts.append(f"[{key}]")
+                    else:
+                        parts.append("[表情]")
                 else:
                     text_val = seg_data.get("text", "")
                     if text_val:
@@ -293,7 +299,7 @@ def onebot_message_to_text(message) -> str:
                 if seg_type == "text":
                     parts.append(seg_data.get("text", ""))
                 elif seg_type == "image":
-                    label = _resolve_image_label(seg_data.get("file", ""))
+                    label = _resolve_image_label(seg_data.get("file", ""), use_meme_label)
                     parts.append(label)
                 elif seg_type == "face":
                     parts.append("[表情]")
@@ -305,8 +311,11 @@ def onebot_message_to_text(message) -> str:
                 elif seg_type == "reply":
                     parts.append("[引用]")
                 elif seg_type == "mface":
-                    key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
-                    parts.append(f"[{key}]")
+                    if use_meme_label:
+                        key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
+                        parts.append(f"[{key}]")
+                    else:
+                        parts.append("[表情]")
                 else:
                     text_val = seg_data.get("text", "")
                     if text_val:

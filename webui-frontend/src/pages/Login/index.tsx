@@ -10,7 +10,7 @@ import { Form, Input, Button, Card, Typography, App } from 'antd';
 import { UserOutlined, LockOutlined, QrcodeOutlined } from '@ant-design/icons';
 import { QRCodeSVG } from 'qrcode.react';
 import { useNavigate } from 'react-router-dom';
-import { login } from '../../services/auth';
+import { login } from '@shared/services/auth';
 
 const { Text } = Typography;
 

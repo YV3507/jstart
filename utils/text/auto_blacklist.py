@@ -92,8 +92,7 @@ async def increment_user_trigger(user_id: int) -> int:
             return new_count
 
         # 文件读写放入线程池，避免消息热路径在事件循环内同步 IO
-        new_count = await asyncio.to_thread(_update)
-    return new_count
+        return await asyncio.to_thread(_update)
 
 
 async def check_and_blacklist(
@@ -124,7 +123,7 @@ async def check_and_blacklist(
             if count >= threshold:
                 current_blacklist = list(getattr(global_config, "blacklist_user_ids", []))
                 if user_id not in current_blacklist:
-                    new_blacklist = current_blacklist + [user_id]
+                    new_blacklist = [*current_blacklist, user_id]
                     logger.warning(
                         f"自动黑名单触发: 用户 {user_id} 累计触发 {count} 次，已加入黑名单"
                     )

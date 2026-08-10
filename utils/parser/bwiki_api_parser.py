@@ -10,7 +10,11 @@ import urllib.parse
 from bs4 import BeautifulSoup
 
 from utils.infra.logger import logger
-from utils.network.http_client import DEFAULT_TIMEOUT, MEDIUM_TIMEOUT, build_async_client
+from utils.network.http_client import (
+    DEFAULT_TIMEOUT,
+    MEDIUM_TIMEOUT,
+    build_async_client,
+)
 
 
 class BWikiAPIError(Exception):
@@ -55,7 +59,7 @@ async def fetch_wikitext(page_title: str, site_url: str = "https://wiki.biligame
             data = resp.json()
         except Exception as e:
             logger.error(f"[BWiki API] 请求失败: {e}")
-            raise BWikiAPIError(f"API 请求失败: {e}")
+            raise BWikiAPIError(f"API 请求失败: {e}") from None
     if "error" in data:
         error_info = data["error"]
         if "missingtitle" in str(error_info):
@@ -325,7 +329,7 @@ async def search_bwiki_page(keyword: str, site_url: str = "https://wiki.biligame
             # opensearch 返回 [query, [titles], [descriptions], [urls]]
             titles = data[1] if len(data) > 1 else []
             urls = data[3] if len(data) > 3 else []
-            results = list(zip(titles, urls))
+            results = list(zip(titles, urls, strict=False))
             logger.info(f"[BWiki API] 搜索到 {len(results)} 个结果: {titles}")
             return results
     except Exception as e:

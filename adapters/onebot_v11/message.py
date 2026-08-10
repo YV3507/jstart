@@ -29,6 +29,8 @@ OneBot V11 消息模型双向转换 — 协议无关 ↔ OneBot 原生格式。
 """
 
 
+import contextlib
+
 from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 
@@ -109,15 +111,13 @@ def _try_learn_mface(segments: list) -> None:
         from utils.text.meme_utils import get_mface_map, set_mface_mapping
         if key in get_mface_map():
             continue
-        try:
+        with contextlib.suppress(Exception):
             set_mface_mapping(key, {
                 "emoji_package_id": data.get("emoji_package_id", ""),
                 "emoji_id": data.get("emoji_id", ""),
                 "key": key,
                 "summary": data.get("summary", ""),
             })
-        except Exception:
-            pass
 
 
 def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:

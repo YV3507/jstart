@@ -25,8 +25,8 @@ import {
   reconnectWeChat,
   reloginWeChat,
   calcFakeQq,
-} from '../../services/wechat';
-import type { WeChatStatus } from '../../services/wechat';
+} from '@shared/services/wechat';
+import type { WeChatStatus } from '@shared/services/wechat';
 
 /** 状态指示灯徽章 */
 const StatBadge: React.FC<{ ok: boolean; label: string }> = ({ ok, label }) => (

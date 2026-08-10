@@ -369,20 +369,22 @@ class TestToolResultOffload:
         from core.services.agent import AgentService
         svc = AgentService(cfg=MOCK_AGENT_CFG)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch.object(AgentService, "_build_preview_message", return_value="preview_ok"):
-                with patch("core.services.agent.Path.cwd", return_value=Path(tmpdir)):
-                    result = asyncio.run(svc._offload_result(
-                        "BIG_CONTENT", "call_xyz", "conv_test"
-                    ))
-                    assert result == "preview_ok"
-                    # 验证文件已创建
-                    file_path = Path(tmpdir) / "data/tool-results" / "conv_test" / "call_xyz.json"
-                    assert file_path.exists()
-                    with open(file_path) as f:
-                        data = json.load(f)
-                        assert data["content"] == "BIG_CONTENT"
-                        assert data["tool_call_id"] == "call_xyz"
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(AgentService, "_build_preview_message", return_value="preview_ok"),
+            patch("core.services.agent.Path.cwd", return_value=Path(tmpdir)),
+        ):
+            result = asyncio.run(svc._offload_result(
+                "BIG_CONTENT", "call_xyz", "conv_test"
+            ))
+            assert result == "preview_ok"
+            # 验证文件已创建
+            file_path = Path(tmpdir) / "data/tool-results" / "conv_test" / "call_xyz.json"
+            assert file_path.exists()
+            with open(file_path) as f:
+                data = json.load(f)
+                assert data["content"] == "BIG_CONTENT"
+                assert data["tool_call_id"] == "call_xyz"
 
 
 # =============================================================================

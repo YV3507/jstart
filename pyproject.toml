@@ -76,22 +76,39 @@ target-version = "py310"
 line-ending = "lf"
 
 [tool.ruff.lint]
+# 精简规则集（2026-08-10）：
+#   - 保留实质规则：F（pyflakes）、E/W（pycodestyle）、I（isort）、UP（pyupgrade）、
+#     B（bugbear）、C4（comprehensions）、SIM（simplify）、RET（returns）、
+#     RUF（ruff 专属）、TC（typing-only import）、A（builtins 混淆）
+#   - 移除存量噪声类规则（历史代码迁移成本高、收益低）：
+#     ANN（类型标注，由 pyright 承担）、C90/PL（复杂度/风格）、ARG（未用参数）、
+#     FBT（布尔位置参数）、BLE001（盲 except）、T201（print）、TRY（异常风格）、
+#     PTH（pathlib 迁移）、PERF/FAST/ASYNC/FURB/PGH/DTZ/N 等
+#   - ignore：E501 中文长 docstring、RUF001/2/3 中文歧义字符、
+#     RUF012 可变类默认值、RUF059 未用解包变量（存量豁免，渐进清零）
 select = [
-    "F", "W", "E", "I", "C90", "N", "PL", "UP", "YTT", "ANN",
-    "ASYNC", "BLE", "FBT", "B", "A", "COM", "C4", "DTZ", "T10",
-    "ICN", "PIE", "T20", "PYI", "Q", "RSE", "RET", "SIM", "SLOT",
-    "TID", "TC", "ARG", "PTH", "FAST", "PERF", "PGH", "FURB", "TRY", "RUF",
+    "F", "W", "E", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "TC", "A",
 ]
 ignore = [
     "E402",
     "B008",
     "UP037",
-    "ANN202",
-    "ANN401",
-    "COM812",
-    "PLC0415",
+    "E501",
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    "RUF012",
+    "RUF059",
 ]
 allowed-confusables = ["，", "。", "“", "”", "：", "；", "？", "！", "【", "】", "《", "》", "…", "—", "（", "）", "、"]
+
+[tool.ruff.lint.per-file-ignores]
+# config/__init__.py 采用星号重导出聚合全部配置字段（设计意图），豁免 F403
+"config/__init__.py" = ["F403"]
+# AgentPlugin/MemoryBackend 的钩子均为「可选覆盖」设计（默认空实现，子类按需覆写），
+# 非强制抽象方法，豁免 B024（ABC 无抽象方法）/ B027（ABC 中空方法无 abstract 装饰器）
+"core/plugins/base.py" = ["B024", "B027"]
+"memory/base.py" = ["B027"]
 
 [tool.ruff.lint.pyupgrade]
 keep-runtime-typing = true

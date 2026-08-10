@@ -17,10 +17,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from base.bot_protocol import BotProtocol
-from base.events import MessageEvent, NoticeEvent
+if TYPE_CHECKING:
+    from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent, NoticeEvent
 
 
 class ProtocolAdapter(Protocol):

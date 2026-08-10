@@ -332,9 +332,11 @@ class TestMemorySteps(unittest.IsolatedAsyncioTestCase):
         self.ctx.memory_service.append_user_fact = AsyncMock()
 
         from pipeline.steps.memory_steps import store_memories
-        with patch("pipeline.steps.memory_steps.update_context", AsyncMock()):
-            with patch("pipeline.steps.memory_steps.store_images_as_memory"):
-                await store_memories(self.ctx, "回复消息")
+        with (
+            patch("pipeline.steps.memory_steps.update_context", AsyncMock()),
+            patch("pipeline.steps.memory_steps.store_images_as_memory"),
+        ):
+            await store_memories(self.ctx, "回复消息")
 
         # append_user_fact 在 asyncio.create_task 中调用，需要让事件循环执行它
         import asyncio

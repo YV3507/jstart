@@ -16,6 +16,7 @@ JSON over stdin/stdout 通信协议：
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import platform
 import sys
@@ -367,8 +368,7 @@ class SkillProcessPool:
         }
 
         try:
-            result = await self._communicate(worker, cmd, timeout)
-            return result
+            return await self._communicate(worker, cmd, timeout)
         except asyncio.TimeoutError:
             # 主进程侧超时
             logger.warning(f"Worker-{worker.worker_id} 执行超时（{timeout}s），终止进程")
@@ -616,15 +616,11 @@ class SkillProcessPool:
         Args:
             worker: 要关闭的 Worker 句柄
         """
-        try:
+        with contextlib.suppress(Exception):
             await self._communicate(worker, {"cmd": "shutdown"}, timeout=5.0)
-        except Exception:
-            pass
         if worker.is_alive:
-            try:
+            with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(worker.process.wait(), timeout=3.0)
-            except asyncio.TimeoutError:
-                pass
 
     # ── 内部方法 ──────────────────────────────────────────────────
 

@@ -674,9 +674,14 @@ def _strip_inline_comment(line: str) -> str:
         if ch == "#" and not in_single_quote and not in_double_quote:
             return line[:i].rstrip()
         # 处理 // 注释（避开字符串）
-        if ch == "/" and i + 1 < len(line) and line[i + 1] == "/":
-            if not in_single_quote and not in_double_quote:
-                return line[:i].rstrip()
+        if (
+            ch == "/"
+            and i + 1 < len(line)
+            and line[i + 1] == "/"
+            and not in_single_quote
+            and not in_double_quote
+        ):
+            return line[:i].rstrip()
 
     return line
 
@@ -730,10 +735,7 @@ def compress_search_result(content: str) -> tuple[str, str]:
         for group in merged:
             start = group[0][0]
             end = group[-1][0]
-            if start == end:
-                line_range = str(start)
-            else:
-                line_range = f"{start}-{end}"
+            line_range = str(start) if start == end else f"{start}-{end}"
 
             # 最多取前 3 行内容摘要
             summaries = []

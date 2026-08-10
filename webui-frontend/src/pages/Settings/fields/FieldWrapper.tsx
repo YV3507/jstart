@@ -13,8 +13,8 @@
  */
 import React from 'react';
 import { Form, Tag, Tooltip } from 'antd';
-import type { ConfigItem } from '../../../types';
-import { FIELD_TOOLTIPS } from '../fieldConfig';
+import type { ConfigItem } from '@shared/types';
+import { FIELD_TOOLTIPS } from '@shared/config/fieldConfig';
 
 /** FieldWrapper 组件 Props */
 interface FieldWrapperProps {

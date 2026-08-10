@@ -36,8 +36,8 @@ import {
   updateMemeTags,
   deleteMeme,
   getMemeImage,
-} from '../../services/meme';
-import type { MemeItem } from '../../types';
+} from '@shared/services/meme';
+import type { MemeItem } from '@shared/types';
 import { useTableHeight } from '../../hooks/useTableHeight';
 
 const { Option } = Select;

@@ -119,10 +119,9 @@ class PluginRegistry:
         # ── 第二遍：扫描单文件（排除包同名的 .py 文件） ───────
         files = {}
         for entry in entries:
-            if entry.suffix == ".py" and entry.stem != "__init__":
+            if entry.suffix == ".py" and entry.stem != "__init__" and entry.stem not in packages:
                 # 如果同名包已存在，跳过该文件（包优先）
-                if entry.stem not in packages:
-                    files[entry.stem] = entry
+                files[entry.stem] = entry
 
         # 加载包（按名称排序保证确定性顺序）
         for pkg_name in sorted(packages):

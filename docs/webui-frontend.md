@@ -19,12 +19,13 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 | `/login` | 登录 | 公开，毛玻璃风格卡片 |
 | `/` | 仪表盘 | 系统状态、CPU/内存、记忆条数、一言 |
 | `/memes` | 表情包管理 | 分页表格、上传、标签编辑、删除 |
-| `/logs` | 实时日志 | 结构化解析、列宽拖拽、正序/倒序 |
+| `/logs` | 实时日志 | 结构化解析、列宽拖拽、正序/倒序；**表格 / xterm 终端双视图**（终端为 SSE 实时流） |
 | `/memory` | 记忆管理 | 会话列表 + 记忆表格 |
 | `/expressions` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
 | `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
 | `/settings` | 系统配置 | 后端驱动渲染的配置管理 |
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
+| `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 |
 
 ## 核心架构
 
@@ -79,7 +80,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 ### 路由懒加载与过渡动画
 
-- 全部 9 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
+- 全部 10 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
   构建收益：桌面主包从 1.39MB 降至 ~282KB，各页面独立 chunk 按需加载。
 - 路由切换动画：`AnimatedOutlet`（`AnimatePresence mode="wait"` + `motion.div`，
   按 `location.pathname` 淡入上移 0.2s），布局（AppLayout）不参与动画。
@@ -87,8 +88,39 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 ### 命令面板（Ctrl/Cmd+K）
 
 `AppLayout` 全局监听 `Ctrl/Cmd+K` 呼出 `CommandPalette`（AntD 复刻 NapCat 交互）：
-8 个页面导航命令（id 为路由 path），模糊匹配 + path 前缀优先排序，
+9 个页面导航命令（id 为路由 path），模糊匹配 + path 前缀优先排序，
 `↑↓` 键盘导航、`Enter` 执行、`Esc` 关闭。移动端命令面板列为二期。
+
+### 共享代码层（webui-shared）
+
+双端（frontend/mobile）复用单一代码源：`webui-shared/src` 提供 services（8 个 API 封装）、
+types、utils（`request` / `format` / `logParser` / `stringify`）、config 元数据
+（`fieldConfig` / `configTransform`），共 15 文件。双端通过 `@shared/*` 别名
+（vite alias + tsconfig paths）引用源码，消除同路径文件分叉（frontend 40→25、
+mobile 26→11 文件引用共享层）。
+
+- [`request.ts`](../webui-shared/src/utils/request.ts)：共享 Axios 实例，支持运行时
+  服务器地址（localStorage，移动端专用）、401 自动登出、429/413/502/504 错误提示；
+  `configureApiClient({ notifyError })` 由各端注入 UI 无关的错误通知（前端 antd `message` /
+  移动端 antd-mobile `Toast`）。
+- `import.meta.env` 的完整类型由各端 vite/client 提供，shared 自身不依赖 vite。
+
+### 实时日志终端（Logs 页终端视图）
+
+- 后端 `GET /api/status/logs/stream`（SSE，verify_admin 保护）：初始 tail 回放 + 每秒增量
+  推送 + 心跳，文件轮转自动从头重读。
+- 前端 `components/log/TerminalLogViewer.tsx`：xterm.js 只读终端（`disableStdin`），深色主题，
+  ResizeObserver 自适应，滚动跟随（用户上翻时暂停跟随）；`utils/sse.ts` 用 fetch +
+  ReadableStream 解析 SSE 帧（EventSource 无法携带 JWT Authorization 头）。
+- 终端视图下暂停 useStatus 轮询（`useStatus` 新增 `enabled` 选项）。
+
+### 构建优化
+
+`vite.config.ts` 双端一致：
+- `vite-plugin-image-optimizer`：PNG/JPEG/WebP 质量 80（依赖 `svgo` + `sharp`），
+  图片总体积缩减约 2/3（mobile 69% / frontend 64%）。
+- `vite-plugin-compression`（gzip，threshold 10KB）：产物 `.gz` 预压缩落盘 `dist/assets/`，
+  配合 Nginx `static_gzip` 直接下发。
 
 ### 后端 API 路由一览
 
@@ -98,8 +130,9 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 |------|------|---------|
 | [`webui/api/auth.py`](../webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`verify_admin` 依赖 |
 | [`webui/api/config.py`](../webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
-| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志） |
+| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
 | [`webui/api/meme.py`](../webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
+| [`webui/api/files.py`](../webui/api/files.py) | `/api/files/` | 目录浏览（list）/ 下载 / 删除 / 上传（严格路径校验防目录穿越）；`GET /config/export` + `POST /config/import`（配置备份，白名单校验 + 热重载回滚） |
 | [`webui/api/memory.py`](../webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
 | [`webui/api/expression.py`](../webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
 | [`webui/api/wechat.py`](../webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
@@ -112,12 +145,10 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 ```
 webui-frontend/src/
-├── main.tsx               # 入口（包裹全局错误边界）
+├── main.tsx               # 入口（配置共享请求客户端 + 全局错误边界）
 ├── App.tsx                # 路由（页面懒加载）+ Ant Design 主题 + Suspense 兜底
-├── types/index.ts         # TypeScript 类型定义
-├── utils/                 # request.ts, format.ts, logParser.ts, stringify.ts
-├── hooks/                 # useStatus (轮询), useTableHeight (自适应), useConfig (配置事务化)
-├── services/             # API 服务层 (auth, config, meme, memory, status, wechat, connectionTest 等)
+├── utils/sse.ts           # fetch 版 SSE 客户端（EventSource 无法携带 JWT Authorization）
+├── hooks/                 # useStatus (轮询, 支持 enabled), useTableHeight (自适应), useConfig (配置事务化)
 ├── components/           # 通用组件
 │   ├── AppLayout.tsx      # 应用布局（含 Ctrl/Cmd+K 命令面板注册）
 │   ├── ProtectedRoute.tsx # JWT 路由守卫
@@ -126,19 +157,25 @@ webui-frontend/src/
 │   ├── CommandPalette.tsx # 命令面板（Ctrl/Cmd+K 全局呼出）
 │   ├── Hitokoto.tsx      # 仪表盘一言展示
 │   ├── TestPanelLayout.tsx # 连接测试面板布局
+│   ├── log/TerminalLogViewer.tsx  # xterm.js 只读终端（Logs 页终端视图，SSE 订阅）
 │   └── common/           # 通用业务组件
 │       ├── GenericResultCard.tsx  # 测试结果通用卡片
 │       ├── MemoryRankWeights.tsx  # 记忆评分权重滑块
 │       ├── RoleBonusSlider.tsx    # 角色加成滑块
 │       └── ResizableHeader.tsx    # 可调宽表头（表格列宽拖动）
-└── pages/                # 页面组件（Login, Dashboard, MemeManage, Settings 等，均懒加载）
+└── pages/                # 10 个页面，均懒加载
     ├── ConnectionTest/   # 连接测试页（LLM/Embedding/Rerank/IQS/代理/百度/WebSocket 子面板）
     │   └── panels/       # WebSocketTestPanel（浏览器直连 WS 调试）
     ├── Dashboard/        # 仪表盘
     ├── ExpressionManage/ # 表情映射管理
+    ├── Files/            # 文件管理 / 配置备份（配置导出/导入 + 目录浏览）
     ├── Login/            # 登录
-    ├── Logs/             # 实时日志
+    ├── Logs/             # 实时日志（表格 / xterm 终端双视图）
     ├── MemeManage/       # 表情包管理
     ├── MemoryManage/     # 记忆管理
-    ├── Settings/         # 系统配置（后端驱动渲染，useConfig 事务化）
+    ├── Settings/         # 系统配置（fields/ 组件 + ApiKeysPanel + ConfigCard，useConfig 事务化）
     └── WeChatManage/     # 微信管理
+```
+
+> API 服务层、类型与通用 utils（request/format/logParser/stringify）已迁至 `webui-shared/`
+> 并经 `@shared/*` 别名引用，frontend 本地不再维护（见上文"共享代码层"小节）。

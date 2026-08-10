@@ -230,7 +230,7 @@ class MemeService:
             temp_path.rename(new_path)
 
             # 添加记录到数据库
-            meme_id = await self.add_meme(
+            return await self.add_meme(
                 file_hash=file_hash,
                 file_path=str(new_path),
                 source=source,
@@ -238,7 +238,6 @@ class MemeService:
                 user_id=user_id,
                 tags=tags
             )
-            return meme_id
         finally:
             # 确保临时文件被清理
             if temp_path.exists():
@@ -256,8 +255,7 @@ class MemeService:
         """
         async with aiosqlite.connect(self.db_path) as conn:
             cursor = await conn.execute("SELECT id FROM memes WHERE file_hash = ?", (file_hash,))
-            exists = await cursor.fetchone() is not None
-            return exists
+            return await cursor.fetchone() is not None
 
     async def get_meme_by_tag(self, tag: str) -> str | None:
         """

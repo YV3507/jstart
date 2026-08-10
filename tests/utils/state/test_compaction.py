@@ -38,7 +38,7 @@ class TestCompaction:
         assert latest.token_saved == 500
 
     def test_backoff_count_increments(self):
-        for i in range(5):
+        for _i in range(5):
             compaction.record(compaction.CompactionHistoryEntry())
         assert compaction.get_backoff_count() == 5
 
@@ -62,7 +62,7 @@ class TestCompaction:
         assert len(compaction.get_history()) == 100
 
     def test_reset_returns_count(self):
-        for i in range(3):
+        for _i in range(3):
             compaction.record(compaction.CompactionHistoryEntry())
         count = compaction.reset()
         assert count == 3

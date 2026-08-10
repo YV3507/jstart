@@ -34,13 +34,13 @@ class TestCompactGuard:
 
     def test_compact_state_backing_off(self):
         """连续失败超过阈值进入 BACKING_OFF"""
-        for i in range(COMPACTION_BACKOFF_LIMIT):
+        for _i in range(COMPACTION_BACKOFF_LIMIT):
             compaction.record(CompactionHistoryEntry(kind="session_compress"))
         assert compaction.get_state() == CompactState.BACKING_OFF
 
     def test_compact_state_emergency(self):
         """连续失败持续超过阈值进入 EMERGENCY"""
-        for i in range(COMPACTION_BACKOFF_LIMIT * 2):
+        for _i in range(COMPACTION_BACKOFF_LIMIT * 2):
             compaction.record(CompactionHistoryEntry(kind="session_compress"))
         assert compaction.get_state() == CompactState.EMERGENCY
 
@@ -49,12 +49,12 @@ class TestCompactGuard:
         assert compaction.get_state() == CompactState.NORMAL
 
         # NORMAL → BACKING_OFF
-        for i in range(COMPACTION_BACKOFF_LIMIT):
+        for _i in range(COMPACTION_BACKOFF_LIMIT):
             compaction.record(CompactionHistoryEntry(kind="session_compress"))
         assert compaction.get_state() == CompactState.BACKING_OFF
 
         # BACKING_OFF → EMERGENCY
-        for i in range(COMPACTION_BACKOFF_LIMIT):
+        for _i in range(COMPACTION_BACKOFF_LIMIT):
             compaction.record(CompactionHistoryEntry(kind="session_compress"))
         assert compaction.get_state() == CompactState.EMERGENCY
 

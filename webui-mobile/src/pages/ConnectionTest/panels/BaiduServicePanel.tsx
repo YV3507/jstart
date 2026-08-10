@@ -20,12 +20,12 @@ import {
   ImageUploader,
 } from 'antd-mobile';
 import type { ImageUploadItem } from 'antd-mobile';
-import { proxyTest } from '../../../services/connectionTest';
+import { proxyTest } from '@shared/services/connectionTest';
 import { useBaiduToken } from '../hooks/useBaiduToken';
 import { BAIDU_TEMPLATES } from '../templates';
 import { formatJsonField, parseRequestBody, fileToDataUrl } from '../utils';
 import ResultView from '../ResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 interface Props {
   testing: boolean;

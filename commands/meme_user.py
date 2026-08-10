@@ -20,7 +20,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,6 +34,8 @@ from utils.text.meme_utils import (
 from utils.text.text_utils import mask_qq, truncate_msg
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
 
@@ -99,10 +100,7 @@ async def handle_send_meme(
             cmd_starts = EntryConfig.from_global().command_start
             if any(first.startswith(cs) for cs in cmd_starts):
                 space_idx = first.find(" ")
-                if space_idx > 0:
-                    first = first[space_idx + 1:].strip()
-                else:
-                    first = ""
+                first = first[space_idx + 1:].strip() if space_idx > 0 else ""
             if first:
                 segments[0]["content"] = first
             else:

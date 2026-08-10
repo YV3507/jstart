@@ -43,11 +43,10 @@ class SystemTimeTool(BaseTool):
         try:
             local_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
             ts = int(time.time())
-            result = (
+            return (
                 f"当前服务器时间：{local_time}\n"
                 f"Unix 时间戳：{ts}"
             )
-            return result
         except Exception as e:
             logger.error(f"get_system_time 工具执行失败: {e}")
             return "获取系统时间失败，请稍后再试。"

@@ -78,6 +78,7 @@ class TestAliyunImageCaptionService(unittest.IsolatedAsyncioTestCase):
     async def test_caption_image_timeout(self):
         """HTTP 超时 — 重试耗尽后异常向上传播"""
         import httpx
+
         from utils.media.image_caption.aliyun import AliyunImageCaptionService
         service = AliyunImageCaptionService(app_id="test_app", api_key="test_key")
 

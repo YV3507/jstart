@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +20,8 @@ from utils.infra.logger import logger
 from utils.text.meme_utils import get_container_path
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
     from base.interfaces import MemeService

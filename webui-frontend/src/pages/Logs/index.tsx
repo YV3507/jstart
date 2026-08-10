@@ -3,8 +3,9 @@
  * 实时日志页面。
  *
  * 功能：
- *  - 数据来源于 useStatus Hook，每 10 秒自动刷新，固定获取最近 200 条
- *  - 支持正序/倒序切换
+ *  - 表格视图：数据来源于 useStatus Hook，每 10 秒自动刷新，固定获取最近 200 条
+ *  - 终端视图：xterm.js 只读终端，SSE 实时日志流（回放 200 行 + 每秒增量）
+ *  - 支持正序/倒序切换（表格视图）
  *  - 使用 ResizableHeader 组件实现列宽拖拽调整
  *  - 日志解析使用 logParser 工具
  *
@@ -12,7 +13,7 @@
  */
 
 import React, { useState, useMemo, useCallback } from 'react';
-import { Tag, Typography, Button, Popover, Checkbox, Space, Spin } from 'antd';
+import { Tag, Typography, Button, Popover, Checkbox, Space, Spin, Segmented } from 'antd';
 import {
   SettingOutlined,
   ArrowUpOutlined,
@@ -20,8 +21,9 @@ import {
 } from '@ant-design/icons';
 import { useStatus } from '../../hooks/useStatus';
 import ResizableHeader from '../../components/common/ResizableHeader';
-import { parseLogLine } from '../../utils/logParser';
-import type { LogEntry } from '../../utils/logParser';
+import TerminalLogViewer from '../../components/log/TerminalLogViewer';
+import { parseLogLine } from '@shared/utils/logParser';
+import type { LogEntry } from '@shared/utils/logParser';
 
 const { Text } = Typography;
 
@@ -55,9 +57,10 @@ const Logs: React.FC = () => {
   const [columnWidths, setColumnWidths] = useState(DEFAULT_WIDTHS);
   const [visible, setVisible] = useState<string[]>(ALL_COLUMNS.map(c => c.key));
   const [order, setOrder] = useState<'asc' | 'desc'>('asc');
+  const [viewMode, setViewMode] = useState<'table' | 'terminal'>('table');
 
-  // 固定获取最近 200 条日志
-  const { status, loading } = useStatus({ logsLimit: 200 });
+  // 固定获取最近 200 条日志（终端视图占用时暂停轮询，节省服务器资源）
+  const { status, loading } = useStatus({ logsLimit: 200, enabled: viewMode === 'table' });
 
   const rawLogs = status?.logs ?? [];
 
@@ -112,83 +115,104 @@ const Logs: React.FC = () => {
         flexShrink: 0
       }}>
         <Space>
-          <Text type="secondary">
-            最近 {Math.min(rawLogs.length, 200)} 条日志，每 10 秒刷新
-          </Text>
-          <Button
-            icon={order === 'asc' ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
-            onClick={toggleOrder}
+          <Segmented
+            options={[
+              { label: '表格', value: 'table' },
+              { label: '终端', value: 'terminal' },
+            ]}
+            value={viewMode}
+            onChange={(value) => setViewMode(value as 'table' | 'terminal')}
             size="small"
-          >
-            {order === 'asc' ? '正序（旧→新）' : '倒序（新→旧）'}
-          </Button>
+          />
+          {viewMode === 'table' && (
+            <>
+              <Text type="secondary">
+                最近 {Math.min(rawLogs.length, 200)} 条日志，每 10 秒刷新
+              </Text>
+              <Button
+                icon={order === 'asc' ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+                onClick={toggleOrder}
+                size="small"
+              >
+                {order === 'asc' ? '正序（旧→新）' : '倒序（新→旧）'}
+              </Button>
+            </>
+          )}
         </Space>
-        <Popover
-          content={<Checkbox.Group value={visible} onChange={toggleVisible} options={ALL_COLUMNS.map(c => ({ label: c.title, value: c.key }))} />}
-          title="选择显示的列"
-          trigger="click"
-          placement="bottomRight"
-        >
-          <Button icon={<SettingOutlined />}>列设置</Button>
-        </Popover>
-      </div>
-
-      {/* 表格容器 */}
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }} className="logs-table-wrapper">
-        {loading && logEntries.length === 0 ? (
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-            <Spin />
-          </div>
-        ) : (
-          <table className="logs-table">
-            <colgroup>
-              {visible.map(key => (
-                <col key={key} data-colkey={key} style={{ width: columnWidths[key as keyof typeof columnWidths] }} />
-              ))}
-            </colgroup>
-            <thead>
-              <tr>
-                {visible.map((key, index) => {
-                  const isLast = index === visible.length - 1;
-                  return (
-                    <ResizableHeader
-                      key={key}
-                      colKey={key}
-                      width={columnWidths[key as keyof typeof columnWidths]}
-                      onResize={handleResize}
-                      showHandle={!isLast}
-                      align={getAlignment(key)}
-                    >
-                      {ALL_COLUMNS.find(c => c.key === key)?.title}
-                    </ResizableHeader>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {logEntries.length === 0 ? (
-                <tr>
-                  <td colSpan={visible.length} style={{ textAlign: 'center', color: '#999', padding: 40 }}>
-                    暂无日志
-                  </td>
-                </tr>
-              ) : (
-                logEntries.map(entry => (
-                  <tr key={entry.key}>
-                    {visible.map(key => (
-                      <td key={key} style={{ textAlign: getAlignment(key) }}>
-                        {renderCell(key, entry)}
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+        {viewMode === 'table' && (
+          <Popover
+            content={<Checkbox.Group value={visible} onChange={toggleVisible} options={ALL_COLUMNS.map(c => ({ label: c.title, value: c.key }))} />}
+            title="选择显示的列"
+            trigger="click"
+            placement="bottomRight"
+          >
+            <Button icon={<SettingOutlined />}>列设置</Button>
+          </Popover>
         )}
       </div>
 
-      {logEntries.some(e => e.parseError) && (
+      {/* 内容区：终端视图（SSE 实时流） / 表格视图（轮询） */}
+      {viewMode === 'terminal' ? (
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <TerminalLogViewer />
+        </div>
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }} className="logs-table-wrapper">
+          {loading && logEntries.length === 0 ? (
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+              <Spin />
+            </div>
+          ) : (
+            <table className="logs-table">
+              <colgroup>
+                {visible.map(key => (
+                  <col key={key} data-colkey={key} style={{ width: columnWidths[key as keyof typeof columnWidths] }} />
+                ))}
+              </colgroup>
+              <thead>
+                <tr>
+                  {visible.map((key, index) => {
+                    const isLast = index === visible.length - 1;
+                    return (
+                      <ResizableHeader
+                        key={key}
+                        colKey={key}
+                        width={columnWidths[key as keyof typeof columnWidths]}
+                        onResize={handleResize}
+                        showHandle={!isLast}
+                        align={getAlignment(key)}
+                      >
+                        {ALL_COLUMNS.find(c => c.key === key)?.title}
+                      </ResizableHeader>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {logEntries.length === 0 ? (
+                  <tr>
+                    <td colSpan={visible.length} style={{ textAlign: 'center', color: '#999', padding: 40 }}>
+                      暂无日志
+                    </td>
+                  </tr>
+                ) : (
+                  logEntries.map(entry => (
+                    <tr key={entry.key}>
+                      {visible.map(key => (
+                        <td key={key} style={{ textAlign: getAlignment(key) }}>
+                          {renderCell(key, entry)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {viewMode === 'table' && logEntries.some(e => e.parseError) && (
         <div style={{ marginTop: 8, flexShrink: 0 }}>
           <Text type="warning" style={{ fontSize: 12 }}>部分日志行无法解析，已显示在“主体”列中。</Text>
         </div>

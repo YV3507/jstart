@@ -14,13 +14,12 @@ Skill 单文件格式（兼容）：
     data/skills/my_skill.py   # 内嵌元数据注释（见模块文档字符串约定）
 """
 
+import contextlib
 import json
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-
-from utils.infra.logger import logger
 
 from skills.ast_analysis import perform_ast_analysis
 from skills.meta import (
@@ -28,6 +27,7 @@ from skills.meta import (
     SkillValidationError,
     validate_skill_meta,
 )
+from utils.infra.logger import logger
 
 # 轮询热加载默认间隔（秒）
 _POLL_INTERVAL_DEFAULT = 2.0
@@ -215,10 +215,8 @@ class SkillRegistry:
                 if entry.is_file() and entry.suffix in (".py", ".json", ".md"):
                     key = str(entry)
                     if key not in self._file_mtimes:
-                        try:
+                        with contextlib.suppress(OSError):
                             self._file_mtimes[key] = entry.stat().st_mtime
-                        except OSError:
-                            pass
 
     # ── YAML Frontmatter 解析 ──────────────────────────────────
 
@@ -306,10 +304,8 @@ class SkillRegistry:
                 try:
                     val = int(val)
                 except ValueError:
-                    try:
+                    with contextlib.suppress(ValueError):
                         val = float(val)
-                    except ValueError:
-                        pass
 
             data[key] = val
 

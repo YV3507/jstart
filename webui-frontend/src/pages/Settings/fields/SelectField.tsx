@@ -10,8 +10,8 @@
 
 import React from 'react';
 import { Select } from 'antd';
-import type { ConfigItem } from '../../../types';
-import { FIELD_OPTIONS } from '../fieldConfig';
+import type { ConfigItem } from '@shared/types';
+import { FIELD_OPTIONS } from '@shared/config/fieldConfig';
 import FieldWrapper from './FieldWrapper';
 
 interface Props {

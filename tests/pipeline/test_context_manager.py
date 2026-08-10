@@ -271,8 +271,7 @@ class TestIsHotMigratable(unittest.TestCase):
     """
 
     def _make_msg(self, content: str, role: str = "user", is_summarized: bool = False) -> dict:
-        msg = {"content": content, "role": role, "is_summarized": is_summarized}
-        return msg
+        return {"content": content, "role": role, "is_summarized": is_summarized}
 
     # ── 快速排除 ──
 

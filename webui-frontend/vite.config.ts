@@ -1,8 +1,32 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { ViteImageOptimizer } from 'vite-plugin-image-optimizer'
+import viteCompression from 'vite-plugin-compression'
+import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    // 静态图片体积优化（PNG/JPEG/WebP/SVG），减小登录页背景等资源
+    ViteImageOptimizer({
+      png: { quality: 80, compressionLevel: 9 },
+      jpg: { quality: 80 },
+      jpeg: { quality: 80 },
+      webp: { quality: 80 },
+    }),
+    // 预压缩产物（gzip），配合 Nginx static_gzip 直接下发 .gz
+    viteCompression({
+      algorithm: 'gzip',
+      threshold: 10240,
+      deleteOriginFile: false,
+    }),
+  ],
+  resolve: {
+    alias: {
+      // 与桌面端/移动端共享的代码层（types/services/utils/config 元数据）
+      '@shared': fileURLToPath(new URL('../webui-shared/src', import.meta.url)),
+    },
+  },
   server: {
     host: '0.0.0.0',   // 允许局域网访问（可选）
     port: 3000,

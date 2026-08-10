@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { Card, Typography, Row, Col } from 'antd';
-import type { LLMTestResponse } from '../../../types';
+import type { LLMTestResponse } from '@shared/types';
 
 const { Text } = Typography;
 

@@ -17,11 +17,9 @@ OneBot V11 适配器 — 事件/消息/Bot 的协议前置转换层。
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from adapters import ProtocolAdapter
-from base.bot_protocol import BotProtocol
-from base.events import MessageEvent, NoticeEvent
 
 from .bot import OneBotBotAdapter
 from .event import (
@@ -33,6 +31,10 @@ from .message import (
     incoming_from_onebot,
     outgoing_to_onebot,
 )
+
+if TYPE_CHECKING:
+    from base.bot_protocol import BotProtocol
+    from base.events import MessageEvent, NoticeEvent
 
 
 class OneBotProtocolAdapter(ProtocolAdapter):

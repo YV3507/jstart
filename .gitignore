@@ -51,6 +51,10 @@ webui-frontend/dist/
 webui-mobile/node_modules/
 webui-mobile/dist/
 
+# ==================== webui-shared ====================
+# 双端共享代码层：仅依赖 axios（npm install 生成 node_modules）
+webui-shared/node_modules/
+
 # 系统服务备份文件（非源码）
 webui-frontend/systemd服务文件备份
 

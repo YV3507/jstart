@@ -10,7 +10,7 @@
 import React, { useState } from 'react';
 import { Input, Button, Modal, Form } from 'antd';
 import { EditOutlined } from '@ant-design/icons';
-import type { ConfigItem } from '../../../types';
+import type { ConfigItem } from '@shared/types';
 import FieldWrapper from './FieldWrapper';
 
 interface Props {

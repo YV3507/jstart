@@ -25,17 +25,18 @@
 """
 
 import asyncio
+import contextlib
 import sqlite3
-from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from cachetools import TTLCache
+
 from base.bot_protocol import BotSelf, ForwardNode
-from base.events import MessageEvent
 from base.message import MessageId, OutgoingMessage
 from utils.infra.logger import logger
 from utils.throttle import common_retry_with_5xx
+from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
 from . import message as _wechat_message
 from .degrade import degrade_reply
@@ -54,7 +55,11 @@ from .heartbeat import (
     update_last_active,
 )
 from .message import onebot_message_to_text
-from utils.throttle.sliding_window import SlidingWindowRateLimiter
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from base.events import MessageEvent
 
 
 class WeChatBotAdapter:
@@ -184,10 +189,8 @@ class WeChatBotAdapter:
                  self._login_error = err_msg
                  logger.error(f"微信登录失败: {err_msg}")
                  if self._bot:
-                     try:
+                     with contextlib.suppress(Exception):
                          self._bot.stop()
-                     except Exception:
-                         pass
                      self._bot = None
                  if self._qr_url_event and not self._qr_url_event.is_set():
                      self._qr_url_event.set()
@@ -202,10 +205,8 @@ class WeChatBotAdapter:
             # 正常停走路径由 stop()/ensure_stopped() 负责取消，这里兜底。
             if self._heartbeat_task and not self._heartbeat_task.done():
                 self._heartbeat_task.cancel()
-                try:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await self._heartbeat_task
-                except (asyncio.CancelledError, Exception):
-                    pass
                 self._heartbeat_task = None
 
     def _on_qr_url(self, url: str) -> None:
@@ -218,17 +219,13 @@ class WeChatBotAdapter:
         """停止微信桥接服务。"""
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._heartbeat_task
-            except (asyncio.CancelledError, Exception):
-                pass
             self._heartbeat_task = None
 
         if self._bot:
-            try:
+            with contextlib.suppress(Exception):
                 self._bot.stop()
-            except Exception:
-                pass
             self._bot = None
 
     @property
@@ -285,7 +282,14 @@ class WeChatBotAdapter:
         if not wx_user_id:
             return None
 
-        text = onebot_message_to_text(message)
+        # 降级门控：按 WECHAT_DEGRADE_MODE 分支。
+        #   normal     → 保留 [表情:标签] 标记，非文本段替换为文字描述
+        #                （onebot_message_to_text 会查询 memes.db 解析表情标签）
+        #   text_only  → 所有非文本段统一替换为 [图片]/[语音]/[表情] 等通用文字标记
+        #                （跳过 memes.db 标签解析，mface 也降为 [表情]）
+        # 随后 degrade_reply 兜底清理可能残留的 CQ 码，两种模式均执行。
+        use_meme_label = self._cfg.wechat_degrade_mode != "text_only"
+        text = onebot_message_to_text(message, use_meme_label=use_meme_label)
         if not text.strip():
             text = "（空消息）"
         text = degrade_reply(text)
@@ -298,10 +302,8 @@ class WeChatBotAdapter:
             return _next_message_id()
         except Exception as e:
             logger.error(f"微信消息发送失败（已重试3次）: {e}")
-            try:
+            with contextlib.suppress(Exception):
                 await self._bot.send_typing(wx_user_id)  # type: ignore[union-attr]
-            except Exception:
-                pass
             return None
 
     @common_retry_with_5xx
@@ -600,7 +602,6 @@ class WeChatBotAdapter:
         """
         import time
 
-        from .event import _user_to_fake_qq
 
         heartbeat_interval = self._cfg.wechat_heartbeat_interval
         now = time.time()
@@ -659,16 +660,12 @@ class WeChatBotAdapter:
         """确保适配器已停止，等待任务完全取消。"""
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._heartbeat_task
-            except (asyncio.CancelledError, Exception):
-                pass
             self._heartbeat_task = None
         if self._bot:
-            try:
+            with contextlib.suppress(Exception):
                 self._bot.stop()
-            except Exception:
-                pass
             self._bot = None
         self._logged_in = False
         self._latest_qr_url = None
@@ -710,8 +707,6 @@ class WeChatBotAdapter:
         if self._logged_in:
             return None
         if self._latest_qr_url is None and self._qr_url_event is not None:
-            try:
+            with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
                 await asyncio.wait_for(self._qr_url_event.wait(), timeout=10.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                pass
         return self._latest_qr_url

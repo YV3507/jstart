@@ -219,8 +219,7 @@ class _CompactionDomain:
         return _compaction.get_latest()
 
     def reset(self) -> int:
-        count = _compaction.reset()
-        return count
+        return _compaction.reset()
 
 
 class _WechatMappingDomain:

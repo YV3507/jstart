@@ -62,7 +62,7 @@ def export_memory(output_file: str = "memory_export.jsonl", dry_run: bool = Fals
     print(f"共找到 {total_sessions} 个会话，{total_messages} 条消息。")
 
     output_lines = []
-    for conv_id, messages in sessions.items():
+    for _conv_id, messages in sessions.items():
         messages.sort(key=lambda x: x["timestamp"])
         msgs = [{"role": "system", "content": EntryConfig.from_global().system_prompt.strip()}]
 

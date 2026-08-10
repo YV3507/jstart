@@ -70,7 +70,7 @@ async def disconnect_wechat(_=Depends(verify_admin)) -> dict:
             return {"message": "WeChat bridge disconnected", "logged_in": False}
         except Exception as e:
             logger.error(f"微信桥接断开失败: {e}")
-            raise HTTPException(status_code=500, detail=f"Disconnect failed: {e}")
+            raise HTTPException(status_code=500, detail=f"Disconnect failed: {e}") from None
 
 
 # =============================================================================
@@ -100,7 +100,7 @@ async def reconnect_wechat(_=Depends(verify_admin)) -> dict:
             return {"message": "WeChat bridge reconnection started", "logged_in": False}
         except Exception as e:
             logger.error(f"微信桥接重连失败: {e}")
-            raise HTTPException(status_code=500, detail=f"Reconnect failed: {e}")
+            raise HTTPException(status_code=500, detail=f"Reconnect failed: {e}") from None
 
 
 # =============================================================================
@@ -178,7 +178,7 @@ async def relogin_wechat(_=Depends(verify_admin)) -> dict:
             }
         except Exception as e:
             logger.error(f"微信桥接强制重新登录失败: {e}")
-            raise HTTPException(status_code=500, detail=f"Re-login failed: {e}")
+            raise HTTPException(status_code=500, detail=f"Re-login failed: {e}") from None
 
 
 # =============================================================================

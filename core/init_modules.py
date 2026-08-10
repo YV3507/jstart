@@ -331,7 +331,7 @@ async def reload_services_transactional() -> dict[str, Any]:
     gc.collect()
     if platform.system() == "Linux":
         try:
-            import ctypes  # noqa: PLC0415
+            import ctypes
             ctypes.CDLL("libc.so.6").malloc_trim(0)
         except OSError:
             pass

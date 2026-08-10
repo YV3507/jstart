@@ -1,0 +1,10 @@
+{
+  "name": "webui-shared",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Jstart WebUI 桌面端与移动端共享代码层（types / services / utils / config 元数据），由双端通过 @shared 别名直接引用源码，避免 40 个同路径文件分叉。",
+  "dependencies": {
+    "axios": "^1.14.0"
+  }
+}

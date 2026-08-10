@@ -20,6 +20,21 @@ if (jstartVersionMatch && jstartVersionMatch.size() >= 4) {
             jstartVersionMatch[3].toInteger()
 }
 
+// ── Release 签名 ─────────────────────────────────────────────
+// 私钥不入库：keystore 文件（*.jks）与 keystore.properties 均被 .gitignore 忽略。
+// 正式分发前运行 python scripts/generate_release_keystore.py 生成；
+// 缺失时 release 构建退化为 debug 签名（开发/CI 验证用）。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def hasReleaseKeystore = false
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    hasReleaseKeystore = keystoreProperties['storeFile'] != null
+        && keystoreProperties['storePassword'] != null
+        && keystoreProperties['keyAlias'] != null
+        && keystoreProperties['keyPassword'] != null
+}
+
 apply plugin: 'com.android.application'
 
 android {
@@ -38,10 +53,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseKeystore) {
+                storeFile file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

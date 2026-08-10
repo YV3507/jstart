@@ -23,12 +23,12 @@ import {
   FormatPainterOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
-import { proxyTest } from '../../../services/connectionTest';
+import { proxyTest } from '@shared/services/connectionTest';
 import { GENERAL_PROXY_TEMPLATES } from '../templates';
 import { formatJsonField, parseRequestBody, parseHeaders } from '../utils';
 import TestPanelLayout from '../../../components/TestPanelLayout';
 import TestResultView from '../components/TestResultView';
-import type { TestResult } from '../../../types';
+import type { TestResult } from '@shared/types';
 
 const { Option } = Select;
 const { Paragraph } = Typography;

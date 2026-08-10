@@ -13,7 +13,14 @@
     md.processed_message_ids
 """
 
-from . import bg_tasks, cache_cleaners, cache_usage, compaction, conversation_store, message_dedup
+from . import (
+    bg_tasks,
+    cache_cleaners,
+    cache_usage,
+    compaction,
+    conversation_store,
+    message_dedup,
+)
 
 __all__ = [
     "bg_tasks",

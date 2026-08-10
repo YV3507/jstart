@@ -99,8 +99,8 @@ async def migrate(dry_run: bool = False, batch_size: int = 50):
     print(f"数据来源：{source} | 共读取 {len(records)} 条记录")
 
     if dry_run:
-        users = set(r.get("user_id", "") for r in records if r.get("user_id"))
-        convs = set(r["conversation_id"] for r in records)
+        users = {r.get("user_id", "") for r in records if r.get("user_id")}
+        convs = {r["conversation_id"] for r in records}
         print(f"🧪 预览模式：{len(convs)} 个会话，{len(users)} 个用户，{len(records)} 条消息")
         print("   未连接 ChromaDB，未写入任何数据")
         return
@@ -123,7 +123,7 @@ async def migrate(dry_run: bool = False, batch_size: int = 50):
     total_skipped = 0
     batch = []
 
-    for idx, rec in enumerate(records):
+    for _idx, rec in enumerate(records):
         role = rec.get("role", "")
         content = rec.get("content", "")
         conversation_id = rec.get("conversation_id", "")

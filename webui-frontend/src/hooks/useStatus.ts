@@ -12,8 +12,8 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
-import { getStatus } from '../services/status';
-import type { SystemStatus } from '../types';
+import { getStatus } from '@shared/services/status';
+import type { SystemStatus } from '@shared/types';
 
 /** useStatus 配置选项 */
 interface UseStatusOptions {
@@ -21,6 +21,8 @@ interface UseStatusOptions {
   interval?: number;
   /** 期望获取的日志条数，内部会强制安全最小值 200 */
   logsLimit?: number;
+  /** 是否启用轮询（默认 true）。置 false 时不再发请求，用于其他视图占用时省资源 */
+  enabled?: boolean;
 }
 
 interface UseStatusReturn {
@@ -34,7 +36,7 @@ interface UseStatusReturn {
 const SAFE_MIN_LOGS_LIMIT = 200;
 
 export const useStatus = (options: UseStatusOptions = {}): UseStatusReturn => {
-  const { interval = 10000, logsLimit } = options;
+  const { interval = 10000, logsLimit, enabled = true } = options;
 
   // 安全修正：如果传入的值 <= 0 或未定义，使用默认 200
   const safeLogsLimit = !logsLimit || logsLimit <= 0 ? SAFE_MIN_LOGS_LIMIT : logsLimit;
@@ -60,10 +62,11 @@ export const useStatus = (options: UseStatusOptions = {}): UseStatusReturn => {
   }, [safeLogsLimit]);
 
   useEffect(() => {
+    if (!enabled) return;
     fetchStatus();
     const timer = setInterval(fetchStatus, interval);
     return () => clearInterval(timer);
-  }, [fetchStatus, interval]);
+  }, [fetchStatus, interval, enabled]);
 
   return { status, loading, error, refresh: fetchStatus };
 };

@@ -10,22 +10,25 @@ NoneBot 事件绑定层 — 项目中唯一直接导入 nonebot 的地方。
 不产生任何 NoneBot 副作用，可在测试环境中安全导入。
 """
 
+import contextlib
 from collections.abc import Awaitable
 from typing import Any
 
 from nonebot import on_command, on_message, on_notice
 from nonebot.adapters.onebot.v11 import Bot as OneBotBot
-from nonebot.exception import FinishedException
 from nonebot.adapters.onebot.v11 import MessageEvent as OneBotMsgEvent
 from nonebot.adapters.onebot.v11 import NoticeEvent as OneBotNoticeEvent
 from nonebot.adapters.onebot.v11 import PokeNotifyEvent
+from nonebot.exception import FinishedException
 
 from adapters.onebot_v11.bot import OneBotBotAdapter
-from adapters.onebot_v11.event import message_event_from_onebot, notice_event_from_onebot
+from adapters.onebot_v11.event import (
+    message_event_from_onebot,
+    notice_event_from_onebot,
+)
 from adapters.onebot_v11.message import outgoing_to_onebot
 from base.message import OutgoingMessage
 from commands.actions import handle_poke
-from utils.infra.logger import logger
 
 # ══════════════════════════════════════════════════════════════════
 # 导入 handler 函数（纯函数模块，无 nonebot 副作用）
@@ -56,6 +59,7 @@ from core.dispatcher import dispatcher
 # handlers
 from handlers.collector import handle_collect_meme
 from handlers.poke import handle_poke_notice
+from utils.infra.logger import logger
 
 # ══════════════════════════════════════════════════════════════════
 # 注册到 dispatcher（零副作用）
@@ -144,10 +148,8 @@ async def _safe_dispatch(matcher: Any, tag: str, coro: Awaitable[Any]) -> None:
         raise
     except Exception as e:
         logger.error(f"{tag} 处理异常: {type(e).__name__}: {e}", exc_info=True)
-        try:
+        with contextlib.suppress(Exception):
             await matcher.send("操作失败，请稍后重试")
-        except Exception:
-            pass
 
 
 def _bind_command(name: str, defn: Any) -> None:

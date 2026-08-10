@@ -30,11 +30,10 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable
 from pathlib import (
     Path,  # noqa: F401 — 保留引自用测试 patch('core.services.agent.Path.cwd', ...)
 )
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 from openai._exceptions import OpenAIError
@@ -65,6 +64,9 @@ from utils.text.text_utils import mask_qq
 
 from .agent_compaction import AgentCompactionMixin
 from .agent_hook_mixin import AgentHookMixin
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
 # 内置 9 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
@@ -228,7 +230,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
 
         # 注入 AdjustEffortTool
         adjust_effort_tool = AdjustEffortTool()
-        all_tools = tools + [adjust_effort_tool.to_openai_function()]
+        all_tools = [*tools, adjust_effort_tool.to_openai_function()]
 
         while iteration < max_iterations:
             iteration += 1
@@ -268,12 +270,12 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             try:
                 # 使用 effort 对应的模型和参数调用 LLM
                 effort_config = get_effort_config(cfg, effort)
-                call_kwargs = dict(
-                    messages=messages_with_effort,
-                    tools=all_tools,
-                    model=effort_config.model,
-                    temperature=effort_config.temperature,
-                )
+                call_kwargs = {
+                    "messages": messages_with_effort,
+                    "tools": all_tools,
+                    "model": effort_config.model,
+                    "temperature": effort_config.temperature,
+                }
                 if effort_config.max_tokens > 0:
                     call_kwargs["max_tokens"] = effort_config.max_tokens
                 message = await llm_service.call_with_tools(**call_kwargs)

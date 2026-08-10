@@ -177,14 +177,18 @@ async def retrieve_memories(ctx: "MessageContext", effort: str) -> list[str]:
             )
 
             # P2-4: effort=high 时启用迭代检索增强（非 AI 路径的通用迭代检索）
-            if effort == "high" and memory_texts and getattr(ctx._cfg, "memory_iterative_retrieval_enable", False):
-                if not ctx._cfg.enable_ai_retrieval:
-                    iterative_docs = await _iterative_retrieval(ctx, ctx.final_text, effort, ctx._cfg)
-                    for d in iterative_docs:
-                        if d not in memory_texts:
-                            memory_texts.append(d)
-                    if memory_texts:
-                        logger.info(f"迭代检索增强后共 {len(memory_texts)} 条相关记忆")
+            if (
+                effort == "high"
+                and memory_texts
+                and getattr(ctx._cfg, "memory_iterative_retrieval_enable", False)
+                and not ctx._cfg.enable_ai_retrieval
+            ):
+                iterative_docs = await _iterative_retrieval(ctx, ctx.final_text, effort, ctx._cfg)
+                for d in iterative_docs:
+                    if d not in memory_texts:
+                        memory_texts.append(d)
+                if memory_texts:
+                    logger.info(f"迭代检索增强后共 {len(memory_texts)} 条相关记忆")
 
             if memory_texts:
                 logger.info(f"自适应检索到 {len(memory_texts)} 条相关记忆")

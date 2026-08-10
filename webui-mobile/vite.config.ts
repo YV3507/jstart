@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import postcssPxtorem from 'postcss-pxtorem'
+import { ViteImageOptimizer } from 'vite-plugin-image-optimizer'
+import viteCompression from 'vite-plugin-compression'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, URL } from 'node:url'
 
 // 从 Jstart 根目录 pyproject.toml 读取版本号并注入 __APP_VERSION__，
 // 与 android/app/build.gradle 的 versionName 同源（pyproject.toml），构建时即确定，不漂移
@@ -21,7 +23,28 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(readJstartVersion()),
   },
-  plugins: [react()],
+  plugins: [
+    react(),
+    // 静态图片体积优化（PNG/JPEG/WebP/SVG），减小 App 包体积
+    ViteImageOptimizer({
+      png: { quality: 80, compressionLevel: 9 },
+      jpg: { quality: 80 },
+      jpeg: { quality: 80 },
+      webp: { quality: 80 },
+    }),
+    // 预压缩产物（gzip），配合 Nginx static_gzip 直接下发 .gz
+    viteCompression({
+      algorithm: 'gzip',
+      threshold: 10240,
+      deleteOriginFile: false,
+    }),
+  ],
+  resolve: {
+    alias: {
+      // 与桌面端共享的代码层（types/services/utils/config 元数据）
+      '@shared': fileURLToPath(new URL('../webui-shared/src', import.meta.url)),
+    },
+  },
   server: {
     host: '0.0.0.0',
     port: 3001,

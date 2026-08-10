@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import contextlib
 import sys
 import time
 import unittest
@@ -56,8 +57,8 @@ class TestBackupDatabase(unittest.IsolatedAsyncioTestCase):
             p.name = f"memory_index_{i}.db"
             p.unlink = MagicMock()
             # Make them sortable by name
-            p.__lt__ = lambda self, other, i=i: p.name < other.name
-            p.__gt__ = lambda self, other, i=i: p.name > other.name
+            p.__lt__ = lambda self, other, _p=p, _i=i: _p.name < other.name
+            p.__gt__ = lambda self, other, _p=p, _i=i: _p.name > other.name
             existing.append(p)
         backup_dir.__truediv__ = MagicMock(return_value=backup_dir)
         backup_dir.glob.return_value = existing
@@ -160,12 +161,12 @@ class TestMemorySummaryLoop(unittest.IsolatedAsyncioTestCase):
         sleep_mock = AsyncMock()
         sleep_mock.side_effect = [Exception("test error"), asyncio.CancelledError]
 
-        with patch("memory.file_maintenance.asyncio.sleep", sleep_mock):
+        with (
+            patch("memory.file_maintenance.asyncio.sleep", sleep_mock),
             # The CancelledError from the second sleep should be caught by the outer loop
-            try:
-                await FileMaintenanceMixin._memory_summary_loop(host)
-            except asyncio.CancelledError:
-                pass  # Expected exit from second sleep
+            contextlib.suppress(asyncio.CancelledError),
+        ):
+            await FileMaintenanceMixin._memory_summary_loop(host)
 
     async def test_backup_loop_cancelled_gracefully(self):
         from memory.file_maintenance import FileMaintenanceMixin

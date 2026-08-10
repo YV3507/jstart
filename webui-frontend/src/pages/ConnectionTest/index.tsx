@@ -21,7 +21,7 @@ import {
   SearchOutlined,
   DeploymentUnitOutlined,
 } from '@ant-design/icons';
-import { getConfigs } from '../../services/config';
+import { getConfigs } from '@shared/services/config';
 import LLMTestPanel from './panels/LLMTestPanel';
 import EmbeddingTestPanel from './panels/EmbeddingTestPanel';
 import RerankTestPanel from './panels/RerankTestPanel';
@@ -29,7 +29,7 @@ import ProxyTestPanel from './panels/ProxyTestPanel';
 import BaiduServicePanel from './panels/BaiduServicePanel';
 import IQSTestPanel from './panels/IQSTestPanel';
 import WebSocketTestPanel from './panels/WebSocketTestPanel';
-import type { TestResult } from '../../types';
+import type { TestResult } from '@shared/types';
 
 
 const ConnectionTest: React.FC = () => {

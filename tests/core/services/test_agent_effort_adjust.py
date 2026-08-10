@@ -32,8 +32,8 @@ class MockFunction:
 
 class MockToolCall:
     """模拟 openai.types.chat.ChatCompletionMessageToolCall"""
-    def __init__(self, id: str, function: MockFunction):
-        self.id = id
+    def __init__(self, id_: str, function: MockFunction):
+        self.id = id_
         self.function = function
         self.type = "function"
 
@@ -126,13 +126,13 @@ def make_mock_config(**overrides) -> MagicMock:
 def make_adjust_call(level: str, reason: str = "", call_id: str = "call_adjust") -> MockMessage:
     """生成包含 _adjust_effort 工具调用的 LLM 返回消息"""
     args = json.dumps({"level": level, "reason": reason})
-    tool_call = MockToolCall(id=call_id, function=MockFunction("_adjust_effort", args))
+    tool_call = MockToolCall(id_=call_id, function=MockFunction("_adjust_effort", args))
     return MockMessage(content=None, tool_calls=[tool_call])
 
 
 def make_tool_call(tool_name: str, args: dict, call_id: str = "call_tool") -> MockMessage:
     """生成包含指定工具调用的 LLM 返回消息"""
-    tool_call = MockToolCall(id=call_id, function=MockFunction(tool_name, json.dumps(args)))
+    tool_call = MockToolCall(id_=call_id, function=MockFunction(tool_name, json.dumps(args)))
     return MockMessage(content=None, tool_calls=[tool_call])
 
 
@@ -334,7 +334,7 @@ class TestEffortDegradation(TestAgentEffortAdjustment):
         """验证解析失败（缺少 level 字段）时空字符串降级"""
         # 构造一个缺少 level 字段的工具调用
         bad_args = json.dumps({"reason": "忘记传level"})
-        tool_call = MockToolCall(id="call_bad", function=MockFunction("_adjust_effort", bad_args))
+        tool_call = MockToolCall(id_="call_bad", function=MockFunction("_adjust_effort", bad_args))
         bad_msg = MockMessage(content=None, tool_calls=[tool_call])
 
         result = await self._run_with_responses([
@@ -372,7 +372,7 @@ class TestEffortDegradation(TestAgentEffortAdjustment):
     async def test_parse_error_does_not_crash_loop(self):
         """验证 JSON 解析错误不会导致循环崩溃"""
         bad_args = "{invalid json!!!}"
-        tool_call = MockToolCall(id="call_bad", function=MockFunction("_adjust_effort", bad_args))
+        tool_call = MockToolCall(id_="call_bad", function=MockFunction("_adjust_effort", bad_args))
         bad_msg = MockMessage(content=None, tool_calls=[tool_call])
 
         result = await self._run_with_responses([

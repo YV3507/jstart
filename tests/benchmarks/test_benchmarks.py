@@ -26,31 +26,31 @@ from core.config_view import MemoryServiceConfig
 
 # ── 共享 Mock 配置 ──────────────────────────────────────────
 
-_BASE_CFG_DEFAULTS: dict[str, Any] = dict(
-    enable_long_term_memory=False,
-    memory_summary_enable=False,
-    file_memory_auto_backup=False,
-    file_memory_enhanced_search=True,
-    file_memory_log_dir="/tmp/bench_logs",
-    file_memory_db_path="/tmp/bench/db.sqlite",
-    file_memory_personality_dir="/tmp/bench/personality",
-    sqlite_cache_size_kb=1000,
-    sqlite_temp_store="FILE",
-    memory_search_recent_exclude_seconds=0,
-    memory_rank_weight_time=0.3,
-    memory_rank_weight_importance=0.1,
-    memory_rank_weight_access=0.1,
-    memory_rank_role_bonus=0.1,
-    effort_high_memory_top_k=5,
-    file_memory_fts_fetch_candidates=20,
-    file_memory_query_rewrite_enable=False,
-    memory_entity_extraction_enable=False,
-    memory_summary_model="gpt-3.5-turbo",
-    memory_narrative_summary_enable=False,
-    file_memory_backup_interval=3600,
-    file_memory_backup_count=3,
-    file_memory_log_retention_weeks=2,
-)
+_BASE_CFG_DEFAULTS: dict[str, Any] = {
+    "enable_long_term_memory": False,
+    "memory_summary_enable": False,
+    "file_memory_auto_backup": False,
+    "file_memory_enhanced_search": True,
+    "file_memory_log_dir": "/tmp/bench_logs",
+    "file_memory_db_path": "/tmp/bench/db.sqlite",
+    "file_memory_personality_dir": "/tmp/bench/personality",
+    "sqlite_cache_size_kb": 1000,
+    "sqlite_temp_store": "FILE",
+    "memory_search_recent_exclude_seconds": 0,
+    "memory_rank_weight_time": 0.3,
+    "memory_rank_weight_importance": 0.1,
+    "memory_rank_weight_access": 0.1,
+    "memory_rank_role_bonus": 0.1,
+    "effort_high_memory_top_k": 5,
+    "file_memory_fts_fetch_candidates": 20,
+    "file_memory_query_rewrite_enable": False,
+    "memory_entity_extraction_enable": False,
+    "memory_summary_model": "gpt-3.5-turbo",
+    "memory_narrative_summary_enable": False,
+    "file_memory_backup_interval": 3600,
+    "file_memory_backup_count": 3,
+    "file_memory_log_retention_weeks": 2,
+}
 
 _MOCK_CFG = MemoryServiceConfig(**_BASE_CFG_DEFAULTS)
 
@@ -240,7 +240,7 @@ class TestHotReloadBenchmark(unittest.TestCase):
         from utils.infra.cache_registry import clear_all_caches, register_cache_cleaner
 
         n_cleaners = 10
-        for i in range(n_cleaners):
+        for _i in range(n_cleaners):
             def make_cleaner(delay_ms: float = 0.5):
                 def cleaner():
                     if delay_ms > 0:

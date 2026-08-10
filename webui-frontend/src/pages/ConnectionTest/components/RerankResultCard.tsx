@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { Card, Tag, Typography, Row, Col } from 'antd';
-import type { RerankTestResponse } from '../../../types';
+import type { RerankTestResponse } from '@shared/types';
 
 const { Text } = Typography;
 

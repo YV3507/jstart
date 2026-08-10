@@ -157,9 +157,9 @@ class TestMarkdownToText:
     def test_ordered_list_marker(self):
         text = "1. Item one\n2. Item two"
         result = markdown_to_text(text)
-        lines = [l.strip() for l in result.split("\n") if l.strip()]
-        assert any("Item one" in l for l in lines)
-        assert any("Item two" in l for l in lines)
+        lines = [line.strip() for line in result.split("\n") if line.strip()]
+        assert any("Item one" in line for line in lines)
+        assert any("Item two" in line for line in lines)
 
     def test_mixed_formatting(self):
         text = (

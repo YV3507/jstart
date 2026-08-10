@@ -43,7 +43,7 @@ try:
     else:
         # 方式 2: 尝试直接导入（当 find_spec 被 mock 污染时兜底）
         try:
-            import nonebot.adapters.onebot.v11 as _v11
+            import nonebot.adapters.onebot.v11 as _v11  # noqa: F401 — 探测导入兜底
             _HAS_NONEBOT_FULL = True
         except (ImportError, AttributeError):
             pass

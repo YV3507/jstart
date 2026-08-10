@@ -14,6 +14,7 @@ JSON 格式每条记录包含：
   - conversation_id / user_id / step_name（在对应的日志调用中通过 extra 传入）
 """
 
+import contextlib
 import json
 import logging
 import sys
@@ -111,10 +112,8 @@ def configure_root_logger(
 
     for h in root.handlers[:]:
         root.removeHandler(h)
-        try:
-            h.close()
-        except Exception:
-            pass  # 某些 handler（如已关闭的 StreamHandler）close 失败可忽略
+        with contextlib.suppress(Exception):
+            h.close()  # 某些 handler（如已关闭的 StreamHandler）close 失败可忽略
 
     is_json = log_format.lower() == "json"
 

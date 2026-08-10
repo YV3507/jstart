@@ -13,11 +13,13 @@
 """
 
 import sqlite3
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from memory.base import make_doc_id
 from utils.infra.logger import logger
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class FileAdminMixin:
@@ -60,8 +62,7 @@ class FileAdminMixin:
                     conv_map[cid] = {"conversation_id": cid, "count": 0, "latest_ts": 0}
                 conv_map[cid]["count"] += 1
                 conv_map[cid]["latest_ts"] = max(conv_map[cid]["latest_ts"], ts)
-            result = sorted(conv_map.values(), key=lambda x: x["latest_ts"], reverse=True)
-            return result
+            return sorted(conv_map.values(), key=lambda x: x["latest_ts"], reverse=True)
         except Exception as e:
             logger.error(f"获取会话列表失败: {e}")
             return []
@@ -111,7 +112,7 @@ class FileAdminMixin:
                 count_cursor = await conn.execute(
                     f"SELECT COUNT(*) FROM memory_fts "
                     f"WHERE {where_clause} AND content LIKE ? ESCAPE '\\'",
-                    params + [f"%{safe_keyword}%"],
+                    [*params, f"%{safe_keyword}%"],
                 )
                 total = (await count_cursor.fetchone())[0]
                 # SQL 层分页：避免全表拉取后 Python 切片（记忆表大时内存/IO 翻页开销大）
@@ -120,7 +121,7 @@ class FileAdminMixin:
                     f"FROM memory_fts "
                     f"WHERE {where_clause} AND content LIKE ? ESCAPE '\\' "
                     f"ORDER BY timestamp {sql_order} LIMIT ? OFFSET ?",
-                    params + [f"%{safe_keyword}%", page_size, (page - 1) * page_size],
+                    [*params, f"%{safe_keyword}%", page_size, (page - 1) * page_size],
                 )
             else:
                 count_cursor = await conn.execute(
@@ -132,7 +133,7 @@ class FileAdminMixin:
                     f"SELECT rowid, conversation_id, role, source_type, timestamp, content "
                     f"FROM memory_fts "
                     f"WHERE {where_clause} ORDER BY timestamp {sql_order} LIMIT ? OFFSET ?",
-                    params + [page_size, (page - 1) * page_size],
+                    [*params, page_size, (page - 1) * page_size],
                 )
             page_rows = await cursor.fetchall()
         except Exception as e:

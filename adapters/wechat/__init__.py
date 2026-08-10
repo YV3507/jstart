@@ -26,6 +26,8 @@
   微信用户被分配伪 QQ 号，详见 adapters/wechat/event.py 中的详细注释。
 """
 
+from utils.throttle.sliding_window import SlidingWindowRateLimiter
+
 from .bot import WeChatBotAdapter
 from .degrade import degrade_reply
 from .event import (
@@ -45,7 +47,6 @@ from .message import (
     onebot_message_to_text,
     wechat_to_text,
 )
-from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
 __all__ = [
     "SlidingWindowRateLimiter",

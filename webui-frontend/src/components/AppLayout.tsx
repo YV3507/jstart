@@ -21,6 +21,7 @@ import {
   BookOutlined,
   WechatOutlined,
   NodeIndexOutlined,
+  FolderOpenOutlined,
 } from '@ant-design/icons';
 import CommandPalette from './CommandPalette';
 import type { CommandItem } from './CommandPalette';
@@ -36,6 +37,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/expressions': '表情映射',
   '/settings': '系统配置',
   '/test': '连接测试',
+  '/files': '文件管理',
 };
 
 // 命令面板命令源：全部页面导航
@@ -48,6 +50,7 @@ const PALETTE_COMMANDS: CommandItem[] = [
   { id: '/expressions', title: '表情映射', group: '页面' },
   { id: '/settings', title: '系统配置', group: '页面' },
   { id: '/test', title: '连接测试', group: '页面' },
+  { id: '/files', title: '文件管理', group: '页面' },
 ];
 
 interface AppLayoutProps {
@@ -163,6 +166,15 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       onClick: () => {
         setSelectedKeys(['/test']);
         navigate('/test');
+      },
+    },
+    {
+      key: '/files',
+      icon: <FolderOpenOutlined />,
+      label: '文件管理',
+      onClick: () => {
+        setSelectedKeys(['/files']);
+        navigate('/files');
       },
     },
   ];

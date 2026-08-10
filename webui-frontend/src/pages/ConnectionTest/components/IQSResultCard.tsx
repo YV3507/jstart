@@ -19,8 +19,8 @@ import {
   Col,
 } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
-import type { ProxyTestResponse } from '../../../types';
-import { formatJsonBody } from '../../../utils/stringify';  // 改为从公共工具导入
+import type { ProxyTestResponse } from '@shared/types';
+import { formatJsonBody } from '@shared/utils/stringify';  // 改为从公共工具导入
 
 const { Text, Link } = Typography;
 const { Panel } = Collapse;

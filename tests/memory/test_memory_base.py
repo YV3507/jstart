@@ -22,20 +22,20 @@ if str(PROJECT_ROOT) not in sys.path:
 from base.service_registry import Services, registry
 from core.config_view import MemoryServiceConfig
 
-_BASE_CFG_KWARGS: dict[str, Any] = dict(
-    enable_long_term_memory=True,
-    file_memory_query_rewrite_enable=True,
-    file_memory_query_rewrite_variants=3,
-    file_memory_query_rewrite_prompt="改写查询：{query}，生成{n}个变体",
-    file_memory_query_rewrite_model="gpt-3.5-turbo",
-    file_memory_query_rewrite_temperature=0.3,
-    file_memory_query_rewrite_max_tokens=100,
-    memory_summary_prompt="请总结以下对话：\n{conversation}",
-    memory_summary_model="gpt-3.5-turbo",
-    memory_summary_temperature=0.5,
-    memory_narrative_summary_enable=True,
-    memory_narrative_summary_prompt="总消息数：{total}，会话数：{conversations}，用户：{users}，样例：{samples}，人格：{persona}",
-)
+_BASE_CFG_KWARGS: dict[str, Any] = {
+    "enable_long_term_memory": True,
+    "file_memory_query_rewrite_enable": True,
+    "file_memory_query_rewrite_variants": 3,
+    "file_memory_query_rewrite_prompt": "改写查询：{query}，生成{n}个变体",
+    "file_memory_query_rewrite_model": "gpt-3.5-turbo",
+    "file_memory_query_rewrite_temperature": 0.3,
+    "file_memory_query_rewrite_max_tokens": 100,
+    "memory_summary_prompt": "请总结以下对话：\n{conversation}",
+    "memory_summary_model": "gpt-3.5-turbo",
+    "memory_summary_temperature": 0.5,
+    "memory_narrative_summary_enable": True,
+    "memory_narrative_summary_prompt": "总消息数：{total}，会话数：{conversations}，用户：{users}，样例：{samples}，人格：{persona}",
+}
 
 _MOCK_CFG = MemoryServiceConfig(**_BASE_CFG_KWARGS)
 

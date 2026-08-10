@@ -27,8 +27,8 @@ import {
   getMemoryTimeline,
   deleteMemory,
   updateMemory,
-} from '../../services/memory';
-import type { ConversationInfo, MemoryItem } from '../../types';
+} from '@shared/services/memory';
+import type { ConversationInfo, MemoryItem } from '@shared/types';
 
 const ROLE_LABEL: Record<string, string> = {
   user: '用户',

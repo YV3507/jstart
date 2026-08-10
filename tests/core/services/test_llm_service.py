@@ -121,9 +121,8 @@ class TestCall(TestLLMService):
         with patch(
             "core.services.llm.check_global_rate_limit",
             new=AsyncMock(return_value=False),
-        ):
-            with self.assertRaises(RateLimitExceeded):
-                await self.service.call([], "deepseek-chat")
+        ), self.assertRaises(RateLimitExceeded):
+            await self.service.call([], "deepseek-chat")
         self.client.chat.completions.create.assert_not_awaited()
 
     async def test_call_records_usage_base_tokens(self):
@@ -173,9 +172,8 @@ class TestCallWithTools(TestLLMService):
         with patch(
             "core.services.llm.check_global_rate_limit",
             new=AsyncMock(return_value=False),
-        ):
-            with self.assertRaises(RateLimitExceeded):
-                await self.service.call_with_tools([], [])
+        ), self.assertRaises(RateLimitExceeded):
+            await self.service.call_with_tools([], [])
         self.client.chat.completions.create.assert_not_awaited()
 
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from utils.infra.decorators import check_admin
@@ -18,6 +17,8 @@ from utils.infra.logger import logger
 from utils.state import bg_tasks
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
 

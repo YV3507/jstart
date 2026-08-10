@@ -12,8 +12,8 @@
 import React, { useRef, useState } from 'react';
 import { Button, Dialog, Form, Input, Toast } from 'antd-mobile';
 import { useNavigate } from 'react-router-dom';
-import { login } from '../../services/auth';
-import { SERVER_URL_KEY, saveServerUrl } from '../../utils/request';
+import { login } from '@shared/services/auth';
+import { SERVER_URL_KEY, saveServerUrl } from '@shared/utils/request';
 import ScanQrModal from '../../components/ScanQrModal';
 
 const Login: React.FC = () => {

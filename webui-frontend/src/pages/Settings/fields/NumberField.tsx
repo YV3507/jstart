@@ -8,7 +8,7 @@
 
 import React from 'react';
 import { InputNumber } from 'antd';
-import type { ConfigItem } from '../../../types';
+import type { ConfigItem } from '@shared/types';
 import FieldWrapper from './FieldWrapper';
 
 interface Props {

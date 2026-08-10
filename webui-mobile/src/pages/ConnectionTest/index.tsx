@@ -11,14 +11,14 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { Tabs, DotLoading, Toast } from 'antd-mobile';
-import { getConfigs } from '../../services/config';
+import { getConfigs } from '@shared/services/config';
 import LLMTestPanel from './panels/LLMTestPanel';
 import EmbeddingTestPanel from './panels/EmbeddingTestPanel';
 import RerankTestPanel from './panels/RerankTestPanel';
 import IQSTestPanel from './panels/IQSTestPanel';
 import BaiduServicePanel from './panels/BaiduServicePanel';
 import ProxyTestPanel from './panels/ProxyTestPanel';
-import type { TestResult } from '../../types';
+import type { TestResult } from '@shared/types';
 
 const ConnectionTest: React.FC = () => {
   const [configMap, setConfigMap] = useState<Record<string, any> | null>(null);

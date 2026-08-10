@@ -281,7 +281,7 @@ class TestRetryContract(unittest.TestCase):
             return x * 2
 
         # 验证原函数签名被保留（通过 __wrapped__ 或 inspect）
-        self.assertTrue(hasattr(sample_fn, "__call__"))
+        self.assertTrue(callable(sample_fn))
 
 
 if __name__ == "__main__":

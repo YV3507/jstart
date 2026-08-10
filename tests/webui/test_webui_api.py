@@ -165,7 +165,7 @@ class TestAuthCreateToken(_WebUIMockMixin, unittest.TestCase):
     def test_create_token_calls_jwt_encode(self):
         from webui.api.auth import create_token
         with patch("webui.api.auth.jwt.encode", return_value="fake_token") as mock_encode:
-            token = create_token(123456)
+            create_token(123456)
             args, kwargs = mock_encode.call_args
             self.assertEqual(kwargs["algorithm"], "HS256")
 
@@ -398,7 +398,7 @@ class TestGetLogLines(_WebUIMockMixin, unittest.TestCase):
         result = get_log_lines(None)
         self.assertLessEqual(len(result), _MAX_LOG_LINES)
         self.assertTrue(result[-1].startswith("line"))
-        self.assertEqual(result[-1], "line%d" % (_MAX_LOG_LINES + 99))
+        self.assertEqual(result[-1], f"line{_MAX_LOG_LINES + 99}")
 
     @patch("webui.api.status.Path.exists", return_value=True)
     @patch("webui.api.status.open")
@@ -860,7 +860,7 @@ class TestDocsDisabledByDefault(_WebUIMockMixin, unittest.TestCase):
             with patch("webui.server.FastAPI") as mock_fastapi:
                 mock_fastapi.return_value = MagicMock()
                 from webui.server import create_webui_app
-                app = create_webui_app()
+                create_webui_app()
                 mock_fastapi.assert_called_once()
                 _, kwargs = mock_fastapi.call_args
                 self.assertIsNone(kwargs.get("docs_url"))
@@ -874,7 +874,7 @@ class TestDocsDisabledByDefault(_WebUIMockMixin, unittest.TestCase):
             with patch("webui.server.FastAPI") as mock_fastapi:
                 mock_fastapi.return_value = MagicMock()
                 from webui.server import create_webui_app
-                app = create_webui_app()
+                create_webui_app()
                 mock_fastapi.assert_called_once()
                 _, kwargs = mock_fastapi.call_args
                 self.assertEqual(kwargs.get("docs_url"), "/docs")
@@ -1145,6 +1145,85 @@ class TestWechatAPI(_WebUIMockMixin, unittest.TestCase):
 
     def test_wechat_router_exists(self):
         from webui.api.wechat import router
+        self.assertTrue(hasattr(router, "routes"))
+
+
+# =============================================================================
+# 文件管理 API 测试（防目录穿越 / 删除保护 / 导入白名单）
+# =============================================================================
+
+class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
+    """测试文件管理 / 配置备份 API 的路径校验与安全逻辑"""
+
+    def test_safe_path_normal(self):
+        import tempfile
+        from pathlib import Path
+
+        from webui.api.files import _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                self.assertEqual(_safe_path("config"), root / "config")
+
+    def test_safe_path_empty_is_root(self):
+        import tempfile
+        from pathlib import Path
+
+        from webui.api.files import _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                self.assertEqual(_safe_path(""), root)
+
+    def test_safe_path_traversal_rejected(self):
+        import tempfile
+        from pathlib import Path
+
+        from webui.api.files import _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                with self.assertRaises(self.fastapi_exc) as ctx:
+                    _safe_path("../../etc/passwd")
+                self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_entry_info_structure(self):
+        import tempfile
+        from pathlib import Path
+
+        from webui.api.files import _entry_info
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "a.txt"
+            f.write_text("hello")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                info = _entry_info(f)
+        self.assertEqual(info["name"], "a.txt")
+        self.assertEqual(info["path"], "a.txt")
+        self.assertFalse(info["is_dir"])
+        self.assertEqual(info["size"], 5)
+
+    def test_validate_import_rejects_illegal_fields(self):
+        from webui.api.files import _validate_import_content
+
+        with patch("webui.api.files.WRITABLE_FIELDS", {"KNOWN_FIELD"}):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                _validate_import_content({"UNKNOWN_FIELD": 1})
+            self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_validate_import_returns_cleaned(self):
+        from webui.api.files import _validate_import_content
+
+        with patch("webui.api.files.WRITABLE_FIELDS", {"KNOWN_FIELD"}):
+            result = _validate_import_content({"KNOWN_FIELD": "v"})
+        self.assertEqual(result, {"KNOWN_FIELD": "v"})
+
+    def test_files_router_exists(self):
+        from webui.api.files import router
         self.assertTrue(hasattr(router, "routes"))
 
 

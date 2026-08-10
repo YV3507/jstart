@@ -598,6 +598,8 @@ def _get_history_lock(conv_id: str) -> asyncio.Lock:
 
 
 __all__ = [
+    "_get_context_lock",
+    "_get_history_lock",
     "clear_compressed_session",
     "clear_conversation_context",
     "commit_agent_history",
@@ -609,6 +611,4 @@ __all__ = [
     "get_conversation_id",
     "set_agent_history",
     "update_context",
-    "_get_context_lock",
-    "_get_history_lock",
 ]

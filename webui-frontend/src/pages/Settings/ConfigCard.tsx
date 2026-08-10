@@ -10,7 +10,7 @@
 import React from 'react';
 import { Card, Row, Col, Typography } from 'antd';
 import FieldRenderer from './fieldRenderer';
-import type { ConfigMap, ConfigCardDef } from '../../types';
+import type { ConfigMap, ConfigCardDef } from '@shared/types';
 
 const { Text } = Typography;
 

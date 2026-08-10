@@ -18,15 +18,14 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Union
 
-MessageId = Union[str, int]
+MessageId = str | int
 """消息 ID 联合类型。不同平台消息 ID 类型不同（str/int），统一用此类型兼容。"""
 
-UserId = Union[str, int]
+UserId = str | int
 """用户 ID 联合类型。QQ 号用 int，微信等平台用 str。"""
 
-GroupId = Union[str, int]
+GroupId = str | int
 """群组 ID 联合类型。QQ 群号用 int，微信等平台用 str。"""
 
 

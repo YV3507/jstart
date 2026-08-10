@@ -245,14 +245,16 @@ class TestHandleSendMeme(unittest.IsolatedAsyncioTestCase):
     async def test_random_meme_when_no_args(self):
         """无参数时尝试发送随机表情包。"""
         self.event.raw_text = "/表情"
-        with patch("commands.meme_user.check_whitelist", AsyncMock(return_value=True)):
-            with patch("commands.meme_user._get_meme_service") as mock_svc:
-                svc = AsyncMock()
-                svc.get_meme_by_tag_fuzzy = AsyncMock(return_value=None)
-                mock_svc.return_value = svc
-                from commands.meme_user import handle_send_meme
-                await handle_send_meme(self.event, self.adapter, self.send_func, self.finish_func)
-                self.finish_func.assert_called_once()
+        with (
+            patch("commands.meme_user.check_whitelist", AsyncMock(return_value=True)),
+            patch("commands.meme_user._get_meme_service") as mock_svc,
+        ):
+            svc = AsyncMock()
+            svc.get_meme_by_tag_fuzzy = AsyncMock(return_value=None)
+            mock_svc.return_value = svc
+            from commands.meme_user import handle_send_meme
+            await handle_send_meme(self.event, self.adapter, self.send_func, self.finish_func)
+            self.finish_func.assert_called_once()
 
 
 if __name__ == "__main__":

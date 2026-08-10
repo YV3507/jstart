@@ -10,6 +10,7 @@ ChromaDB 向量检索后端
 """
 
 import asyncio
+import contextlib
 import os
 import time
 from typing import Any
@@ -133,7 +134,7 @@ class ChromaMemoryBackend(MemoryBackend):
             except Exception as e:
                 logger.warning(f"ChromaDB 连接失败 (attempt {attempt}/{max_retries}): {e}")
                 if attempt == max_retries:
-                    raise RuntimeError(f"无法连接到 ChromaDB 服务: {e}")
+                    raise RuntimeError(f"无法连接到 ChromaDB 服务: {e}") from None
                 await asyncio.sleep(2)
         self._collection = await asyncio.to_thread(
             self._client.get_or_create_collection,  # type: ignore[union-attr]
@@ -152,12 +153,10 @@ class ChromaMemoryBackend(MemoryBackend):
         if not self._initialized:
             return
         if self._embedding_client is not None:
-            try:
-                # OpenAI 客户端底层持有 httpx 连接池，热重载反复创建/关闭
-                # 后端若不关闭会累积连接
+            # OpenAI 客户端底层持有 httpx 连接池，热重载反复创建/关闭
+            # 后端若不关闭会累积连接
+            with contextlib.suppress(Exception):
                 self._embedding_client.close()
-            except Exception:
-                pass
             self._embedding_client = None
         if hasattr(self, "_client") and self._client:
             try:
@@ -301,7 +300,7 @@ class ChromaMemoryBackend(MemoryBackend):
             distances = results["distances"][0]
 
             entries = []
-            for doc, meta, dist in zip(documents, metadatas, distances):
+            for doc, meta, dist in zip(documents, metadatas, distances, strict=False):
                 entries.append(MemoryScoreInput(
                     content=doc,
                     timestamp=meta.get("timestamp"),

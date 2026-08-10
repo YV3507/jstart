@@ -28,8 +28,8 @@ import {
   deleteMfaceMapping,
   setFaceMapping,
   deleteFaceMapping,
-} from '../../services/expression';
-import type { MfaceMapping } from '../../services/expression';
+} from '@shared/services/expression';
+import type { MfaceMapping } from '@shared/services/expression';
 
 /** 表情图片渲染（带加载失败回退） */
 const FaceImg: React.FC<{ src: string }> = ({ src }) => {

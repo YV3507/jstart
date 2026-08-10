@@ -27,8 +27,8 @@ import {
   deleteMfaceMapping,
   setFaceMapping,
   deleteFaceMapping,
-} from '../../services/expression';
-import type { MfaceMapping, FaceValue } from '../../services/expression';
+} from '@shared/services/expression';
+import type { MfaceMapping, FaceValue } from '@shared/services/expression';
 
 /**
  * 表情图片渲染组件（带加载失败回退）。

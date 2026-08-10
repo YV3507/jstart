@@ -8,8 +8,10 @@ WebUI 后端模块 — 运行时上下文注入。
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _asgi_app: Any = None
 """ASGI 应用实例，由 Application.mount_webui() 注入"""

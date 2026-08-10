@@ -48,8 +48,6 @@ def _reset_media_semaphores():
     短暂窗口期实际并发可能略超预期，但安全且不影响正确性。
     """
     global _DOWNLOAD_SEMAPHORE, _OCR_SEMAPHORE
-    old_dl = _DOWNLOAD_SEMAPHORE
-    old_ocr = _OCR_SEMAPHORE
     _DOWNLOAD_SEMAPHORE = None
     _OCR_SEMAPHORE = None
     # 旧信号量未释放完时不阻塞，新任务使用新信号量。
@@ -167,7 +165,7 @@ async def store_images_as_memory(
 ):
     """
     将图片描述存储到长期记忆（后台任务）。
-    
+
     如果提供了 precomputed_captions，则直接使用这些描述，不再重复调用 API。
     """
     if not memory_service or not image_caption_service:

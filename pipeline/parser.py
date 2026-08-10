@@ -388,9 +388,7 @@ async def _get_message_text_recursive_impl(
         if seg["type"] == "reply":
             current_parts.clear()
             after_reply = True
-        elif seg["type"] == "text" and after_reply:
-            current_parts.append(seg["data"].get("text", ""))
-        elif seg["type"] == "text" and not after_reply:
+        elif (seg["type"] == "text" and after_reply) or (seg["type"] == "text" and not after_reply):
             current_parts.append(seg["data"].get("text", ""))
     current_text = "".join(current_parts).strip()
     logger.debug(f"[递归获取] message_id={message_id} 当前消息文本: {current_text[:100] if current_text else '(空)'}")
@@ -510,9 +508,7 @@ async def _extract_full_message_context_impl(
         if seg["type"] == "reply":
             user_parts.clear()
             after_reply = True
-        elif seg["type"] == "text" and after_reply:
-            user_parts.append(seg["data"].get("text", ""))
-        elif seg["type"] == "text" and not after_reply:
+        elif (seg["type"] == "text" and after_reply) or (seg["type"] == "text" and not after_reply):
             user_parts.append(seg["data"].get("text", ""))
     current_text = "".join(user_parts).strip()
 
@@ -573,7 +569,7 @@ def _get_parsed_cache() -> TTLCache:
 
 
 __all__ = [
+    "_get_parsed_cache",
     "extract_full_message_context",
     "get_enhanced_user_message",
-    "_get_parsed_cache",
 ]

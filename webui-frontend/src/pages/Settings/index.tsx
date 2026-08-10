@@ -7,11 +7,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Tabs, Form, Button, Space, App, Typography, Spin, Modal, Descriptions, Tag } from 'antd';
 import { ReloadOutlined, SaveOutlined, InfoCircleOutlined, WarningOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { testLLM } from '../../services/connectionTest';
+import { testLLM } from '@shared/services/connectionTest';
 import ConfigCard from './ConfigCard';
 import ApiKeysPanel from './ApiKeysPanel';
 import { useConfig } from '../../hooks/useConfig';
-import { transformConfigValues, INT_LIST_FIELDS } from './configTransform';
+import { transformConfigValues, INT_LIST_FIELDS } from '@shared/config/configTransform';
 
 const { Text } = Typography;
 

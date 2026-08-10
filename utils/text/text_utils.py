@@ -194,6 +194,5 @@ def markdown_to_text(text: str) -> str:
     text = _restore_mermaid_blocks(text, mermaid_blocks)
 
     # Step 5: 恢复 [表情:XX] 标签
-    text = _restore_meme_tags(text, meme_tags)
+    return _restore_meme_tags(text, meme_tags)
 
-    return text

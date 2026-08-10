@@ -165,7 +165,7 @@ async def update_config(
         try:
             cleaned[key] = _convert_value_type(key, value, strict=True)
         except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确（应为数字）")
+            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确（应为数字）") from None
 
     # 写盘前备份：热重载失败时回滚 settings.json，保证磁盘与内存状态一致
     backup = None
@@ -182,14 +182,14 @@ async def update_config(
         )
     except Exception as e:
         logger.error(f"写入 settings.json 失败: {e}")
-        raise HTTPException(status_code=500, detail="配置保存失败")
+        raise HTTPException(status_code=500, detail="配置保存失败") from None
     try:
         issues = await asyncio.to_thread(reload_settings)
     except Exception as e:
         logger.error(f"热重载失败: {e}，回滚 settings.json")
         # 恢复文件 + 同步重载内存（异常分支下 _current_settings 仍为旧值，重载安全）
         await asyncio.to_thread(restore_settings_backup, backup)
-        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值")
+        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值") from None
     # 本次更新的字段触发 error 级校验（如清空 LLM_API_KEY）：同样回滚，
     # 避免非法配置持久化后运行期服务静默失效、磁盘与内存状态不一致
     if _has_error_on_updated_fields(issues, cleaned):
@@ -226,7 +226,7 @@ async def update_apikeys(
         try:
             cleaned[key] = _convert_value_type(key, value, strict=True)
         except (ValueError, TypeError):
-            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确")
+            raise HTTPException(status_code=400, detail=f"字段 {key} 的值类型不正确") from None
 
     backup = None
     if SETTINGS_JSON_PATH.exists():
@@ -242,14 +242,14 @@ async def update_apikeys(
         )
     except Exception as e:
         logger.error(f"写入 API Key 到 settings.json 失败: {e}")
-        raise HTTPException(status_code=500, detail="API Key 保存失败")
+        raise HTTPException(status_code=500, detail="API Key 保存失败") from None
     try:
         issues = await asyncio.to_thread(reload_settings)
     except Exception as e:
         logger.error(f"热重载失败: {e}，回滚 settings.json")
         # 恢复文件 + 同步重载内存（异常分支下 _current_settings 仍为旧值，重载安全）
         await asyncio.to_thread(restore_settings_backup, backup)
-        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值")
+        raise HTTPException(status_code=400, detail="配置校验失败，已回滚本次修改，请检查输入值") from None
     # 本次更新的字段触发 error 级校验（如清空 LLM_API_KEY）：同样回滚，
     # 避免非法配置持久化后运行期服务静默失效、磁盘与内存状态不一致
     if _has_error_on_updated_fields(issues, cleaned):

@@ -9,9 +9,9 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { FormInstance } from 'antd';
-import { getConfigs, updateConfigs } from '../services/config';
-import type { ConfigMap, ConfigSection } from '../types';
-import { patchMemoryWeightFields } from '../pages/Settings/configTransform';
+import { getConfigs, updateConfigs } from '@shared/services/config';
+import type { ConfigMap, ConfigSection } from '@shared/types';
+import { patchMemoryWeightFields } from '@shared/config/configTransform';
 
 interface UseConfigOptions {
   form: FormInstance;

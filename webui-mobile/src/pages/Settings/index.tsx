@@ -8,12 +8,12 @@
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Tabs, Form, Button, SpinLoading, Dialog, Toast, Tag, Badge } from 'antd-mobile';
-import { getConfigs, updateConfigs } from '../../services/config';
-import { testLLM } from '../../services/connectionTest';
+import { getConfigs, updateConfigs } from '@shared/services/config';
+import { testLLM } from '@shared/services/connectionTest';
 import FieldRenderer from './fieldRenderer';
 import ApiKeysPanel from './ApiKeysPanel';
-import type { ConfigMap, ConfigSection } from '../../types';
-import { transformConfigValues, patchMemoryWeightFields, INT_LIST_FIELDS } from './configTransform';
+import type { ConfigMap, ConfigSection } from '@shared/types';
+import { transformConfigValues, patchMemoryWeightFields, INT_LIST_FIELDS } from '@shared/config/configTransform';
 
 const Settings: React.FC = () => {
   const [configMap, setConfigMap] = useState<ConfigMap | null>(null);

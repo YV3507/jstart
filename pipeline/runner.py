@@ -17,6 +17,7 @@
 """
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -25,7 +26,9 @@ from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
 from utils.infra.logger import logger
 from utils.state import bg_tasks
-from utils.text.auto_blacklist import heuristic_injection_check as _heuristic_injection_check
+from utils.text.auto_blacklist import (
+    heuristic_injection_check as _heuristic_injection_check,
+)
 from utils.text.auto_blacklist import trigger_injection_response
 from utils.text.text_utils import mask_qq
 
@@ -127,19 +130,15 @@ async def run_message_pipeline(
             # route() 抛异常时清理 scan_task，避免后台任务泄漏
             if scan_task:
                 scan_task.cancel()
-                try:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await scan_task
-                except (asyncio.CancelledError, Exception):
-                    pass
             raise
 
         if is_injection:
             if scan_task:
                 scan_task.cancel()
-                try:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await scan_task
-                except (asyncio.CancelledError, Exception):
-                    pass
             await trigger_injection_response(
                 ctx.user_id, cfg,
                 finish_func,
@@ -152,7 +151,7 @@ async def run_message_pipeline(
             try:
                 safe, reason = await scan_task
             except asyncio.CancelledError:
-                safe, reason = True, ""
+                safe, _reason = True, ""
 
             if not safe:
                 await _handle_security_breach(ctx, cfg, finish_func)

@@ -46,8 +46,8 @@ import {
   getMemoryTimeline,
   deleteMemory,
   updateMemory,
-} from '../../services/memory';
-import type { ConversationInfo, MemoryItem } from '../../types';
+} from '@shared/services/memory';
+import type { ConversationInfo, MemoryItem } from '@shared/types';
 import { useTableHeight } from '../../hooks/useTableHeight';
 
 const { Text } = Typography;
