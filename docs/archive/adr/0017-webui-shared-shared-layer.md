@@ -30,6 +30,10 @@ services API 层、types、utils（request/format/logParser/stringify）、confi
 - **UI 无关的通知注入**：`request.ts` 提供 `configureApiClient({ notifyError })`，
   由各端在入口注入错误通知实现（前端 antd `message`、移动端 antd-mobile `Toast`），
   共享层不依赖任何 UI 框架。
+- **传输适配器可注入**：`request.ts` 提供 `setHttpAdapter(adapter)`。移动端原生平台注入
+  CapacitorHttp 原生网络请求——WebView 跨源 XHR 受 CORS 限制（服务器未下发
+  `Access-Control-Allow-Origin` 时被拦截，2026-08-10 实测），原生请求不受 CORS 约束，
+  可连接任意配置的 Jstart 实例；共享层不感知平台差异，桌面端保持浏览器默认传输。
 - **环境变量访问**：`import.meta.env` 的完整类型由各端 vite/client 提供，
   shared 通过类型断言访问（`VITE_API_BASE` / `PROD`），自身不依赖 vite。
 
@@ -60,3 +64,4 @@ services API 层、types、utils（request/format/logParser/stringify）、confi
 | Date | Change |
 |------|--------|
 | 2026-08-10 | 初始采纳 |
+| 2026-08-10 | 新增传输适配器注入点 `setHttpAdapter`：移动端原生平台经 CapacitorHttp 发起请求，绕过 WebView CORS 限制 |

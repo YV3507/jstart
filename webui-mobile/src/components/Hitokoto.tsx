@@ -55,13 +55,34 @@ const Hitokoto: React.FC = () => {
     fetchHitokoto();
   }, [fetchHitokoto]);
 
-  const copyText = () => {
+  const copyText = async () => {
     if (!data) return;
     const line = `${data.hitokoto} —— ${data.from} ${data.from_who ?? ''}`.trim();
-    navigator.clipboard.writeText(line).then(
-      () => Toast.show({ icon: 'success', content: '已复制到剪贴板' }),
-      () => Toast.show({ icon: 'fail', content: '复制失败' }),
-    );
+    const done = () => Toast.show({ icon: 'success', content: '已复制到剪贴板' });
+    const fail = () => Toast.show({ icon: 'fail', content: '复制失败' });
+    try {
+      // Android WebView 中 navigator.clipboard 常不可用（非安全上下文/权限受限），失败时降级
+      if (!navigator.clipboard?.writeText) throw new Error('no clipboard API');
+      await navigator.clipboard.writeText(line);
+      done();
+    } catch {
+      try {
+        // 降级方案：隐藏 textarea + execCommand('copy')，移动端 WebView 兼容性最佳
+        const textarea = document.createElement('textarea');
+        textarea.value = line;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error('execCommand copy failed');
+        done();
+      } catch {
+        fail();
+      }
+    }
   };
 
   const display = data ?? DEFAULT_HITOKOTO;

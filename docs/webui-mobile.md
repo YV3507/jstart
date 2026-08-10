@@ -40,38 +40,39 @@ React 代码原样打包进 Android WebView，无重写成本。替代方案对�
 
 ### 2.3 运行时服务器地址
 
-```
-登录页输入服务器根地址（http://IP:8080）
+登录页输入服务器根地址（http://IP:8080，提交前校验格式：`http://`/`https://` + 合法主机名，
+`http;//` 等手误会明确提示而非静默回退）
         │  saveServerUrl()（localStorage: serverUrl，变更时清 token）
         ▼
 request.ts 每次请求动态计算 baseURL：
   用户配置根地址 + /webui/api  >  VITE_API_BASE  >  相对路径（同源回退）
 ```
 
-依赖的三处后端/平台配置（均已落地）：
+依赖的移动端平台配置：
 
 | 配置 | 位置 | 说明 |
 |------|------|------|
-| CORS 放行 | `WEBUI_CORS_ORIGINS` 默认 `["https://localhost", "capacitor://localhost"]` | Capacitor WebView origin（Android 为 `https://localhost`） |
+| 原生网络传输 | `src/main.tsx` → CapacitorHttp（经共享层 `setHttpAdapter` 注入） | WebView 跨源 XHR 受 CORS 限制（服务器 nginx 未下发 `Access-Control-Allow-Origin` 时被拦截，2026-08-10 实测）；原生网络请求不受 CORS 约束，可连接任意配置的 Jstart 实例 |
 | cleartext | `android/.../AndroidManifest.xml` → `usesCleartextTraffic="true"` | Android 9+ 默认禁明文 HTTP，自建服务器多为 `http://IP` |
-| JWT 无 cookie | `webui/api/auth.py` → HTTPBearer | CORS 无需 credentials，白名单即可 |
+| JWT 无 cookie | `webui/api/auth.py` → HTTPBearer | 认证走 `Authorization` 头，不依赖 cookie |
 
 ## 三、目录结构
 
 ```
 webui-mobile/
 ├── src/                      # React 前端（与 webui-frontend 同构）
-│   ├── main.tsx              # 入口（包裹全局错误边界 AppErrorBoundary）
-│   ├── components/           # AppErrorBoundary（antd-mobile ErrorBlock）、ProtectedRoute、TabBarLayout、PageLayout 等
+│   ├── main.tsx              # 入口：全局错误边界 + 原生平台 CapacitorHttp adapter 注入
+│   ├── components/           # AppErrorBoundary（antd-mobile ErrorBlock）、ProtectedRoute、TabBarLayout、PageLayout、ScanQrModal 等
 │   ├── pages/                # Login / Dashboard / MemeManage / Logs / MemoryManage /
 │   │                         # WeChatManage / ExpressionManage / ConnectionTest / Settings
-│   ├── services/             # API 层（auth/config/status/meme/memory/...）
-│   ├── utils/request.ts      # Axios 实例 + 动态 baseURL + token 注入 + 401 处理
-│   ├── types/ utils/ hooks/  # 共享类型与工具
+│   ├── utils/                # flexible.ts（视口 rem 适配，替代 amfe-flexible）
+│   ├── hooks/ types/         # 共享工具与类型
 ├── android/                  # Capacitor 生成的 Android 工程（需提交版本控制，build/ 除外）
 ├── capacitor.config.ts       # appId=com.jstart.mobile / appName=Jstart / webDir=dist
-└── vite.config.ts            # dev 代理 + postcss-pxtorem rem 适配
+└── vite.config.ts            # dev 代理 + pxtorem rem 适配 + 图片压缩 + gzip 预压缩 + @shared 别名
 ```
+
+> 注：`services/` 与 `utils/request.ts` 已迁至 `webui-shared/`（共享层），双端经 `@shared` 别名引用单一代码源。
 
 ### 健壮性（2026-08-08，与桌面端对齐）
 
@@ -88,7 +89,7 @@ webui-mobile/
 |------|------|------|
 | Node | ≥ 22（Capacitor CLI 要求） | 本机经 nvm 使用 22.23.2 |
 | JDK | 17+ | 本机 OpenJDK 21 |
-| Android SDK | platform 36 + build-tools | 本机 `D:\Android\Sdk`，需设 `ANDROID_HOME` |
+| Android SDK | platform 36 + build-tools | 本机 `D:\Android\Sdk`，经 `android/local.properties` 的 `sdk.dir` 指定（未设置 `ANDROID_HOME` 亦可） |
 | Gradle | wrapper 自动下载 | 国内已改腾讯云镜像（`services.gradle.org` SSL 校验失败） |
 
 ### 4.2 构建命令
@@ -97,12 +98,16 @@ webui-mobile/
 npm run build                 # 前端构建（dist/，含图片压缩 + gzip 预压缩）
 npx cap sync android          # 同步资源到 Android 工程
 cd android
-.\gradlew.bat assembleDebug   # debug APK（4.27 MB @ 2026-08-05）
+.\gradlew.bat assembleDebug   # debug APK
 ```
 
 > 构建优化（与桌面端一致）：`vite-plugin-image-optimizer`（PNG/JPEG/WebP 质量 80，图标/启动图
 > 总体积缩减约 2/3）+ `vite-plugin-compression`（gzip 预压缩）。APK 为纯离线资源内联，
 > 图片优化直接反映为 APK 体积下降。
+>
+> 注意：**移动端 gzip 为 `deleteOriginFile: true`（仅保留 `.gz`）**——Capacitor
+> WebViewAssetLoader 原生支持 `.gz` 自动解压；若与源文件并存，Android asset merger 会报
+> `Duplicate resources`（桌面端不受此约束，保留源文件）。
 
 ### 4.3 发布就绪（Phase 4，2026-08-05 部分完成）
 
@@ -136,6 +141,10 @@ cd android
       `CAMERA`，运行时权限由 Capacitor 自动申请）。**需真机验证摄像头**。
 - [x] **首启引导**：首次配置/变更服务器地址登录成功后，Dialog 引导进入 ConnectionTest
       面板做连通性校验（复用现有测试面板，不重复实现）。
+- [x] **登录页打磨（2026-08-10）**：深色玻璃拟态卡片；输入框深色凹陷背景 + 边框提亮、
+      密码框内右侧眼睛图标明文/密文切换、输入框与登录按钮等宽；`utils/flexible.ts`
+      替代 amfe-flexible（大视口固定 375 基准字号，防组件等比放大）；提交前校验服务器
+      地址格式；网络失败与业务错误分别提示。
 
 ## 五、路线图（剩余工作）
 

@@ -32,11 +32,12 @@ export default defineConfig({
       jpeg: { quality: 80 },
       webp: { quality: 80 },
     }),
-    // 预压缩产物（gzip），配合 Nginx static_gzip 直接下发 .gz
+    // 预压缩产物（gzip）。移动端删除原文件生成纯 .gz：Capacitor WebViewAssetLoader
+    // 原生支持 .gz 自动解压；若与源文件并存，Android asset merger 会报 Duplicate resources
     viteCompression({
       algorithm: 'gzip',
       threshold: 10240,
-      deleteOriginFile: false,
+      deleteOriginFile: true,
     }),
   ],
   resolve: {

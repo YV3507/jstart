@@ -17,7 +17,7 @@
 | **Agent 工具** | Function Calling：记忆检索、联网搜索、Wiki 查询、系统时间；RTK 实时输出过滤 + 缓存预热 |
 | **表情包系统** | SQLite 本地库 + 五级回退链（本地→商城→小黄豆→emoji→静默），自动收集/学习 |
 | **热重载** | `/重载服务` 运行时更新绝大多数配置，事务性回滚，自动清理缓存 |
-| **WebUI** | FastAPI + React 管理后台：状态监控、配置编辑、表情管理、记忆浏览、微信控制 |
+| **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端）：状态监控、实时日志（xterm 终端流）、配置编辑与备份、表情包/记忆/微信管理、文件管理 |
 
 ---
 
@@ -29,7 +29,7 @@
 | 适配器 | `adapters/onebot_v11/`（QQ）+ `adapters/wechat/`（微信）|
 | LLM | OpenAI Python SDK（兼容 DeepSeek、通义千问等）|
 | 记忆 | 文件记忆（JSONL + FTS5 + 实体关系表），可选 ChromaDB |
-| Web | FastAPI（后端）+ React 19 + Ant Design 6（前端）|
+| Web | FastAPI（后端）+ React 19 + Ant Design 6（桌面端）+ antd-mobile + Capacitor（Android APK 移动端），双端共享 `webui-shared/` 代码层 |
 | 数据库 | SQLite（表情包元数据、FTS5 全文索引）|
 | 部署 | systemd 推荐，Docker 可自行编写 |
 

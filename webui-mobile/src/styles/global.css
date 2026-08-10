@@ -50,3 +50,19 @@ body {
 .no-x-scroll {
   overflow-x: hidden !important;
 }
+
+/* antd-mobile List 主内容区允许收缩：默认 flex:auto 无 min-width，
+   长文本（nowrap/ellipsis）会把 extra（如删除按钮）顶出屏幕外 */
+.adm-list-item-content-main {
+  min-width: 0;
+}
+
+/* 登录表单：输入框高度与登录按钮（50px）协调，仿桌面端大号输入框比例；
+   压缩 antd-mobile 条目上下留白，避免扁条 + 空洞的失衡观感 */
+.login-form .adm-list-item-content-main {
+  padding: 8px 0;
+}
+
+.login-form .adm-input {
+  height: 48px;
+}

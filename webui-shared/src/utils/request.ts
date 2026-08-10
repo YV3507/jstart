@@ -53,6 +53,15 @@ export function configureApiClient(options: { notifyError?: (msg: string) => voi
   if (options.notifyError) notifyError = options.notifyError;
 }
 
+/**
+ * 覆盖 Axios 传输适配器。
+ * 移动端原生平台注入 CapacitorHttp：WebView 跨源 XHR 受 CORS 限制，
+ * 而原生网络请求不受 CORS 约束，可连接任意配置的 Jstart 服务器地址。
+ */
+export function setHttpAdapter(adapter: unknown): void {
+  request.defaults.adapter = adapter as NonNullable<typeof request.defaults.adapter>;
+}
+
 const request = axios.create({
   // 全局超时兜底：后端挂起时避免 loading 永不结束（测试类接口后端另有自己的超时）
   timeout: 15000,

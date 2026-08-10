@@ -11,6 +11,7 @@
 
 import React, { useRef, useState } from 'react';
 import { Button, Dialog, Form, Input, Toast } from 'antd-mobile';
+import { EyeOutline, EyeInvisibleOutline } from 'antd-mobile-icons';
 import { useNavigate } from 'react-router-dom';
 import { login } from '@shared/services/auth';
 import { SERVER_URL_KEY, saveServerUrl } from '@shared/utils/request';
@@ -20,11 +21,26 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const [form] = Form.useForm();
   const [scanVisible, setScanVisible] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   // 首启引导只在"本次实际配置/变更了服务器地址"时弹出一次，避免每次登录打扰
   const guideShownRef = useRef(false);
 
   const onFinish = async (values: { server_url?: string; user_id: string; password?: string }) => {
     const entered = (values.server_url || '').trim();
+    // 格式校验：http:// 或 https:// 且含合法主机名（识别 http;// 之类手误，避免请求静默回退到相对路径）
+    if (entered) {
+      let parsed: URL;
+      try {
+        parsed = new URL(entered);
+      } catch {
+        Toast.show('服务器地址格式不正确，需以 http:// 或 https:// 开头');
+        return;
+      }
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+        Toast.show('服务器地址需以 http:// 或 https:// 开头');
+        return;
+      }
+    }
     const previous = localStorage.getItem(SERVER_URL_KEY) || '';
     const serverJustChanged = !!entered && previous !== entered;
     const userId = Number(values.user_id);
@@ -52,9 +68,14 @@ const Login: React.FC = () => {
         navigate('/', { replace: true });
       }
     } catch (error: any) {
-      const detail = error.response?.data?.detail || '登录失败';
+      // 网络层失败（无 HTTP 响应）：地址不可达 / 格式回退等，单独提示
+      if (!error.response) {
+        Toast.show('无法连接服务器，请检查服务器地址与网络');
+        return;
+      }
+      const detail = error.response.data?.detail || '登录失败';
       Toast.show(
-        error.response?.status === 429
+        error.response.status === 429
           ? '登录尝试过于频繁，请稍后再试'
           : `${detail}。连续失败多次可能被暂时限制`
       );
@@ -144,50 +165,40 @@ const Login: React.FC = () => {
         </div>
 
         <Form
+          className="login-form"
           form={form}
           layout="vertical"
           onFinish={onFinish}
-          style={{ '--border-top': 'none', '--border-inner': 'none' } as React.CSSProperties}
+          style={
+            {
+              '--border-top': 'none',
+              '--border-inner': 'none',
+              // 覆盖 antd-mobile List 默认白底（.adm-list / .adm-list-body 均为 var(--adm-color-background)），
+              // 登录卡片为玻璃拟态，表单区域需保持透明
+              '--adm-color-background': 'transparent',
+            } as React.CSSProperties
+          }
         >
           <Form.Item
             name="server_url"
             initialValue={localStorage.getItem(SERVER_URL_KEY) || ''}
-            style={{ marginBottom: 8 }}
+            style={{ marginBottom: 12 }}
           >
             <Input
-              placeholder="Jstart 服务器地址（如 http://192.168.1.100:8080）"
+              placeholder="Jstart 服务器地址"
               clearable
               style={{
-                background: 'rgba(255,255,255,0.1)',
-                border: '1px solid rgba(255,255,255,0.2)',
+                // 深色半透明凹陷背景：与玻璃卡片区分（移动端 WebView 的 backdrop-filter 支持不稳定，浅白透明会与卡片融为一体）
+                background: 'rgba(0, 0, 0, 0.28)',
+                border: '1px solid rgba(255,255,255,0.35)',
                 borderRadius: 12,
-                color: '#fff',
+                // antd-mobile Input 文字颜色由 --color 变量控制，内联 color 不生效
+                '--color': '#fff',
                 '--placeholder-color': 'rgba(255,255,255,0.5)',
-                '--font-size': '16px',
+                '--font-size': '14px',
               } as React.CSSProperties}
             />
           </Form.Item>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              color: 'rgba(255,255,255,0.45)',
-              fontSize: 12,
-              marginBottom: 12,
-            }}
-          >
-            <span>留空则使用默认地址（VITE_API_BASE / 相对路径）</span>
-            <Button
-              size="mini"
-              color="primary"
-              fill="outline"
-              onClick={() => setScanVisible(true)}
-              style={{ '--border-color': 'rgba(255,255,255,0.4)', '--text-color': 'rgba(255,255,255,0.8)', flexShrink: 0, marginLeft: 8 }}
-            >
-              扫码
-            </Button>
-          </div>
           <Form.Item
             name="user_id"
             rules={[{ required: true, message: '请输入管理员QQ号' }]}
@@ -198,46 +209,90 @@ const Login: React.FC = () => {
               placeholder="管理员QQ号"
               clearable
               style={{
-                background: 'rgba(255,255,255,0.1)',
-                border: '1px solid rgba(255,255,255,0.2)',
+                // 深色半透明凹陷背景：与玻璃卡片区分（移动端 WebView 的 backdrop-filter 支持不稳定，浅白透明会与卡片融为一体）
+                background: 'rgba(0, 0, 0, 0.28)',
+                border: '1px solid rgba(255,255,255,0.35)',
                 borderRadius: 12,
-                color: '#fff',
+                // antd-mobile Input 文字颜色由 --color 变量控制，内联 color 不生效
+                '--color': '#fff',
                 '--placeholder-color': 'rgba(255,255,255,0.5)',
-                '--font-size': '16px',
+                '--font-size': '14px',
               } as React.CSSProperties}
             />
           </Form.Item>
           <Form.Item name="password" style={{ marginBottom: 20 }}>
-            <Input
-              type="password"
-              placeholder="密码（可选）"
-              clearable
-              style={{
-                background: 'rgba(255,255,255,0.1)',
-                border: '1px solid rgba(255,255,255,0.2)',
-                borderRadius: 12,
-                color: '#fff',
-                '--placeholder-color': 'rgba(255,255,255,0.5)',
-                '--font-size': '16px',
-              } as React.CSSProperties}
-            />
+            <div style={{ position: 'relative' }}>
+              <Input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="密码（可选）"
+                style={{
+                  // 深色半透明凹陷背景：与玻璃卡片区分（移动端 WebView 的 backdrop-filter 支持不稳定，浅白透明会与卡片融为一体）
+                  background: 'rgba(0, 0, 0, 0.28)',
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  borderRadius: 12,
+                  // antd-mobile Input 文字颜色由 --color 变量控制，内联 color 不生效
+                  '--color': '#fff',
+                  '--placeholder-color': 'rgba(255,255,255,0.5)',
+                  '--font-size': '14px',
+                  // 为输入框内右侧的眼睛图标留出空间（与桌面端 Input.Password 同款交互）
+                  paddingRight: 40,
+                } as React.CSSProperties}
+              />
+              <div
+                onClick={() => setShowPassword((v) => !v)}
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'rgba(255,255,255,0.6)',
+                  padding: 6,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                {showPassword ? (
+                  <EyeOutline style={{ fontSize: 20 }} />
+                ) : (
+                  <EyeInvisibleOutline style={{ fontSize: 20 }} />
+                )}
+              </div>
+            </div>
           </Form.Item>
-          <Button
-            block
-            type="submit"
-            color="primary"
-            size="large"
-            style={{
-              borderRadius: 12,
-              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-              border: 'none',
-              fontWeight: 500,
-            }}
-          >
-            登录
-          </Button>
+          {/* 外层 12px 内边距与 List 条目对齐，使登录按钮与输入框等宽 */}
+          <div style={{ padding: '0 12px' }}>
+            <Button
+              block
+              type="submit"
+              color="primary"
+              size="large"
+              style={{
+                borderRadius: 12,
+                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                border: 'none',
+                fontWeight: 500,
+              }}
+            >
+              登录
+            </Button>
+          </div>
         </Form>
-        <div style={{ textAlign: 'center', marginTop: 16, color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>
+        <div style={{ textAlign: 'center', marginTop: 16 }}>
+          <Button
+            size="mini"
+            color="primary"
+            fill="outline"
+            onClick={() => setScanVisible(true)}
+            style={{ '--border-color': 'rgba(255,255,255,0.4)', '--text-color': 'rgba(255,255,255,0.8)' }}
+          >
+            扫码
+          </Button>
+          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 12, marginTop: 10 }}>
+            留空则使用默认地址（VITE_API_BASE / 相对路径）
+          </div>
+        </div>
+        <div style={{ textAlign: 'center', marginTop: 12, color: 'rgba(255,255,255,0.5)', fontSize: 12 }}>
           仅限管理员访问
         </div>
       </div>
