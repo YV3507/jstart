@@ -260,7 +260,7 @@ sequenceDiagram
 
 > **机器人昵称获取**：通过 `BotProtocol.get_self_info()` 获取。空昵称 fallback 为 `"小叽"`；获取失败（网络异常或 API 不支持）fallback 为 `"Bot"`，合并转发消息时使用此名称作为发送者。
 
-> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码注释中。
+> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append；上下文条目缺失时——空闲过期 / 热重载清缓存 / LRU 清理——惰性重建最小条目并写入本轮历史，不丢弃），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码注释中。
 
 > **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
 
@@ -463,7 +463,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 #### 表情映射系统
 
-`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。详见[表情包系统](#42-表情包-sqlite)。
+`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。mface 商城表情发送失败时走**短退避**重试（区别于限流长退避），3 次仍失败则降级为对应文本补发。详见[表情包系统](#42-表情包-sqlite)。
 
 ### 2.8 字段可见性系统
 
@@ -529,7 +529,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `file_maintenance.py` | 摘要循环 / 备份 / SQLite 维护 mixin |
 | `file_admin.py` | 管理接口 mixin（WebUI CRUD + 导出） |
 | `summary_utils.py` | 摘要生成与查询改写纯工具函数（与基类分离，依赖 LLM 服务） |
-| `ai_retrieval.py` | **AI 驱动检索网关** — `AIRetrievalGateway` 分析上下文生成多维 query、AI 相关性过滤、记忆缺失检测 |
+| `ai_retrieval.py` | **AI 驱动检索网关** — `AIRetrievalGateway` 分析上下文生成多维 query、AI 相关性过滤、记忆缺失检测、截断 JSON 修复、失败降级原始查询 |
 
 记忆系统的三大核心流程——对话时写入、检索读取、后台维护——由不同的模块协作完成：
 
@@ -617,25 +617,25 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
   - **effort=low**：简单 FTS5 查询（top_k=2），低延迟
   - **effort=medium**：查询改写 + 三路召回（time/importance/relevance 三种排序策略）
   - **effort=high + AI 检索禁用**：多路召回 + **多轮迭代检索**（`_iterative_retrieval`：检索 → LLM 判断 → 补充 query → 再检索，最多 2 轮）
-  - **effort=medium/high + AI 检索启用**：`AIRetrievalGateway` 分析上下文生成多维 query → 多 query 并发检索 → AI 相关性评分（阈值 0.3）→ 记忆缺失检测 → 补充检索
+  - **effort=medium/high + AI 检索启用**：`AIRetrievalGateway` 分析上下文生成多维 query → 多 query 并发检索 → AI 相关性评分（阈值 0.3）→ 记忆缺失检测 → 补充检索（检索计划 JSON 截断自动修复；解析失败降级为原始查询，避免空查询静默跳过）
 - `search_memory` Agent 工具支持 AI 增强检索（`enable_ai_retrieval` 配置），也支持跨会话检索（`global_search=True`）、精确实体知识检索（`entity` 参数）、来源类型过滤（`source_type`），以及实体关系表 `search_by_entity()` 方法。
 - **事实提取**：对话时即时从用户消息中提取身份、偏好等事实，存入内存缓冲 `_recent_facts` 并同时持久化到 `personality/recent_facts.json`（原子写入），重启不丢失。
 - **热迁移**：短期上下文淘汰时，高重要性消息自动写入长期记忆 FTS 索引，减少有价值信息流失。
 - **叙事摘要**：人格文件重写时，调用 LLM 生成有温度的叙事性记忆总结（注入完整角色设定 `SYSTEM_PROMPT`），追加到 `core_facts.md` 的 `## 记忆` 章节。
-- **实体提取**：后台摘要任务生成摘要后，调用 LLM 结构化提取实体和关系，存入 `memory_entities` + `memory_relations` 表，支持精确知识检索（如"小明喜欢什么"）。
+- **实体提取**：后台摘要任务生成摘要后，调用 LLM 结构化提取实体和关系，存入 `memory_entities` + `memory_relations` 表，支持精确知识检索（如"小明喜欢什么"）。提取 prompt 模板花括号已转义、经 `.replace()` 注入，LLM 输出格式异常时记录日志且不阻塞摘要提交。
 - **跨模态**：图片描述写入时标记 `source_type='image_description'`，检索时可选 `source_type` 过滤。WebUI 提供 `GET /api/memory/timeline` 按时间线浏览记忆。
 - **切换**：通过配置 `MEMORY_BACKEND=chromadb` 可回退到原有 ChromaDB 向量检索方案。
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface），LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析，实现文本-表情交替发送。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface），LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析，实现文本-表情交替发送。mface 发送失败走短退避重试，3 次仍失败则降级为文本片段补发（`pipeline/message_sender.py`）。
 
 | 职责 | 源码入口 |
 |------|---------|
 | 表情包 CRUD 服务 | [`core/services/meme.py`](../core/services/meme.py) |
 | 标签解析与回退链 | [`utils/text/meme_utils.py`](../utils/text/meme_utils.py) |
 | 自动学习商城表情 | [`adapters/onebot_v11/message.py`](../adapters/onebot_v11/message.py) → `_try_learn_mface()` |
-| 文本-表情交替发送 | [`pipeline/message_sender.py`](../pipeline/message_sender.py) → `split_meme_segments()` + `resolve_meme_tag()` |
+| 文本-表情交替发送 | [`pipeline/message_sender.py`](../pipeline/message_sender.py) → `split_meme_segments()` + `resolve_meme_tag()`；mface 发送失败降级为文本补发 |
 
 ### 4.3 配置持久化 (JSON)
 
@@ -877,6 +877,7 @@ Agent 模式并发安全设计要点：
 2. `commit_agent_history` 在 `send_reply` 成功后调用，受 per-conversation 锁保护
 3. 同一会话的多条并发消息各自持有独立 Agent 循环
 4. 锁仅作用于 append 操作，不会序列化整个对话流程
+5. 上下文条目缺失时（会话空闲过期、热重载 `clear_all_caches()`、LRU 清理，或会话首条消息时后台 `update_context` 尚未建条目），`commit_agent_history` 惰性重建最小条目并写入本轮历史，避免 Agent 历史静默丢失
 
 ### B.5 无锁模块级状态
 

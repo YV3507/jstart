@@ -77,6 +77,31 @@ class MockLLMServiceBroken:
         raise RuntimeError("LLM API 调用失败")
 
 
+class MockLLMServiceTruncated(MockLLMService):
+    """模拟返回被 max_tokens 截断 JSON 的 LLM（检索计划场景）。"""
+
+    async def call(self, messages: list, model: str, **kwargs) -> str:
+        self.call_count += 1
+        self.last_messages = messages
+        self.last_model = model
+        self.last_kwargs = kwargs
+        full = json.dumps({
+            "search_queries": ["小明最喜欢的食物", "小明饮食习惯"],
+            "entities": ["小明"],
+            "reasoning": "用户询问小明喜欢的食物，需要检索相关记忆",
+        }, ensure_ascii=False)
+        # 在 reasoning 字符串值中间截断，模拟 max_tokens 截断
+        marker = '"reasoning": "'
+        return full[: full.index(marker) + len(marker)]
+
+
+class MockLLMServiceGarbage:
+    """模拟返回不可解析内容的 LLM。"""
+
+    async def call(self, messages: list, model: str, **kwargs) -> str:
+        return "完全不是 JSON 的内容 {{{"
+
+
 class MockConfig:
     """模拟配置对象，包含 AI 检索所需字段。"""
 
@@ -143,6 +168,27 @@ class TestAIRetrievalPlan(unittest.TestCase):
         )
         self.assertIsInstance(plan, RetrievalPlan)
         self.assertIn("原始查询", plan.search_queries)
+
+    def test_analyze_context_repairs_truncated_json(self):
+        """LLM 输出被 max_tokens 截断时，检索计划恢复出有效查询而非空查询"""
+        gateway = AIRetrievalGateway(MockLLMServiceTruncated())
+        import asyncio
+        plan = asyncio.run(
+            gateway.analyze_context(["之前聊过小明"], "小明喜欢吃什么", self.cfg)
+        )
+        self.assertIsInstance(plan, RetrievalPlan)
+        self.assertIn("小明最喜欢的食物", plan.search_queries)
+        self.assertIn("小明", plan.entities)
+
+    def test_analyze_context_bad_json_falls_back_to_original_query(self):
+        """LLM 返回不可修复内容时，降级为原始查询而非空查询"""
+        gateway = AIRetrievalGateway(MockLLMServiceGarbage())
+        import asyncio
+        plan = asyncio.run(
+            gateway.analyze_context(["历史"], "原始查询ABC", self.cfg)
+        )
+        self.assertIsInstance(plan, RetrievalPlan)
+        self.assertEqual(plan.search_queries, ["原始查询ABC"])
 
     def test_empty_history(self):
         """验证对话历史为空时仍能正常生成计划"""
@@ -292,11 +338,13 @@ class TestAIRetrievalParseHelpers(unittest.TestCase):
         self.assertEqual(len(plan.search_queries), 2)
 
     def test_parse_plan_invalid_json(self):
-        """验证无效 JSON 返回空计划"""
+        """验证无效 JSON 返回空计划（无降级查询时为空列表，传入则降级为原查询）"""
         plan = self.gateway._parse_plan("not json at all", 5)
         self.assertIsInstance(plan, RetrievalPlan)
-        self.assertEqual(len(plan.search_queries), 1)
-        self.assertEqual(plan.search_queries[0], "")
+        self.assertEqual(plan.search_queries, [])
+
+        plan2 = self.gateway._parse_plan("not json at all", 5, fallback_query="原始查询")
+        self.assertEqual(plan2.search_queries, ["原始查询"])
 
     def test_parse_score_valid(self):
         """验证有效分数被正确解析"""

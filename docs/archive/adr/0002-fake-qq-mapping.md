@@ -1,6 +1,6 @@
 # ADR-0002: 伪 QQ 映射（微信桥接）
 
-- **Date**: 2024-09-01
+- **Date**: 2026-03-01
 - **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team

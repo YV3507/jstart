@@ -240,6 +240,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 
     async def _send_with_retry(
         self, msg: "OutgoingMessage", seg_desc: str, is_first: bool,
+        rate_limit_backoff: bool = True,
     ) -> bool:
         """发送消息段，失败时最多重试 2 次（指数退避）。
 
@@ -252,6 +253,8 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
           长退避 15s → 30s，等 QQ 限流窗口恢复
         - 网络级异常（超时/断连等）：
           短退避 2s → 4s，瞬态错误恢复快
+        - rate_limit_backoff=False（mface 等易被服务端拒绝的类型，如 NTQQ -13100）：
+          None 也走短退避，快速失败进入降级，避免对永久性拒绝空等
 
         Returns:
             True 发送成功；False 重试 3 次后仍失败。
@@ -276,8 +279,12 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             except RateLimitExceeded as e:
                 last_exception = e
                 if attempt < 2:
-                    # 长退避：适配器层出错，大概率 retcode=1200 限流
-                    wait = min(15.0 * (2 ** attempt), 60.0)  # 15s, 30s
+                    if rate_limit_backoff:
+                        # 长退避：适配器层出错，大概率 retcode=1200 限流
+                        wait = min(15.0 * (2 ** attempt), 60.0)  # 15s, 30s
+                    else:
+                        # 短退避：大表情等服务端拒绝不会因等待而恢复，快速失败降级
+                        wait = min(2.0 * (2 ** attempt), 15.0)  # 2s, 4s
                     logger.warning(
                         f"发送段失败 (type={seg_desc}, 第{attempt + 1}次)，"
                         f"疑似限流，{wait:.0f}秒后重试: {e}"
@@ -317,15 +324,27 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             )
         if seg_type == "mface":
             seg_desc = f"mface:{seg.get('summary', '')}"
-            return await self._send_with_retry(
+            ok = await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.mface(
                     emoji_package_id=seg.get("emoji_package_id", ""),
                     emoji_id=seg.get("emoji_id", ""),
                     key=seg.get("key", ""),
                     summary=seg.get("summary", ""),
                 )]),
-                seg_desc, is_first,
+                # 大表情易被服务端拒绝（如 NTQQ -13100），长退避无意义，
+                # 短退避快速失败以便降级为文本
+                seg_desc, is_first, rate_limit_backoff=False,
             )
+            if ok:
+                return True
+            # 降级：mface 发送失败时以文本补发表情描述，避免整条回复静默丢失
+            fallback_text = (seg.get("summary") or seg.get("key") or "").strip("[]").strip()
+            if fallback_text:
+                logger.warning(f"mface 发送失败，降级为文本: {seg_desc} → {fallback_text}")
+                return await self._send_with_retry(
+                    OutgoingMessage.text(fallback_text), f"text:{fallback_text}", is_first,
+                )
+            return False
         if seg_type == "face":
             seg_desc = f"face:{seg.get('id', '')}"
             return await self._send_with_retry(

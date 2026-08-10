@@ -213,7 +213,9 @@ class FilePersonalityMixin:
         cfg = self._get_cfg()
         if not cfg.memory_entity_extraction_enable:
             return
-        prompt = cfg.memory_entity_extraction_prompt.format(text=summary_text)
+        # 模板的 JSON 示例含字面花括号，str.format 会把 "entities" 误解析为字段名
+        # 抛 KeyError（曾导致整个会话摘要事务被回滚），改用 replace 规避花括号冲突
+        prompt = cfg.memory_entity_extraction_prompt.replace("{text}", summary_text)
         try:
             llm_service = Services.require_llm()
             content = await llm_service.call(

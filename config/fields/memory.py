@@ -121,15 +121,15 @@ MEMORY_ENTITY_EXTRACTION_PROMPT = """
 
 示例输出:
 ```json
-{
+{{
   "entities": [
-    {"name": "小明", "type": "person"},
-    {"name": "北京", "type": "location"}
+    {{"name": "小明", "type": "person"}},
+    {{"name": "北京", "type": "location"}}
   ],
   "relations": [
-    {"subject": "小明", "predicate": "住在", "object": "北京"}
+    {{"subject": "小明", "predicate": "住在", "object": "北京"}}
   ]
-}
+}}
 ```
 
 对话摘要:

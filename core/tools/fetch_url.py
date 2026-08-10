@@ -147,6 +147,9 @@ _FALLBACK_USER_AGENTS = [
 # TLS 指纹轮询列表（按成功率排序，失败自动换下一个）
 _CURL_IMPERSONATE_FALLBACKS = ["chrome124", "chrome120", "safari17_0"]
 
+# MediaWiki 站点（页面通道受 Cloudflare 保护，但 api.php 可直连）
+_MEDIAWIKI_HOST_SUFFIXES = ("wiki.gg", "huijiwiki.com")
+
 # Warmup 更短超时（预热失败不关键，快速跳过）
 _CURL_WARMUP_TIMEOUT = 5
 
@@ -165,6 +168,8 @@ class FetchUrlTool(BaseTool):
         "获取指定 URL 的网页内容并提取可读文本。自动去除 HTML 标签、脚本和样式，"
         "返回结构化文本内容。适用于阅读文章、文档、新闻等网页。"
         "默认返回前 5000 字符的提取文本。仅支持 http:// 和 https:// 协议。"
+        "注意：wiki.gg / huijiwiki / bilibili 等 Cloudflare 反爬站点常返回 403；"
+        "《缺氧》Wiki 内容请优先使用 query_oni_wiki 工具。"
     )
     parameters = {
         "type": "object",
@@ -284,6 +289,52 @@ class FetchUrlTool(BaseTool):
         if user_agent:
             headers["User-Agent"] = user_agent
         return headers
+
+    # ── MediaWiki API 直取（绕开 Cloudflare 页面挑战） ──────────
+
+    async def _fetch_via_mediawiki_api(self, url: str, max_chars: int) -> str | None:
+        """对 wiki.gg / huijiwiki 等 MediaWiki 站点，通过 api.php 直取正文。
+
+        这类站点的页面通道受 Cloudflare 反爬保护（curl_cffi / cloudscraper /
+        httpx 实测均 403），但 MediaWiki API 通常可直连。复用 bwiki 解析器
+        获取 Wikitext + 信息框并转为纯文本。
+
+        Returns:
+            格式化文本；非目标站点 / 页面不存在 / API 失败时返回 None
+            （交由常规链路继续降级）。
+        """
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if not any(host.endswith(s) for s in _MEDIAWIKI_HOST_SUFFIXES):
+            return None
+        try:
+            from urllib.parse import unquote
+
+            from utils.parser.bwiki_api_parser import parse_bwiki_page_by_api
+
+            segments = [s for s in unquote(parsed.path).rstrip("/").split("/") if s]
+            if not segments:
+                return None
+            page_title = segments[-1]
+            site_url = f"{parsed.scheme}://{parsed.netloc}"
+            text = await parse_bwiki_page_by_api(
+                page_title, site_url, max_length=max_chars,
+            )
+            if not text.startswith("【"):  # 成功结果固定以 【标题】 开头
+                logger.warning(
+                    f"[FetchUrlTool] MediaWiki API 未获取到内容（{page_title}），"
+                    f"回退常规链路: {url}"
+                )
+                return None
+            logger.info(f"[FetchUrlTool] MediaWiki API 直取成功: {url}")
+            return (
+                f"URL: {url}\n"
+                f"方式: mediawiki_api\n"
+                f"提取文本: {len(text)} 字符\n\n{text}"
+            )
+        except Exception as e:
+            logger.warning(f"[FetchUrlTool] MediaWiki API 直取失败: {url} - {e}")
+            return None
 
     # ── curl_cffi 实现（主路径，支持 Cloudflare） ──────────────
 
@@ -571,6 +622,12 @@ class FetchUrlTool(BaseTool):
         max_chars = max(self._MAX_CHARS_MIN, min(self._MAX_CHARS_MAX, max_chars))
         headers = self._build_headers()
         headers["Referer"] = self._get_referer(url)
+
+        # MediaWiki 站点（wiki.gg / huijiwiki 等）直取：页面通道受 Cloudflare 保护，
+        # curl/cloudscraper/httpx 均 403，api.php 通常可直连，优先尝试
+        mw_text = await self._fetch_via_mediawiki_api(url, max_chars)
+        if mw_text is not None:
+            return mw_text
 
         raw_bytes: bytes | None = None
         method = "curl_cffi"

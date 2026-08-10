@@ -1,6 +1,6 @@
 # ADR-0003: 文件记忆而非纯向量库
 
-- **Date**: 2024-09-01
+- **Date**: 2026-03-01
 - **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team

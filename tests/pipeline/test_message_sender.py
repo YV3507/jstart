@@ -405,7 +405,7 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_mface_failure_rate_limit_still_retries(self, mock_log, mock_cfg):
-        """mface 段发送失败：_send_with_retry 重试 3 次后放弃，异常不向外传播。"""
+        """mface 段发送失败：重试 3 次后降级为文本补发，异常不向外传播。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
@@ -418,9 +418,9 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         # 不应抛出异常
         await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        # 新行为：_send_with_retry 重试 3 次后放弃，异常不向外传播
-        self.assertEqual(bot_adapter.send_message.call_count, 3,
-                         "发送失败应重试 3 次")
+        # 新行为：mface 重试 3 次失败 → 降级为文本段（"开心"）再重试 3 次 → 共 6 次
+        self.assertEqual(bot_adapter.send_message.call_count, 6,
+                         "mface 3 次失败后应降级为文本补发（再试 3 次）")
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")

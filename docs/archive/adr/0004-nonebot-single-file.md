@@ -1,6 +1,6 @@
 # ADR-0004: NoneBot 绑定限定于单文件
 
-- **Date**: 2024-09-15
+- **Date**: 2026-03-15
 - **Last reviewed**: 2026-07-14
 - **Status**: Accepted
 - **Deciders**: Jstart Team

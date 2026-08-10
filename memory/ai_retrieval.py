@@ -41,7 +41,6 @@ class RetrievalPlan:
 # =============================================================================
 # Prompt Templates
 # =============================================================================
-
 ANALYZE_CONTEXT_PROMPT = """你是一个记忆检索分析师。你的任务是分析用户当前问题，
 从以下维度生成检索用关键词：
 
@@ -88,6 +87,38 @@ DETECT_GAP_PROMPT = """你是一个记忆完整性分析专家。请判断当前
 如果现有记忆不足以回答问题，需要补充检索更多信息，输出 true。
 
 只输出 true 或 false，不要包含其他文字："""
+
+
+def _repair_truncated_json(raw: str) -> dict | None:
+    """解析 LLM 返回的 JSON；输出被 max_tokens 截断时尝试修复。
+
+    LLM 输出常在 JSON 字符串/列表中间被截断（如 "Unterminated string"），
+    直接 json.loads 必然失败。策略：从 JSONDecodeError 报错位置向前回溯
+    （最多 300 字符），丢弃不完整的尾部片段，补上常见闭合符号后重试。
+
+    Returns:
+        dict 表示解析成功；无法修复时返回 None。
+    """
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError as e:
+        err_pos = e.pos
+
+    # 常见闭合组合："]} 补数组+对象，""} 补空字符串值+对象，}} 补对象等
+    closers = ('"}', '"]}', '""]}', '""}', ']}', '}')
+    for cut in range(err_pos, max(0, err_pos - 300), -1):
+        base = raw[:cut].rstrip()
+        if base.endswith(","):
+            base = base[:-1].rstrip()
+        for suffix in closers:
+            try:
+                data = json.loads(base + suffix)
+                if isinstance(data, dict):
+                    return data
+            except json.JSONDecodeError:
+                continue
+    return None
 
 
 # =============================================================================
@@ -150,9 +181,9 @@ class AIRetrievalGateway:
                 messages=messages,
                 model=model,
                 temperature=temperature,
-                max_tokens=512,
+                max_tokens=1024,  # 512 易截断中文 JSON 检索计划（reasoning+多查询）
             )
-            plan = self._parse_plan(raw, max_queries)
+            plan = self._parse_plan(raw, max_queries, fallback_query=current_query)
             logger.debug(f"AI 检索计划生成完成：{len(plan.search_queries)} 个查询, {len(plan.entities)} 个实体")
             return plan
         except Exception as e:
@@ -252,12 +283,14 @@ class AIRetrievalGateway:
     # Internal Helpers
     # =========================================================================
 
-    def _parse_plan(self, raw: str, max_queries: int) -> RetrievalPlan:
+    def _parse_plan(self, raw: str, max_queries: int,
+                    fallback_query: str = "") -> RetrievalPlan:
         """解析 LLM 返回的 JSON 字符串为 RetrievalPlan。
 
         Args:
             raw: LLM 返回的 JSON 字符串
             max_queries: 最大搜索 query 数量
+            fallback_query: 解析失败时降级使用的原始查询（避免空查询导致检索静默失效）
 
         Returns:
             解析后的 RetrievalPlan 实例
@@ -269,7 +302,15 @@ class AIRetrievalGateway:
             elif "```" in raw:
                 raw = raw.split("```")[1].split("```")[0].strip()
 
-            data = json.loads(raw)
+            # 标准解析 + max_tokens 截断修复
+            data = _repair_truncated_json(raw)
+            if data is None:
+                logger.warning("解析检索计划 JSON 失败（含截断修复），降级为原始查询")
+                return RetrievalPlan(
+                    search_queries=[fallback_query] if fallback_query else [],
+                    entities=[],
+                    reasoning=f"JSON 解析失败，降级为原始查询: {raw[:120]!r}",
+                )
             queries = data.get("search_queries", [])
             entities = data.get("entities", [])
             reasoning = data.get("reasoning", "")
@@ -281,18 +322,19 @@ class AIRetrievalGateway:
                 entities = [entities] if isinstance(entities, str) and entities.strip() else []
             if not isinstance(reasoning, str):
                 reasoning = str(reasoning) if reasoning is not None else ""
-            queries = [q for q in queries if isinstance(q, str)][:max_queries]
+            queries = [q for q in queries if isinstance(q, str) and q.strip()][:max_queries]
             return RetrievalPlan(
-                search_queries=queries or [""],
+                # LLM 未给出有效查询时，降级为原始查询而非空查询
+                search_queries=queries or ([fallback_query] if fallback_query else []),
                 entities=[e for e in entities if isinstance(e, str)],
                 reasoning=reasoning,
             )
         except (json.JSONDecodeError, KeyError, IndexError) as e:
             logger.warning(f"解析检索计划 JSON 失败: {e}")
             return RetrievalPlan(
-                search_queries=[""],
+                search_queries=[fallback_query] if fallback_query else [],
                 entities=[],
-                reasoning=f"JSON 解析失败: {e}",
+                reasoning=f"JSON 解析失败，降级为原始查询: {e}",
             )
 
     def _parse_score(self, raw: str) -> float:

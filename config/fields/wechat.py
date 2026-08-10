@@ -8,7 +8,7 @@
 # 映射后的伪 QQ 号需加入 ALLOWED_FRIEND_IDS 中才能被机器人响应。
 # =============================================================================
 
-WECHAT_ENABLE = False
+WECHAT_ENABLE = True
 """是否启用微信桥接服务。修改此值需要重启进程。"""
 
 WECHAT_ALLOW_USERS = ""

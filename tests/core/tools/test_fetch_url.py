@@ -476,5 +476,62 @@ class TestFetchUrlToolHeaders(unittest.TestCase):
         self.assertIsNone(self.tool._extract_root_domain(""))
 
 
+# ═══════════════════════════════════════════════════════════
+# MediaWiki API 直取（wiki.gg / huijiwiki，绕开 Cloudflare 页面挑战）
+# ═══════════════════════════════════════════════════════════
+
+@patch("core.tools.fetch_url._assert_public_url", return_value=None)
+class TestFetchUrlToolMediaWiki(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tool = FetchUrlTool()
+
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
+    async def test_mediawiki_site_uses_api(self, mock_parse, mock_ssrf):
+        """wiki.gg 页面经 MediaWiki API 直取，成功时不再进入 curl 链路"""
+        mock_parse.return_value = "【间歇泉】\n间歇泉相关内容"
+        result = await self.tool.execute(
+            "https://oxygennotincluded.wiki.gg/zh/wiki/%E9%97%B4%E6%AD%87%E6%B3%89"
+        )
+        mock_parse.assert_awaited_once()
+        self.assertIn("mediawiki_api", result)
+        self.assertIn("间歇泉", result)
+
+    @patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
+    @patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api",
+           return_value="页面「X」不存在")
+    @patch("httpx.AsyncClient")
+    async def test_mediawiki_api_failure_falls_to_httpx(self, mock_client_class,
+                                                        mock_parse, mock_ssrf):
+        """MediaWiki API 未取到内容时，回退常规链路"""
+        mock_client = MagicMock()
+        mock_client.get = AsyncMock(return_value=_mock_httpx_resp(
+            200, text="<html><body>常规链路内容</body></html>"))
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        mock_client_class.return_value = mock_ctx
+
+        result = await self.tool.execute(
+            "https://oni.huijiwiki.com/wiki/%E7%9B%90%E6%B0%B4%E6%B3%89"
+        )
+        self.assertIn("常规链路内容", result)
+        self.assertIn("方式: httpx", result)
+
+    async def test_non_mediawiki_host_returns_none(self, mock_ssrf):
+        """非 MediaWiki 站点跳过 API 分支"""
+        result = await self.tool._fetch_via_mediawiki_api(
+            "http://example.com/article", 5000,
+        )
+        self.assertIsNone(result)
+
+    async def test_mediawiki_host_without_title_returns_none(self, mock_ssrf):
+        """URL 无页面标题时返回 None"""
+        result = await self.tool._fetch_via_mediawiki_api(
+            "https://oxygennotincluded.wiki.gg/", 5000,
+        )
+        self.assertIsNone(result)
+
+
 if __name__ == "__main__":
     unittest.main()

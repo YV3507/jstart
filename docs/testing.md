@@ -36,9 +36,9 @@ python -m pytest tests/benchmarks/test_benchmarks.py -v
 |------|------|
 | **核心逻辑** | 配置加载、限流、熔断器、路由、上下文管理、消息管线编排、管线回滚、启动生命周期 |
 | **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/pipeline/test_message_aggregator.py` — 25 个测试） |
-| **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/降级（`tests/memory/test_ai_retrieval.py` — 25 个测试） |
+| **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/截断 JSON 修复/降级（`tests/memory/test_ai_retrieval.py` — 27 个测试） |
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
-| **Agent 工具** | 本地 RAG、URL 获取、工具注册表 |
+| **Agent 工具** | 本地 RAG、URL 获取（含 MediaWiki API 直取）、工具注册表 |
 | **记忆系统** | FTS5 全文检索、CJK 相关性评分、多路召回策略、实体提取、叙事摘要、事实缓冲、备份维护 |
 | **协议适配** | OneBot 核心方法、消息编解码、协议前置通路 |
 | **插件框架** | 插件基类、注册表（注册/发现/过滤）、钩子混入（异常隔离/超时/链式传递） |

@@ -557,6 +557,16 @@ async def commit_agent_history(conversation_id: str, pending_messages: list[dict
       - 最终历史 = [...旧历史, A_user, A_assistant, B_user, B_assistant]
       - 无覆盖，无丢失
 
+    上下文条目不存在时的处理：
+      短期上下文条目由 update_context() 惰性创建，而本轮 update_context 仅在
+      send_reply 之后的后台 store_memories 任务中执行。因此 commit 执行时条目
+      可能尚未创建或已被删除，常见场景：
+        - 会话空闲超过 context_expire_time，get_context_messages 读取时已删除
+        - 热重载 clear_all_caches() 清空全部短期上下文
+        - LRU 清理（context_max_conversations 上限）淘汰不活跃会话
+      commit 会惰性重建最小条目（与 update_context 的 Phase 1 schema 一致）并
+      写入本轮历史，避免 Agent 历史静默丢失。
+
     Args:
         conversation_id: 会话 ID
         pending_messages: 本轮待提交的消息列表，格式为
@@ -564,7 +574,7 @@ async def commit_agent_history(conversation_id: str, pending_messages: list[dict
                           {"role": "assistant", "content": ...}]
 
     Returns:
-        True 表示提交成功，False 表示会话上下文已不存在
+        True 表示提交成功（上下文条目缺失时惰性重建，不再丢弃）
     """
     if not pending_messages:
         return True
@@ -574,11 +584,17 @@ async def commit_agent_history(conversation_id: str, pending_messages: list[dict
         # 使用 .get() 而非下标：clear_conversation_context 可能在 in 检查后删除 entry
         ctx = conversation_context.get(conversation_id)
         if ctx is None:
-            logger.warning(
-                f"提交 Agent 历史失败：会话 {conversation_id} 上下文不存在，"
-                f"{len(pending_messages)} 条消息已丢弃"
-            )
-            return False
+            # 条目不存在（见 docstring：空闲过期 / 热重载清缓存 / LRU 清理 /
+            # 会话首条消息时后台 update_context 尚未执行）。
+            # 惰性重建最小条目并写入本轮历史，与 update_context 的 Phase 1 创建行为一致。
+            ctx = {
+                "messages": [],
+                "last_time": time.time(),
+                "scan_count": 0,
+                "agent_history": list(pending_messages),
+            }
+            conversation_context[conversation_id] = ctx
+            return True
         current = ctx.get("agent_history", [])
         updated = current + list(pending_messages)
         if len(updated) > max_msgs:

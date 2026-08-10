@@ -166,14 +166,14 @@ class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):
         history = await get_agent_history(conv_id)
         self.assertEqual(len(history), 1)
 
-    async def test_commit_to_nonexistent_conversation_does_not_crash(self):
-        """向不存在的会话提交不应崩溃。"""
+    async def test_commit_to_nonexistent_conversation_creates_history(self):
+        """向不存在的会话提交 → 惰性重建条目并保留历史，不丢失。"""
         conv_id = "nonexistent_test"
         pending = [{"role": "user", "content": "hello"}]
         await commit_agent_history(conv_id, pending)
 
         history = await get_agent_history(conv_id)
-        self.assertEqual(len(history), 0)
+        self.assertEqual(history, pending)
 
     async def test_commit_preserves_order(self):
         """验证多轮提交的历史保持时间顺序。"""
@@ -690,13 +690,45 @@ class TestCommitAgentHistorySafety(unittest.IsolatedAsyncioTestCase):
         # 不应抛异常
         await commit_agent_history("does_not_exist", [])
 
-    async def test_commit_non_existent_conv_no_error(self):
-        """不存在的会话 → 无操作，不抛异常。"""
-        from pipeline.manager import commit_agent_history
-        await commit_agent_history("does_not_exist", [
+    async def test_commit_non_existent_conv_creates_entry(self):
+        """不存在的会话 → 惰性重建条目并写入 Agent 历史，不再丢弃消息。"""
+        from pipeline.manager import commit_agent_history, conversation_context, get_agent_history
+        conv_id = "group_missing_ctx_test"
+        pending = [
             {"role": "user", "content": "测试"},
+            {"role": "assistant", "content": "回复"},
+        ]
+
+        result = await commit_agent_history(conv_id, pending)
+        self.assertTrue(result)
+
+        # 条目被惰性重建且 schema 与 update_context 一致
+        ctx = conversation_context.get(conv_id)
+        assert ctx is not None  # 窄化类型供静态检查
+        self.assertEqual(ctx["messages"], [])
+        self.assertIn("last_time", ctx)
+        self.assertIn("scan_count", ctx)
+        # Agent 历史已写入，可被下一次读取
+        history = await get_agent_history(conv_id)
+        self.assertEqual(history, pending)
+
+    async def test_commit_created_entry_coexists_with_update_context(self):
+        """commit 惰性重建的条目随后可被 update_context 正常追加消息（无冲突）。"""
+        from pipeline.manager import commit_agent_history, get_context_messages, update_context
+        conv_id = "group_mixed_test"
+
+        await commit_agent_history(conv_id, [
+            {"role": "user", "content": "提问"},
+            {"role": "assistant", "content": "回答"},
         ])
-        # 不抛异常即通过
+        # 后台 store_memories 随后调用 update_context 写入 messages
+        await update_context(conv_id, "user", "提问", user_name="Jia", cfg=_UNLIMITED_CFG)
+        await update_context(conv_id, "assistant", "回答", cfg=_UNLIMITED_CFG)
+
+        msgs = await get_context_messages(conv_id, cfg=_UNLIMITED_CFG)
+        self.assertEqual(len(msgs), 2)
+        self.assertEqual(msgs[0]["content"], "提问")
+        self.assertEqual(msgs[1]["content"], "回答")
 
 
 if __name__ == "__main__":
