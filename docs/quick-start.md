@@ -283,7 +283,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ---
 
-## 常见问题
+## 10. 常见问题
 
 ### 1. 机器人不回复
 - 确认群号是否在 `ALLOWED_GROUP_IDS` 中。

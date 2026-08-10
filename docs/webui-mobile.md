@@ -32,14 +32,13 @@ React 代码原样打包进 Android WebView，无重写成本。替代方案对�
 
 ### 2.2 OTA 方案已废弃（关键约束）
 
-**废弃原因**：壳内远程加载服务器托管的前端资源，会使静态资源服务压力转移到运行 Jstart 的机器上，
-低配服务器（如 `127.0.0.1`）存在 **OOM 风险**（每次启动拉取整套构建产物 + 常驻解析）。
-
-**采用方案**：**纯离线 APK**——前端资源构建期内联，运行时仅 API JSON 往返（服务器开销可忽略）。
-更新策略：新版本 APK 重装 + app 内轻量版本检查（一个 JSON 接口，不构成 OOM 风险）。
+远程加载服务器托管资源会使低配服务器存在 **OOM 风险**（每次启动拉取整套构建产物 + 常驻解析），
+故采用**纯离线 APK**：前端资源构建期内联，运行时仅 API JSON 往返（服务器开销可忽略）；
+更新靠新版本 APK 重装 + 轻量版本检查（单 JSON 接口，见 §4.3）。
 
 ### 2.3 运行时服务器地址
 
+```
 登录页输入服务器根地址（http://IP:8080，提交前校验格式：`http://`/`https://` + 合法主机名，
 `http;//` 等手误会明确提示而非静默回退）
         │  saveServerUrl()（localStorage: serverUrl，变更时清 token）
@@ -52,9 +51,20 @@ request.ts 每次请求动态计算 baseURL：
 
 | 配置 | 位置 | 说明 |
 |------|------|------|
-| 原生网络传输 | `src/main.tsx` → CapacitorHttp（经共享层 `setHttpAdapter` 注入） | WebView 跨源 XHR 受 CORS 限制（服务器 nginx 未下发 `Access-Control-Allow-Origin` 时被拦截，2026-08-10 实测）；原生网络请求不受 CORS 约束，可连接任意配置的 Jstart 实例 |
+| 原生网络传输 | `src/main.tsx` → CapacitorHttp（经共享层 `setHttpAdapter` 注入） | WebView 跨源 XHR 受 CORS 限制（服务器 nginx 未下发 `Access-Control-Allow-Origin` 时被拦截）；原生网络请求不受 CORS 约束，可连接任意配置的 Jstart 实例 |
 | cleartext | `android/.../AndroidManifest.xml` → `usesCleartextTraffic="true"` | Android 9+ 默认禁明文 HTTP，自建服务器多为 `http://IP` |
 | JWT 无 cookie | `webui/api/auth.py` → HTTPBearer | 认证走 `Authorization` 头，不依赖 cookie |
+
+### 2.4 登录与连接体验
+
+- **扫码配置**：桌面端登录页展示服务器地址二维码（`qrcode.react`）；App 登录页「扫码」按钮经 `getUserMedia` + `jsQR` 解码填入服务器地址（AndroidManifest 已声明 `CAMERA`，运行时权限由 Capacitor 自动申请）。
+- **首启引导**：首次配置/变更服务器地址登录成功后，Dialog 引导进入 ConnectionTest 面板做连通性校验（复用现有测试面板，不重复实现）。
+- **登录页打磨**：深色玻璃拟态卡片；输入框深色凹陷背景 + 边框提亮、密码框内右侧眼睛图标明文/密文切换、输入框与登录按钮等宽；`utils/flexible.ts` 替代 amfe-flexible（大视口固定 375 基准字号，防组件等比放大）；提交前校验服务器地址格式；网络失败与业务错误分别提示。
+
+### 2.5 健壮性
+
+- **全局错误边界**：`main.tsx` 包裹 `AppErrorBoundary`（react-error-boundary），组件渲染异常展示 antd-mobile `ErrorBlock` + 重试按钮，防白屏。
+- **配置保存事务化**：Settings 页 `savedSnapshot` 快照模式——保存失败自动回滚表单到最近一次成功快照并清空变更标记（与桌面端 `useConfig` 同模式，移动端内联实现）。
 
 ## 三、目录结构
 
@@ -73,13 +83,6 @@ webui-mobile/
 ```
 
 > 注：`services/` 与 `utils/request.ts` 已迁至 `webui-shared/`（共享层），双端经 `@shared` 别名引用单一代码源。
-
-### 健壮性（2026-08-08，与桌面端对齐）
-
-- **全局错误边界**：`main.tsx` 包裹 `AppErrorBoundary`（react-error-boundary），
-  组件渲染异常展示 antd-mobile `ErrorBlock` + 重试按钮，防白屏。
-- **配置保存事务化**：Settings 页 `savedSnapshot` 快照模式——保存失败自动回滚表单到最近一次
-  成功快照并清空变更标记（与桌面端 `useConfig` 同模式，移动端内联实现）。
 
 ## 四、构建与发布流程
 
@@ -109,59 +112,42 @@ cd android
 > WebViewAssetLoader 原生支持 `.gz` 自动解压；若与源文件并存，Android asset merger 会报
 > `Duplicate resources`（桌面端不受此约束，保留源文件）。
 
-### 4.3 发布就绪（Phase 4，2026-08-05 部分完成）
+### 4.3 版本与分发
 
-- [x] **版本同步**：`android/app/build.gradle` 构建时从 Jstart 根目录 `pyproject.toml`
-      动态解析版本号——`versionName` 与后端一致（如 `0.1.0`），`versionCode` 数字编码
-      （`0.1.0 → 100`）；前端 `__APP_VERSION__` 由 `vite.config.ts` 构建时从同一文件注入。
-      三处（gradle / vite / pyproject）同源，改版本号不漂移。
-- [x] **轻量版本检查**：后端公开接口 `GET /api/app/version`（无需认证，单 JSON，不构成
-      OOM 风险），返回 `{name, version, download_url, check_enabled}`；`download_url` 可经
-      环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项
-      `WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck`
-      组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
-- [x] **release 签名**：`python scripts/generate_release_keystore.py`（跨平台）一键生成
-      keystore（RSA 2048 + 随机密码）与 `keystore.properties`；`android/app/build.gradle`
-      读取该文件配置 `signingConfigs.release`，缺失时 release 构建退化为 debug 签名
-      （开发/CI 验证），正式分发前执行脚本并妥善备份私钥。私钥不入库
-      （`*.jks` / `keystore.properties` 均被 `.gitignore` 忽略）。
-- [x] **分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
-      发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`
-      （App 内 `VersionCheck` 组件在检测到新版本时直接展示下载链接）。
+**版本同步**：`android/app/build.gradle` 构建时从 Jstart 根目录 `pyproject.toml`
+动态解析版本号——`versionName` 与后端一致（如 `0.1.0`），`versionCode` 数字编码
+（`0.1.0 → 100`）；前端 `__APP_VERSION__` 由 `vite.config.ts` 构建时从同一文件注入。
+三处（gradle / vite / pyproject）同源，改版本号不漂移。
 
-### 4.4 打磨完成（Phase 5，2026-08-05）
+**版本检查**：后端公开接口 `GET /api/app/version`（无需认证，单 JSON，不构成
+OOM 风险），返回 `{name, version, download_url, check_enabled}`；`download_url` 可经
+环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项
+`WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck`
+组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
 
-- [x] **应用图标/启动屏**：`scripts/generate_icons.ps1` 从 `public/For_Login.png` 生成
-      各密度启动图标（方形/圆形/自适应前景）与启动屏（logo + 品牌渐变），本机
-      `powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1` 重新生成。
-- [x] **back 键行为**：`@capacitor/app` 监听 `backButton`（`src/hooks/useBackButton.ts`），
-      可回退时 `history.back()`，否则最小化 App（登录页/根路径退出）。
-- [x] **扫码配置**：桌面端登录页展示服务器地址二维码（`qrcode.react`）；App 登录页
-      「扫码」按钮经 `getUserMedia` + `jsQR` 解码填入服务器地址（AndroidManifest 已声明
-      `CAMERA`，运行时权限由 Capacitor 自动申请）。**需真机验证摄像头**。
-- [x] **首启引导**：首次配置/变更服务器地址登录成功后，Dialog 引导进入 ConnectionTest
-      面板做连通性校验（复用现有测试面板，不重复实现）。
-- [x] **登录页打磨（2026-08-10）**：深色玻璃拟态卡片；输入框深色凹陷背景 + 边框提亮、
-      密码框内右侧眼睛图标明文/密文切换、输入框与登录按钮等宽；`utils/flexible.ts`
-      替代 amfe-flexible（大视口固定 375 基准字号，防组件等比放大）；提交前校验服务器
-      地址格式；网络失败与业务错误分别提示。
+**release 签名**：`python scripts/generate_release_keystore.py`（跨平台）一键生成
+keystore（RSA 2048 + 随机密码）与 `keystore.properties`；`android/app/build.gradle`
+读取该文件配置 `signingConfigs.release`，缺失时 release 构建退化为 debug 签名
+（开发/CI 验证），正式分发前执行脚本并妥善备份私钥。私钥不入库
+（`*.jks` / `keystore.properties` 均被 `.gitignore` 忽略）。
 
-## 五、路线图（剩余工作）
+**分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
+发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`
+（App 内 `VersionCheck` 组件在检测到新版本时直接展示下载链接）。
 
-| 阶段 | 内容 | 优先级 |
-|------|------|--------|
-| Phase 4 分发就绪 | 版本同步 ✅、版本检查接口 ✅、release 签名 ✅（脚本+signingConfigs）、分发渠道 ✅（Releases 直链，发布时填 `WEBUI_APP_DOWNLOAD_URL`） | P0 |
-| Phase 2 共享层收敛 | 已抽 `webui-shared/`（types / services 8 个 / utils：format·logParser·stringify·request / fieldConfig·configTransform，共 15 文件），双端经 `@shared` 别名引用单一代码源；本地重复副本已删除（frontend 40→25、mobile 26→11 文件引用共享层），双端构建通过 | P1 |
-| Phase 5 打磨 | 图标/启动屏 ✅、back 键 ✅、扫码配置 ✅（待真机验证）、首启引导 ✅ | P2 |
+### 4.4 应用图标与启动屏
 
-进度跟踪见 [`TODO.md`](TODO.md) 第四节。
+`scripts/generate_icons.ps1` 从 `public/For_Login.png` 生成各密度启动图标
+（方形/圆形/自适应前景）与启动屏（logo + 品牌渐变），变更资源后本机执行
+`powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1` 重新生成。
 
-## 六、已知限制与注意事项
+## 五、已知限制与注意事项
 
 - **BrowserRouter 深链**：Capacitor 内刷新/深链无特殊处理；硬件返回键已由 `useBackButton`
-  处理（可回退退栈 / 否则最小化），深链直达（deep link 拉起指定页面）未实现，影响低
+  （`src/hooks/useBackButton.ts`）处理（可回退退栈，否则最小化 App——登录页/根路径退出），
+  深链直达（deep link 拉起指定页面）未实现，影响低
 - **Token 存储**：localStorage 在 WebView 中可持久（origin 稳定为 `https://localhost`），暂不迁移
 - **WebView 兼容**：antd-mobile 需要较新 WebView；老设备（Android 5-7）体验降级，自用/分发场景可接受
 - **cleartext 全局放行**：`usesCleartextTraffic="true"` 为全局策略，如后续仅需局域网 HTTP 可改用
   network security config 按域名放行（更安全）
-- **桌面/移动端双端分叉**：fieldConfig/fieldRenderer 等当前为独立拷贝，改动需双端同步——见 Phase 2
+- **桌面/移动端双端分叉**：fieldConfig/fieldRenderer 等当前为独立拷贝，改动需双端同步——共享层收敛见 §三 注

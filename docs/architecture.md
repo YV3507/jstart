@@ -293,36 +293,25 @@ sequenceDiagram
 
 > **Pydantic V2-only**：项目依赖 `pydantic>=2.12.0` + `pydantic-settings>=2.13.0`，利用 V2 的 `field_validator`、`model_dump`、`SettingsConfigDict` 等 API。配置加载器不支持 Pydantic V1。
 
-```
-[config_loader.py]                       _SettingsMeta 元类自动映射
-       │                                 从 config 包（config/fields/*.py）的 UPPER_CASE
-       │                                 常量自动生成 285+ 个 Pydantic 字段，消除重复 Field
-       │                                 热重载时 lambda 捕获模块引用而非值
-       │
-       │  — 仅 config_view.py 内部 from_global() 方法引用 —
-       │     （通过 ConfigViewBase 自动 _FIELD_NAMES 映射）
-       ▼
-[core/config_view.py]                    21 个导出 ConfigView + 1 个未导出共享基类（_FIELD_NAMES 风格）
-       │                                 分布在 base/config_views/service_configs.py / system_configs.py
-       │                                 全部继承 base/config_view_base.py 的 ConfigViewBase
-       │                                 from_global() 自动通过字段名映射
-       │                                 新增 ConfigView 时零样板代码
-       ▼
-[各业务模块]                             通过 _get_cfg() 读取配置
-       │                                 5 个服务类：base/configurable.py 的 Configurable 混入类提供
-       │                                 工具模块：模块级 _get_cfg() 函数
-       │                                 每次调用 = 最新配置，热重载 100% 兼容
-       ▼
-[运行时行为]
+```mermaid
+flowchart TD
+    A["config/fields/*.py — 配置唯一真实来源（SSOT）<br/>UPPER_CASE 常量（12 文件 · 285+ 项，含默认值与说明）"]
+    B["config/config_loader.py<br/>_SettingsMeta 元类：自动映射生成 Pydantic 字段<br/>lambda 捕获模块引用而非值 → 热重载读取最新值"]
+    C["core/config_view.py — ConfigView 中枢<br/>21 个导出 ConfigView + 1 个未导出共享基类<br/>（base/config_views/，_FIELD_NAMES 风格声明）<br/>全部继承 base/config_view_base.py 的 ConfigViewBase"]
+    D["业务模块 — 通过 _get_cfg() 动态读取配置<br/>5 个服务类：base/configurable.py 的 Configurable 混入类<br/>工具模块：模块级 _get_cfg() 函数"]
+    E["运行时行为"]
+
+    A -->|"元类自动发现 UPPER_CASE 常量"| B
+    B -->|"仅 config_view.py 内部 from_global() 引用<br/>（ConfigViewBase 自动 _FIELD_NAMES 映射）"| C
+    C -->|"_get_cfg() 每次调用 = 最新配置<br/>热重载 100% 兼容"| D
+    D -->|"配置生效"| E
 ```
 
-**Settings 元类** (`config/config_loader.py`)：自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用而非值，确保热重载后读取最新值。
-
-这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。热重载时 lambda 通过模块引用读取当前值，而非在类创建时固化。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~285 个字段。
+这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~285 个字段。
 
 详见三个关键基类的源码实现：
 
-- **`_SettingsMeta` 元类** (`config/config_loader.py`): 自动从 `config.py` 发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用，运行时惰性读取当前值以支持热重载。
+- **`_SettingsMeta` 元类** (`config/config_loader.py`): 自动从 config 包（`config/fields/*.py`）发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用，运行时惰性读取当前值以支持热重载。
 - **`ConfigViewBase`** (`base/config_view_base.py`): 基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
 - **`Configurable` 混入类** (`base/configurable.py`): 提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
@@ -768,6 +757,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | [ADR-0014](archive/adr/0014-rtk-filter.md) | RTK 实时冗余裁剪 | Accepted |
 | [ADR-0015](archive/adr/0015-test-isolation-strategy.md) | 测试隔离策略 | Accepted |
 | [ADR-0016](archive/adr/0016-llm-architecture.md) | LLM 交互架构 | Accepted |
+| [ADR-0017](archive/adr/0017-webui-shared-shared-layer.md) | 双端共享代码层（webui-shared） | Accepted |
 
 > **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 
@@ -789,22 +779,22 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 
 12 步管线由 [`pipeline/runner.py`](../pipeline/runner.py#L1-L17) 的 `run_message_pipeline` 编排，`MessageContext` 提供各步骤方法。`is_context_safe()`（来自 [`pipeline/security.py`](../pipeline/security.py)）在第 8 步与 `route()` 并行执行，并非独立顺序步骤。完整状态转换和每步的输入/输出/异常分支定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码中。
 
-管线步骤职责速查：
+管线步骤职责速查（各步骤的职责与失败处理详见 [dev-guide.md → 消息管线步骤速查](dev-guide.md#消息管线步骤速查)）：
 
-| # | 步骤函数 | 实现文件 | 职责 |
-|---|---------|---------|------|
-| 1 | `initialize()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 机器人信息初始化，引用/转发解析后台任务启动 |
-| 2 | `check_permission()` | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 黑名单、@提及、私聊名单模式检查 |
-| 3 | `wait_rate_limit()` | [`pipeline/message_context.py`](../pipeline/message_context.py) | 用户级限流：阻塞等待窗口配额（不拒绝消息） |
-| 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 从事件提取并下载图片 |
-| 5 | `process_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 并发执行 OCR + 图像描述 |
-| 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 组装最终发送给 LLM 的用户消息 |
-| 7 | `audit_input()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | 用户输入内容安全审核 |
-| 8 | `route()` ⚡ | [`pipeline/steps/routing.py`](../pipeline/steps/routing.py) | 自适应路由：复杂度评估 + 注入检测。**与 `is_context_safe()` 并行执行** |
-| 9 | `generate_reply()` | [`pipeline/steps/reply_generation.py`](../pipeline/steps/reply_generation.py) | LLM 回复生成（普通对话 / Agent 两种模式） |
-| 10 | `audit_output()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | LLM 输出内容安全审核 |
-| 11 | `send_reply()` | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 分段发送：文本 + 表情包交替 |
-| 12 | `store_memories()` | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后以 `asyncio.create_task` 异步执行，不阻塞用户 |
+| # | 步骤函数 | 实现文件 |
+|---|---------|---------|
+| 1 | `initialize()` | [`pipeline/message_context.py`](../pipeline/message_context.py) |
+| 2 | `check_permission()` | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) |
+| 3 | `wait_rate_limit()` | [`pipeline/message_context.py`](../pipeline/message_context.py) |
+| 4 | `extract_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) |
+| 5 | `process_images()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) |
+| 6 | `build_final_text()` | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) |
+| 7 | `audit_input()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) |
+| 8 | `route()` ⚡ | [`pipeline/steps/routing.py`](../pipeline/steps/routing.py) |
+| 9 | `generate_reply()` | [`pipeline/steps/reply_generation.py`](../pipeline/steps/reply_generation.py) |
+| 10 | `audit_output()` | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) |
+| 11 | `send_reply()` | [`pipeline/message_sender.py`](../pipeline/message_sender.py) |
+| 12 | `store_memories()` | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) |
 
 > `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `pipeline/runner.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。effort 配置（模型 / top_k / 查询改写开关等）由 [`pipeline/steps/effort_utils.py`](../pipeline/steps/effort_utils.py) 统一读取。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
 
@@ -903,8 +893,8 @@ Agent 模式并发安全设计要点：
 
 | 指标 | 数值 |
 |------|------|
-| 测试文件数 | 93 个（另有 1 个 `tests/conftest.py`） |
-| 测试用例数（`def test_` + subtests） | ~1700 个（以全量 pytest 运行输出为准） |
+| 测试文件数 | 94 个（另有 1 个 `tests/conftest.py`） |
+| 测试用例数（`def test_` + subtests） | ~1814 个（以全量 pytest 运行输出为准） |
 | 覆盖子目录 | 26 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
 | pytest 配置 | [`pyproject.toml`](../pyproject.toml#L104-L108)（testpaths + filterwarnings，**无 `--cov` 配置**） |
 | 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |

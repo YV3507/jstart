@@ -30,7 +30,34 @@
 - [ ] 如果新配置项影响 WebUI 展示，检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
 - [ ] 如果新配置项是敏感字段（API Key 等），在 `config/constants.py` 的 `FIELD_VISIBILITY` 字典中为其添加 `write_only` 分类（ConfigView 不处理可见性，WebUI 按该字典过滤）
 
-### 1.1 Mermaid 图表渲染扩展
+---
+
+## 消息管线步骤速查
+
+消息处理管线共 12 步，核心编排器在 [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排，`handlers/message.py` 与 `handlers/wechat_bridge.py` 仅为薄入口），各步骤职责如下：
+
+| 步骤 | 文件 | 职责 | 失败处理 |
+|------|------|------|---------|
+| 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 空昵称 fallback "小叽"；获取失败 fallback "Bot" |
+| 2. check_permission | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 权限检查（黑名单/白名单/@触发/关键词） | 无权限时静默忽略 |
+| 3. wait_rate_limit | `message_context.py` | 用户级限流：阻塞等待窗口配额 | 等待直至配额释放，不拒绝消息 |
+| 4. extract_images | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 下载消息中的图片 | 下载失败跳过该图片 |
+| 5. process_images | `pipeline/steps/image_processing.py` | 并发执行 OCR + 图像描述 | 单项失败不影响另一项 |
+| 6. build_final_text | `pipeline/steps/image_processing.py` | 组装最终 LLM 输入文本（await 引用解析） | 引用解析超时跳过 |
+| 7. audit_input | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | 输入审核（百度云+本地黑名单+PII） | 审核不通过时拒绝回复 |
+| 8. route + ⚡ `is_context_safe()` | [`pipeline/steps/routing.py`](../pipeline/steps/routing.py) + [`pipeline/security.py`](../pipeline/security.py) | 自适应路由（复杂度评估+注入检测）+ **并行**多轮渐进式攻击检测 | 降级为简单模式 / 安全警告 |
+| 9. generate_reply | [`pipeline/steps/reply_generation.py`](../pipeline/steps/reply_generation.py) | 生成回复（普通/Agent 模式） | 返回错误提示 |
+| 10. audit_output | `pipeline/steps/audit.py` | 输出审核 | 替换为安全回复 |
+| 11. send_reply | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 发送回复（文本/表情交替）+ Mermaid 渲染 | 发送失败记录日志不阻塞 |
+| 12. store_memories | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后异步存储记忆（短期+长期） | 失败仅记录日志 |
+
+> **⚡ `is_context_safe()`** 由 `pipeline/runner.py` 以 `asyncio.create_task` 创建，与 `route()` 并行执行，在 `route()` 返回后 await 结果。非 `MessageContext` 的独立顺序步骤。
+
+**事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
+
+---
+
+## Mermaid 图表渲染与图片发送
 
 `utils/text/mermaid_renderer.py` 提供了 Mermaid 图表渲染能力，流程如下：
 
@@ -92,31 +119,6 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 3. 移除尾部 `=` padding
 
 如需自建渲染服务，需实现相同的解码逻辑，或自行替换 `mermaid_renderer._render_mermaid()` 函数接入其他渲染引擎（如 Puppeteer）。
-
----
-
-## 消息管线步骤速查
-
-消息处理管线共 12 步，核心编排器在 [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排，`handlers/message.py` 与 `handlers/wechat_bridge.py` 仅为薄入口），各步骤职责如下：
-
-| 步骤 | 文件 | 职责 | 失败处理 |
-|------|------|------|---------|
-| 1. initialize | `message_context.py` | 获取 Bot 昵称，启动引用/转发解析后台任务 | 空昵称 fallback "小叽"；获取失败 fallback "Bot" |
-| 2. check_permission | [`pipeline/steps/permission.py`](../pipeline/steps/permission.py) | 权限检查（黑名单/白名单/@触发/关键词） | 无权限时静默忽略 |
-| 3. wait_rate_limit | `message_context.py` | 用户级限流：阻塞等待窗口配额 | 等待直至配额释放，不拒绝消息 |
-| 4. extract_images | [`pipeline/steps/image_processing.py`](../pipeline/steps/image_processing.py) | 下载消息中的图片 | 下载失败跳过该图片 |
-| 5. process_images | `pipeline/steps/image_processing.py` | 并发执行 OCR + 图像描述 | 单项失败不影响另一项 |
-| 6. build_final_text | `pipeline/steps/image_processing.py` | 组装最终 LLM 输入文本（await 引用解析） | 引用解析超时跳过 |
-| 7. audit_input | [`pipeline/steps/audit.py`](../pipeline/steps/audit.py) | 输入审核（百度云+本地黑名单+PII） | 审核不通过时拒绝回复 |
-| 8. route + ⚡ `is_context_safe()` | [`pipeline/steps/routing.py`](../pipeline/steps/routing.py) + [`pipeline/security.py`](../pipeline/security.py) | 自适应路由（复杂度评估+注入检测）+ **并行**多轮渐进式攻击检测 | 降级为简单模式 / 安全警告 |
-| 9. generate_reply | [`pipeline/steps/reply_generation.py`](../pipeline/steps/reply_generation.py) | 生成回复（普通/Agent 模式） | 返回错误提示 |
-| 10. audit_output | `pipeline/steps/audit.py` | 输出审核 | 替换为安全回复 |
-| 11. send_reply | [`pipeline/message_sender.py`](../pipeline/message_sender.py) | 发送回复（文本/表情交替）+ Mermaid 渲染 | 发送失败记录日志不阻塞 |
-| 12. store_memories | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) | `send_reply` 后异步存储记忆（短期+长期） | 失败仅记录日志 |
-
-> **⚡ `is_context_safe()`** 由 `pipeline/runner.py` 以 `asyncio.create_task` 创建，与 `route()` 并行执行，在 `route()` 返回后 await 结果。非 `MessageContext` 的独立顺序步骤。
-
-**事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
 ---
 

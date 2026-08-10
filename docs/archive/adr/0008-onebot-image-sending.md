@@ -104,7 +104,7 @@ send_reply()
 ## Related
 
 - PR: Mermaid 图表渲染的图片未能发送至 QQ（路径传递改造）
-- [二次开发指南 → Mermaid 图表渲染扩展](../dev-guide.md#11-mermaid-图表渲染扩展)
+- [二次开发指南 → Mermaid 图表渲染与图片发送](../dev-guide.md#mermaid-图表渲染与图片发送)
 - `pipeline/message_sender.py` — `_OneBotSendStrategy`、`_ProtocolSendStrategy`、`MessageSender`
 - `utils/text/meme_utils.py` — `get_container_path()`
 - `adapters/onebot_v11/message.py` — `segment_to_onebot()`
