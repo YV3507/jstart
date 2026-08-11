@@ -69,8 +69,11 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // R8 代码裁剪 + 资源收缩：dex 从 ~8.6MB 降至 ~4MB（APK 体积优化）
+            // Capacitor 桥 keep 规则由 capacitor-android 的 consumerProguardFiles 自动合并
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }

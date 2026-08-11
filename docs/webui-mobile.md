@@ -60,6 +60,7 @@ request.ts 每次请求动态计算 baseURL：
 - **扫码配置**：桌面端登录页展示服务器地址二维码（`qrcode.react`）；App 登录页「扫码」按钮经 `getUserMedia` + `jsQR` 解码填入服务器地址（AndroidManifest 已声明 `CAMERA`，运行时权限由 Capacitor 自动申请）。
 - **首启引导**：首次配置/变更服务器地址登录成功后，Dialog 引导进入 ConnectionTest 面板做连通性校验（复用现有测试面板，不重复实现）。
 - **登录页打磨**：深色玻璃拟态卡片；输入框深色凹陷背景 + 边框提亮、密码框内右侧眼睛图标明文/密文切换、输入框与登录按钮等宽；`utils/flexible.ts` 替代 amfe-flexible（大视口固定 375 基准字号，防组件等比放大）；提交前校验服务器地址格式；网络失败与业务错误分别提示。
+- **密码管理器兼容**：QQ 号框 `type="text"` + `inputMode="numeric"` + `autoComplete="username"`（保留数字键盘且可被识别为用户名）、密码框 `autoComplete="current-password"`、服务器地址 `autoComplete="url"`；antd-mobile `Form` 渲染原生 `<form>`。WebView 中**自动填充**一般可用（Android 8+ Autofill Framework），**自动保存**提示因厂商密码保险箱而异。
 
 ### 2.5 健壮性
 
@@ -79,7 +80,7 @@ webui-mobile/
 │   ├── hooks/ types/         # 共享工具与类型
 ├── android/                  # Capacitor 生成的 Android 工程（需提交版本控制，build/ 除外）
 ├── capacitor.config.ts       # appId=com.jstart.mobile / appName=Jstart / webDir=dist
-└── vite.config.ts            # dev 代理 + pxtorem rem 适配 + 图片压缩 + gzip 预压缩 + @shared 别名
+└── vite.config.ts            # dev 代理 + pxtorem rem 适配 + 图片压缩 + @shared 别名
 ```
 
 > 注：`services/` 与 `utils/request.ts` 已迁至 `webui-shared/`（共享层），双端经 `@shared` 别名引用单一代码源。
@@ -98,19 +99,23 @@ webui-mobile/
 ### 4.2 构建命令
 
 ```bash
-npm run build                 # 前端构建（dist/，含图片压缩 + gzip 预压缩）
+npm run build                 # 前端构建（dist/，含图片压缩）
 npx cap sync android          # 同步资源到 Android 工程
 cd android
 .\gradlew.bat assembleDebug   # debug APK
+.\gradlew.bat assembleRelease # release APK（R8 代码裁剪 + 资源收缩，体积更小）
 ```
 
 > 构建优化（与桌面端一致）：`vite-plugin-image-optimizer`（PNG/JPEG/WebP 质量 80，图标/启动图
-> 总体积缩减约 2/3）+ `vite-plugin-compression`（gzip 预压缩）。APK 为纯离线资源内联，
-> 图片优化直接反映为 APK 体积下降。
+> 总体积缩减约 2/3）。APK 为纯离线资源内联，图片优化直接反映为 APK 体积下降。
 >
-> 注意：**移动端 gzip 为 `deleteOriginFile: true`（仅保留 `.gz`）**——Capacitor
-> WebViewAssetLoader 原生支持 `.gz` 自动解压；若与源文件并存，Android asset merger 会报
-> `Duplicate resources`（桌面端不受此约束，保留源文件）。
+> 注意：**移动端不启用 vite-plugin-compression**——Android 的 AAPT 打包时会故意剥掉 assets
+> 中 `.gz` 扩展名并解压还原（[Capacitor issue #5844](https://github.com/ionic-team/capacitor/issues/5844)），
+> gzip 预压缩对 APK 体积无效，APK 自身的 deflate 已对 web 资源压缩。
+>
+> APK 体积优化：`build.gradle` 的 release 构建已启用 `minifyEnabled true`（R8 代码裁剪，
+> dex 从 ~8.6MB 降至 ~0.8MB）+ `shrinkResources true`（资源收缩）；Capacitor 桥 keep 规则由
+> capacitor-android 的 consumerProguardFiles 自动合并，无需手写。
 
 ### 4.3 版本与分发
 

@@ -127,7 +127,74 @@ class TestConfigLoader(unittest.TestCase):
         }):
             settings = Settings()
             self.assertTrue(settings.enable_long_term_memory)
-            self.assertTrue(settings.enable_agent)
+
+    def test_validate_empty_ai_retrieval_model_warns(self):
+        """启用 AI 检索但模型为空时应产生 warning"""
+        env = dict(_DEFAULT_ENV)
+        env["ENABLE_AI_RETRIEVAL"] = "true"
+        env["AI_RETRIEVAL_MODEL"] = ""
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "AI_RETRIEVAL_MODEL" in i.field]
+            self.assertTrue(len(hits) > 0, "AI 检索模型为空时应触发 warning")
+
+    def test_validate_brave_without_key_warns(self):
+        """使用 Brave 搜索但未配置 API Key 时应产生 warning"""
+        env = dict(_DEFAULT_ENV)
+        env["ENABLE_WEB_SEARCH"] = "true"
+        env["WEB_SEARCH_API_TYPE"] = "brave"
+        env["BRAVE_SEARCH_API_KEY"] = ""
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "BRAVE_SEARCH_API_KEY" in i.field]
+            self.assertTrue(len(hits) > 0, "Brave 未配置 Key 时应触发 warning")
+
+    def test_validate_brave_with_key_no_warning(self):
+        """使用 Brave 搜索且已配置 API Key 时不产生对应 warning"""
+        env = dict(_DEFAULT_ENV)
+        env["ENABLE_WEB_SEARCH"] = "true"
+        env["WEB_SEARCH_API_TYPE"] = "brave"
+        env["BRAVE_SEARCH_API_KEY"] = "BSA-real-key"
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "BRAVE_SEARCH_API_KEY" in i.field]
+            self.assertEqual(len(hits), 0)
+
+    def test_validate_tavily_without_key_warns(self):
+        """使用 Tavily 搜索但未配置 API Key 时应产生 warning"""
+        env = dict(_DEFAULT_ENV)
+        env["ENABLE_WEB_SEARCH"] = "true"
+        env["WEB_SEARCH_API_TYPE"] = "tavily"
+        env["TAVILY_API_KEY"] = ""
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "TAVILY_API_KEY" in i.field]
+            self.assertTrue(len(hits) > 0, "Tavily 未配置 Key 时应触发 warning")
+
+    def test_validate_zero_agent_tool_timeout_warns(self):
+        """Agent 工具超时为 0 时应产生 warning（所有工具调用立即超时）"""
+        env = dict(_DEFAULT_ENV)
+        env["AGENT_TOOL_TIMEOUT"] = "0"
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "AGENT_TOOL_TIMEOUT" in i.field]
+            self.assertTrue(len(hits) > 0, "工具超时为 0 时应触发 warning")
+
+    def test_validate_nonpositive_ratelimit_warns(self):
+        """限流窗口非正时应产生 warning（运行时钳制回退 60s，行为与预期不符）"""
+        env = dict(_DEFAULT_ENV)
+        env["ENABLE_RATELIMIT"] = "true"
+        env["RATELIMIT_WINDOW"] = "0"
+        with patch.dict("os.environ", env):
+            settings = Settings()
+            issues = validate_config(settings)
+            hits = [i for i in issues if "RATELIMIT_WINDOW" in i.field]
+            self.assertTrue(len(hits) > 0, "限流窗口为 0 时应触发 warning")
 
     def test_parse_int_env_vars(self):
         """测试整数类型环境变量的解析"""

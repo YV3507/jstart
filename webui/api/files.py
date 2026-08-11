@@ -58,6 +58,38 @@ _HIDDEN_DIRS = {
     "webui-mobile/dist",
 }
 
+# ── 在线编辑白名单与限制 ─────────────────────────────────────────
+# 仅这些扩展名可在线编辑；.env 无后缀需单独命中（Path(".env").suffix == ""）
+# 刻意排除运行产物：.log（进程实时追加，编辑会篡改运行记录/被覆盖）与
+# .jsonl（raw_logs 机器生成数据，手改会造成与派生索引不一致，应走数据管理 API）
+_EDITABLE_EXTENSIONS = {
+    ".json", ".yaml", ".yml", ".txt", ".md", ".ini", ".conf",
+    ".py", ".toml", ".csv", ".xml", ".html", ".css",
+    ".js", ".ts", ".tsx", ".sql", ".sh", ".bat",
+}
+_MAX_EDIT_SIZE = 256 * 1024
+# 通用写端点禁止直接改 settings.json：会绕过 WRITABLE_FIELDS 白名单与
+# 类型校验/热重载回滚语义，配置修改应走设置页（PUT /config）或导入
+_SETTINGS_REL_PATH = "config/settings.json"
+
+
+def _is_editable(target: Path) -> bool:
+    """是否在白名单文本类型内（.env 等无后缀文件特殊处理）。"""
+    return target.name == ".env" or target.suffix.lower() in _EDITABLE_EXTENSIONS
+
+
+def _decode_text(data: bytes) -> tuple[str, str] | None:
+    """UTF-8 → GBK 顺序嗅探文本编码，返回 (text, encoding)；均失败视为非文本。
+
+    中文 Windows 下配置文件常见 GBK 编码，写回需用同一编码防乱码。
+    """
+    for enc in ("utf-8", "gbk"):
+        try:
+            return data.decode(enc), enc
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return None
+
 
 def _safe_path(path: str) -> Path:
     """将相对路径解析为项目根内绝对路径，越界即拒绝。
@@ -149,6 +181,85 @@ async def upload_file(
     dest.write_bytes(content)
     logger.info(f"WebUI 文件管理上传: {dest} ({len(content)} bytes)")
     return {"message": "Uploaded", "path": dest.relative_to(PROJECT_ROOT).as_posix()}
+
+
+# ── 在线编辑：读取 / 写入（白名单文本） ───────────────────────────
+
+async def _read_editable(target: Path) -> dict[str, Any]:
+    """校验并读取白名单内小文本文件（纯逻辑，供端点与测试直接调用）。"""
+    if not target.is_file():
+        raise HTTPException(status_code=400, detail="Path is not a file")
+    if not _is_editable(target):
+        raise HTTPException(status_code=400, detail="文件类型不支持在线编辑")
+    size = target.stat().st_size
+    if size > _MAX_EDIT_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件过大（{size // 1024}KB > {_MAX_EDIT_SIZE // 1024}KB），不支持在线编辑",
+        )
+    data = target.read_bytes()
+    decoded = _decode_text(data)
+    if decoded is None:
+        raise HTTPException(status_code=400, detail="文件不是可解码的文本（疑似二进制）")
+    text, encoding = decoded
+    return {
+        "path": target.relative_to(PROJECT_ROOT).as_posix(),
+        "name": target.name,
+        "content": text,
+        "encoding": encoding,
+        "size": size,
+    }
+
+
+async def _write_editable(target: Path, content: str, encoding: str) -> str:
+    """校验、备份并写回白名单内小文本文件（纯逻辑，供端点与测试直接调用）。"""
+    if encoding not in ("utf-8", "gbk"):
+        raise HTTPException(status_code=400, detail="仅支持 utf-8 / gbk 编码")
+    if not target.is_file():
+        raise HTTPException(status_code=400, detail="Path is not a file")
+    if not _is_editable(target):
+        raise HTTPException(status_code=400, detail="文件类型不支持在线编辑")
+    if target.stat().st_size > _MAX_EDIT_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文件过大（>{_MAX_EDIT_SIZE // 1024}KB），不支持在线编辑",
+        )
+    rel = target.relative_to(PROJECT_ROOT).as_posix()
+    if rel == _SETTINGS_REL_PATH:
+        raise HTTPException(
+            status_code=400,
+            detail="settings.json 请通过配置设置页（修改单字段）或导入功能修改，禁止文件级直写",
+        )
+    try:
+        encoded = content.encode(encoding)
+    except UnicodeEncodeError:
+        raise HTTPException(status_code=400, detail="内容包含所选编码无法表示的字符，请检查编码") from None
+    # 保存前备份原文件（.bak 覆盖式），防误改不可恢复
+    try:
+        target.with_suffix(target.suffix + ".bak").write_bytes(target.read_bytes())
+    except OSError:
+        pass
+    target.write_bytes(encoded)
+    logger.info(f"WebUI 文件管理在线编辑保存: {target} ({len(encoded)} bytes, {encoding})")
+    return rel
+
+
+@router.get("/read")
+async def read_file(path: str, _=Depends(verify_admin)):
+    """读取白名单内的小文本文件供在线编辑，返回内容与嗅探出的编码。"""
+    return await _read_editable(_safe_path(path))
+
+
+@router.put("/write")
+async def write_file(payload: dict[str, Any] = Body(...), _=Depends(verify_admin)):
+    """写回白名单内的小文本文件：保存前自动备份 .bak，拒绝修改 settings.json。"""
+    path = payload.get("path", "")
+    content = payload.get("content")
+    encoding = payload.get("encoding") or "utf-8"
+    if not isinstance(content, str):
+        raise HTTPException(status_code=400, detail="content 必须为字符串")
+    rel = await _write_editable(_safe_path(path), content, encoding)
+    return {"message": "已保存", "path": rel}
 
 
 # ── 配置备份：导出 / 导入 ─────────────────────────────────────────

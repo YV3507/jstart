@@ -285,7 +285,7 @@ sequenceDiagram
 
 配置加载优先级：系统环境变量 > `.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值（注入 .env / JSON 时均不覆盖已有的系统环境变量）。场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`、`performance`、`debug`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。详见源码。
 
-**配置校验**（`validate_config`）采用数据驱动注册表 `_VALIDATION_RULES`（[`config/config_loader.py`](../config/config_loader.py)）：14 条规则由 `_ValidationRule` dataclass 描述（level / condition / message），`_evaluate_rule()` 统一评估；新增配置的校验只需追加一条规则，与元类自动映射的"字段自动"对称。
+**配置校验**（`validate_config`）采用数据驱动注册表 `_VALIDATION_RULES`（[`config/config_loader.py`](../config/config_loader.py)）：18 条规则由 `_ValidationRule` dataclass 描述（level / condition / message），`_evaluate_rule()` 统一评估；新增配置的校验只需追加一条规则，与元类自动映射的"字段自动"对称。
 
 #### ConfigView 依赖注入（核心架构）
 
@@ -503,7 +503,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 ## 三、前端架构
 
-前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。另有移动端应用 [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，最终形态为 Android APK，非网站），页面集合与桌面端基本一致（文件管理页 `/files` 暂仅桌面端），服务器地址由用户运行时配置，详见 [webui-mobile.md](webui-mobile.md)。
+前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。另有移动端应用 [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，最终形态为 Android APK，非网站），页面集合与桌面端基本一致（文件管理页 `/files` 暂仅桌面端，桌面端已支持白名单文本在线编辑），服务器地址由用户运行时配置，详见 [webui-mobile.md](webui-mobile.md)。
 
 ---
 

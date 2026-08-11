@@ -100,7 +100,6 @@ const Login: React.FC = () => {
         <Form
           name="login"
           onFinish={onFinish}
-          autoComplete="off"
           size="large"
         >
           <Form.Item
@@ -108,6 +107,7 @@ const Login: React.FC = () => {
             rules={[{ required: true, message: '请输入管理员QQ号' }]}
           >
             <Input
+              autoComplete="username"
               prefix={<UserOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />}
               placeholder="管理员QQ号"
               style={{

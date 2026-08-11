@@ -14,9 +14,11 @@ export default defineConfig({
       jpeg: { quality: 80 },
       webp: { quality: 80 },
     }),
-    // 预压缩产物（gzip），配合 Nginx static_gzip 直接下发 .gz
+    // 预压缩产物（brotli），配合 Nginx brotli_static 直接下发 .br（比 gzip 再小约 15-20%）。
+    // 部署时仅需上传源文件（index.html + assets/*.js/css + 图片），.br 为可选冗余：
+    // 托管组件开动态 gzip/brotli 或静态预压缩才用得上，否则不上传。
     viteCompression({
-      algorithm: 'gzip',
+      algorithm: 'brotliCompress',
       threshold: 10240,
       deleteOriginFile: false,
     }),

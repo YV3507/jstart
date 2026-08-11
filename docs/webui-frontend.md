@@ -25,7 +25,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 | `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
 | `/settings` | 系统配置 | 后端驱动渲染的配置管理 |
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
-| `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 |
+| `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 + 白名单文本在线编辑（CodeMirror，懒加载） |
 
 ## 核心架构
 
@@ -114,13 +114,26 @@ mobile 26→11 文件引用共享层）。
   ReadableStream 解析 SSE 帧（EventSource 无法携带 JWT Authorization 头）。
 - 终端视图下暂停 useStatus 轮询（`useStatus` 新增 `enabled` 选项）。
 
+### 文件在线编辑（Files 页 EditorModal）
+
+- 后端 `GET /api/files/read` + `PUT /api/files/write`（verify_admin 保护）：仅白名单文本扩展名、
+  ≤256KB、UTF-8/GBK 编码嗅探（写回用同一编码防乱码）、保存前自动生成 `.bak` 备份、
+  settings.json 拒绝文件级直写（改配置走设置页或导入）。
+- **刻意不可编辑**：`.log`（进程实时追加的运行日志，编辑会篡改运行记录且易被覆盖，查看走日志页/
+  下载/删除）；`.jsonl`（`data/raw_logs` 机器生成数据，手改会造成与派生索引不一致，修正走数据管理 API）。
+- 前端 `pages/Files/EditorModal.tsx`：`React.lazy` 懒加载 CodeMirror + 动态 `import` 语言包
+  （json/markdown/yaml/python），仅打开编辑器才加载，不进主 bundle（服务器内存受限，主包不增重）；
+  按钮显隐用与后端一致的前端白名单（`isEditable`），最终校验仍在后端。
+
 ### 构建优化
 
-`vite.config.ts` 双端一致：
+`vite.config.ts` 桌面端（移动端不启用压缩，见 docs/webui-mobile.md）：
 - `vite-plugin-image-optimizer`：PNG/JPEG/WebP 质量 80（依赖 `svgo` + `sharp`），
   图片总体积缩减约 2/3（mobile 69% / frontend 64%）。
-- `vite-plugin-compression`（gzip，threshold 10KB）：产物 `.gz` 预压缩落盘 `dist/assets/`，
-  配合 Nginx `static_gzip` 直接下发。
+- `vite-plugin-compression`（brotli，threshold 10KB）：产物 `.br` 预压缩落盘 `dist/assets/`
+  （比 gzip 再小约 15%），配合 Nginx `brotli_static` 直接下发。
+  **部署提示**：`.br` 为可选冗余——仅需上传 `index.html + assets/*.js/css + 图片`（约 2.6MB），
+  托管组件开动态压缩或 `brotli_static` 时才需要 `.br`。
 
 ### 后端 API 路由一览
 
@@ -132,7 +145,7 @@ mobile 26→11 文件引用共享层）。
 | [`webui/api/config.py`](../webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
 | [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
 | [`webui/api/meme.py`](../webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
-| [`webui/api/files.py`](../webui/api/files.py) | `/api/files/` | 目录浏览（list）/ 下载 / 删除 / 上传（严格路径校验防目录穿越）；`GET /config/export` + `POST /config/import`（配置备份，白名单校验 + 热重载回滚） |
+| [`webui/api/files.py`](../webui/api/files.py) | `/api/files/` | 目录浏览（list）/ 下载 / 删除 / 上传（严格路径校验防目录穿越）；`GET /read` + `PUT /write`（在线编辑：扩展名白名单 + ≤256KB + UTF-8/GBK 嗅探 + 保存前 `.bak` 备份 + settings.json 拒绝直写）；`GET /config/export` + `POST /config/import`（配置备份，白名单校验 + 热重载回滚） |
 | [`webui/api/memory.py`](../webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
 | [`webui/api/expression.py`](../webui/api/expression.py) | `/api/expression/` | emoji / face / mface 三层映射 CRUD |
 | [`webui/api/wechat.py`](../webui/api/wechat.py) | `/api/wechat/` | 状态查询、断开、重连、重新登录、二维码 |
@@ -168,7 +181,7 @@ webui-frontend/src/
     │   └── panels/       # WebSocketTestPanel（浏览器直连 WS 调试）
     ├── Dashboard/        # 仪表盘
     ├── ExpressionManage/ # 表情映射管理
-    ├── Files/            # 文件管理 / 配置备份（配置导出/导入 + 目录浏览）
+    ├── Files/            # 文件管理 / 配置备份（配置导出/导入 + 目录浏览 + 在线编辑 EditorModal）
     ├── Login/            # 登录
     ├── Logs/             # 实时日志（表格 / xterm 终端双视图）
     ├── MemeManage/       # 表情包管理

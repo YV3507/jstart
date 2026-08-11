@@ -134,7 +134,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `WebSearchTool` | [`core/tools/web_search.py`](../core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
 | `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》Wiki 查询（持久缓存 >> RAG 知识库 >> MediaWiki API 兜底） |
 | `OniRagSearchTool` | [`core/tools/oni_rag.py`](../core/tools/oni_rag.py) | 《缺氧》本地 RAG 知识库关键词匹配检索 |
-| `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403） |
+| `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403；多语言路径变体 `/zh/wiki/标题` 自动映射到 `/zh/api.php`；API 被 Cloudflare 交互式挑战硬拦时短路常规链路并提示改用 oni_wiki；连接不可达时跳过剩余 TLS 指纹快速降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
 | `GetGroupMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取指定群聊的最近消息记录 |
 | `GetFriendMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取与指定好友的最近私聊记录 |

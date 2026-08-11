@@ -160,6 +160,27 @@ def _get_curl_proxy() -> str | None:
     return os.environ.get("FETCH_URL_PROXY") or None
 
 
+def _is_unreachable_error(e: Exception) -> bool:
+    """curl_cffi 连接不可达类错误（超时/无法连接/无法解析主机）。
+
+    此类错误与 TLS 指纹无关，继续尝试其余 impersonate 指纹或 HTTP/1.1
+    兜底只会重复等待（每指纹一个超时周期），直接跳过即可快速降级。
+    """
+    try:
+        from curl_cffi.requests.exceptions import (
+            ConnectionError,
+            DNSError,
+            Timeout,
+        )
+
+        if isinstance(e, (ConnectionError, DNSError, Timeout)):
+            return True
+    except ImportError:
+        pass
+    msg = str(e)
+    return any(k in msg for k in ("Connection timed out", "(28)", "(7)", "(6)"))
+
+
 class FetchUrlTool(BaseTool):
     """获取指定 URL 的内容并提取可读文本"""
 
@@ -315,12 +336,44 @@ class FetchUrlTool(BaseTool):
             segments = [s for s in unquote(parsed.path).rstrip("/").split("/") if s]
             if not segments:
                 return None
-            page_title = segments[-1]
+            # 文章路径形如 <语言前缀>/wiki/<标题>（wiki.gg 多语言站为路径式变体，
+            # 中文版 API 端点在 /zh/api.php，见 interwiki 映射）。识别 wiki 段：
+            #   /zh/wiki/温度  → page_title="温度", site_url 带前缀 /zh
+            #   /wiki/温度     → page_title="温度", site_url 为站点根
+            # 无 wiki 段时回退取末段（兼容 /index.php/温度 等路径）。
+            wiki_idx = next((i for i, s in enumerate(segments) if s == "wiki"), None)
+            if wiki_idx is not None and wiki_idx + 1 < len(segments):
+                page_title = "/".join(segments[wiki_idx + 1:])
+                prefix = segments[:wiki_idx]
+            elif wiki_idx is None:
+                page_title = segments[-1]
+                prefix = []
+            else:
+                # 形如 /wiki/ 或 /zh/wiki/ 结尾（无页面标题）
+                return None
             site_url = f"{parsed.scheme}://{parsed.netloc}"
+            if prefix:
+                site_url += "/" + "/".join(prefix)
             text = await parse_bwiki_page_by_api(
                 page_title, site_url, max_length=max_chars,
             )
             if not text.startswith("【"):  # 成功结果固定以 【标题】 开头
+                # Cloudflare 交互式挑战（"Just a moment" / __cf_chl_）需执行 JS，
+                # 任何 HTTP 客户端都无法绕过；且同域名页面通道与 API 共享同一
+                # CF 策略，常规链路（curl_cffi / cloudscraper / httpx）注定失败。
+                # 直接短路并返回错误，避免浪费数秒降级链与日志噪音。
+                if ("Just a moment" in text or "__cf_chl" in text
+                        or "challenges.cloudflare.com" in text):
+                    logger.warning(
+                        f"[FetchUrlTool] MediaWiki API 被 Cloudflare 拦截"
+                        f"（{page_title}），常规链路同策略也会被拦，短路跳过: {url}"
+                    )
+                    return (
+                        f"错误：无法访问 {url}——该站点启用了 Cloudflare "
+                        "交互式 JS 挑战，无法自动绕过。\n"
+                        "《缺氧》Wiki 内容请改用 oni_wiki 或 oni_rag_search "
+                        "工具（bwiki / wiki.gg 中文版为内容一致的镜像）。"
+                    )
                 logger.warning(
                     f"[FetchUrlTool] MediaWiki API 未获取到内容（{page_title}），"
                     f"回退常规链路: {url}"
@@ -445,6 +498,12 @@ class FetchUrlTool(BaseTool):
                     f"[FetchUrlTool] curl_cffi impersonate={imp} "
                     f"请求异常: {e}"
                 )
+                if _is_unreachable_error(e):
+                    # 连接不可达与 TLS 指纹无关，跳过其余指纹与 HTTP/1.1 兜底
+                    logger.warning(
+                        f"[FetchUrlTool] 目标不可达（{e}），跳过剩余指纹: {url}"
+                    )
+                    return None
 
         # ── HTTP/1.1 兜底（绕过 HTTP/2 指纹检测） ────────────
         try:
@@ -476,6 +535,11 @@ class FetchUrlTool(BaseTool):
             logger.warning(
                 f"[FetchUrlTool] curl_cffi HTTP/1.1 请求异常: {e}"
             )
+            if _is_unreachable_error(e):
+                logger.warning(
+                    f"[FetchUrlTool] 目标不可达（{e}），跳过 HTTP/1.1 兜底: {url}"
+                )
+                return None
 
         # 所有路径失败，返回 None 触发降级
         return None

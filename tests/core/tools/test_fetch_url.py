@@ -134,6 +134,28 @@ class TestFetchUrlToolCurl(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fallback ok", result)
         mock_httpx.assert_awaited_once()
 
+    @patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
+    @patch("core.tools.fetch_url.CurlSession")
+    @patch("core.tools.fetch_url.FetchUrlTool._fetch_via_httpx")
+    async def test_curl_unreachable_skips_remaining_impersonates(self, mock_httpx, MockSession):
+        """连接超时（不可达）时跳过剩余指纹，只试一次即降级，避免逐指纹空等超时周期"""
+        mock_ctx = MagicMock()
+        mock_ctx.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        mock_ctx.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.__aenter__ = AsyncMock(return_value=MockSession.return_value)
+        MockSession.return_value.__aexit__ = AsyncMock(return_value=None)
+        MockSession.return_value.get = AsyncMock(
+            side_effect=Exception("curl: (28) Connection timed out after 10001 milliseconds")
+        )
+
+        mock_httpx.return_value = b"<html>unreachable fallback</html>"
+
+        result = await self.tool.execute(url="http://example.com")
+        self.assertIn("unreachable fallback", result)
+        # 只尝试了第一个指纹（不可达与指纹无关），未试其余 impersonate 与 HTTP/1.1
+        self.assertEqual(MockSession.return_value.get.await_count, 1)
+        mock_httpx.assert_awaited_once()
+
 
 # ═══════════════════════════════════════════════════════════
 # httpx 降级路径（curl_cffi 不可用或失败）
@@ -493,8 +515,49 @@ class TestFetchUrlToolMediaWiki(unittest.IsolatedAsyncioTestCase):
             "https://oxygennotincluded.wiki.gg/zh/wiki/%E9%97%B4%E6%AD%87%E6%B3%89"
         )
         mock_parse.assert_awaited_once()
+        # 语言路径变体：site_url 必须带上 /zh 前缀（中文版 API 在 /zh/api.php）
+        mock_parse.assert_awaited_once_with(
+            "间歇泉", "https://oxygennotincluded.wiki.gg/zh", max_length=5000
+        )
         self.assertIn("mediawiki_api", result)
         self.assertIn("间歇泉", result)
+
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
+    async def test_mediawiki_english_url_no_lang_prefix(self, mock_parse, mock_ssrf):
+        """无语言前缀的 /wiki/ 路径 → site_url 为站点根"""
+        mock_parse.return_value = "【Temperature】\ncontent"
+        await self.tool.execute(
+            "https://oxygennotincluded.wiki.gg/wiki/Temperature"
+        )
+        mock_parse.assert_awaited_once_with(
+            "Temperature", "https://oxygennotincluded.wiki.gg", max_length=5000
+        )
+
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
+    async def test_mediawiki_subpage_title_keeps_slashes(self, mock_parse, mock_ssrf):
+        """子页面路径保留斜杠：/zh/wiki/A/B → page_title='A/B'"""
+        mock_parse.return_value = "【A/B】\ncontent"
+        await self.tool.execute(
+            "https://oxygennotincluded.wiki.gg/zh/wiki/A/B"
+        )
+        mock_parse.assert_awaited_once_with(
+            "A/B", "https://oxygennotincluded.wiki.gg/zh", max_length=5000
+        )
+
+    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
+    async def test_mediawiki_cf_challenge_short_circuits(self, mock_parse, mock_ssrf):
+        """MediaWiki API 被 Cloudflare 交互式挑战拦截时，短路常规链路直接返回错误"""
+        mock_parse.return_value = (
+            "Wiki API 查询失败: API 请求失败: HTTP 403: "
+            "<!DOCTYPE html><html><title>Just a moment...</title>"
+        )
+        result = await self.tool.execute(
+            "https://oni.huijiwiki.com/wiki/%E8%BE%90%E5%B0%84"
+        )
+        self.assertIn("Cloudflare", result)
+        self.assertIn("oni_wiki", result)
+        # 未进入 curl / httpx 常规链路
+        self.assertNotIn("方式:", result)
 
     @patch("core.tools.fetch_url.HAS_CURL_CFFI", False)
     @patch("core.tools.fetch_url.HAS_CLOUDSCRAPER", False)
@@ -529,6 +592,13 @@ class TestFetchUrlToolMediaWiki(unittest.IsolatedAsyncioTestCase):
         """URL 无页面标题时返回 None"""
         result = await self.tool._fetch_via_mediawiki_api(
             "https://oxygennotincluded.wiki.gg/", 5000,
+        )
+        self.assertIsNone(result)
+
+    async def test_mediawiki_lang_prefix_without_title_returns_none(self, mock_ssrf):
+        """/zh/wiki/ 结尾（无标题）返回 None，而非把 wiki 当标题"""
+        result = await self.tool._fetch_via_mediawiki_api(
+            "https://oxygennotincluded.wiki.gg/zh/wiki/", 5000,
         )
         self.assertIsNone(result)
 

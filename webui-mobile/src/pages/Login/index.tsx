@@ -185,6 +185,8 @@ const Login: React.FC = () => {
             style={{ marginBottom: 12 }}
           >
             <Input
+              name="server_url"
+              autoComplete="url"
               placeholder="Jstart 服务器地址"
               clearable
               style={{
@@ -205,7 +207,10 @@ const Login: React.FC = () => {
             style={{ marginBottom: 12 }}
           >
             <Input
-              type="number"
+              name="user_id"
+              autoComplete="username"
+              type="text"
+              inputMode="numeric"
               placeholder="管理员QQ号"
               clearable
               style={{
@@ -223,6 +228,8 @@ const Login: React.FC = () => {
           <Form.Item name="password" style={{ marginBottom: 20 }}>
             <div style={{ position: 'relative' }}>
               <Input
+                name="password"
+                autoComplete="current-password"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="密码（可选）"
                 style={{

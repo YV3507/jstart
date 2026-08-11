@@ -5,6 +5,9 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
+# 应用入口（Manifest 引用的启动 Activity，显式保留以防 R8 误删）
+-keep class com.jstart.mobile.MainActivity { *; }
+
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface
 # class:

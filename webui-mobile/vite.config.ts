@@ -2,7 +2,6 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import postcssPxtorem from 'postcss-pxtorem'
 import { ViteImageOptimizer } from 'vite-plugin-image-optimizer'
-import viteCompression from 'vite-plugin-compression'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
@@ -32,13 +31,9 @@ export default defineConfig({
       jpeg: { quality: 80 },
       webp: { quality: 80 },
     }),
-    // 预压缩产物（gzip）。移动端删除原文件生成纯 .gz：Capacitor WebViewAssetLoader
-    // 原生支持 .gz 自动解压；若与源文件并存，Android asset merger 会报 Duplicate resources
-    viteCompression({
-      algorithm: 'gzip',
-      threshold: 10240,
-      deleteOriginFile: true,
-    }),
+    // 注：不启用 vite-plugin-compression——AAPT 打包时会把 assets 中的 .gz
+    // 剥掉扩展名并解压还原（Capacitor issue #5844），gzip 预压缩对 APK 体积无效；
+    // APK 自身的 deflate 已对 web 资源二次压缩。桌面端 .br 方案同样不适用移动端。
   ],
   resolve: {
     alias: {

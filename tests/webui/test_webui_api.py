@@ -1226,6 +1226,150 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         from webui.api.files import router
         self.assertTrue(hasattr(router, "routes"))
 
+    # ── 在线编辑：白名单 / 编码嗅探 ──────────────────────────────
+
+    def test_decode_text_utf8(self):
+        from webui.api.files import _decode_text
+        result = _decode_text("你好 Jstart".encode("utf-8"))
+        assert result is not None, "应能解码 UTF-8"
+        text, enc = result
+        self.assertEqual(text, "你好 Jstart")
+        self.assertEqual(enc, "utf-8")
+
+    def test_decode_text_gbk(self):
+        from webui.api.files import _decode_text
+        result = _decode_text("中文配置".encode("gbk"))
+        assert result is not None, "应能解码 GBK"
+        text, enc = result
+        self.assertEqual(text, "中文配置")
+        self.assertEqual(enc, "gbk")
+
+    def test_decode_text_binary_returns_none(self):
+        from webui.api.files import _decode_text
+        self.assertIsNone(_decode_text(b"\x00\xff\x01\xfe"))
+
+    def test_is_editable_whitelist(self):
+        from pathlib import Path
+        from webui.api.files import _is_editable
+        self.assertTrue(_is_editable(Path("a.json")))
+        self.assertTrue(_is_editable(Path("config.py")))
+        self.assertTrue(_is_editable(Path(".env")))  # 无后缀特殊命中
+        self.assertFalse(_is_editable(Path("a.exe")))
+        self.assertFalse(_is_editable(Path("a.png")))
+        # 运行产物刻意不可编辑：.log（运行日志）/ .jsonl（raw_logs 机器数据）
+        self.assertFalse(_is_editable(Path("console.log")))
+        self.assertFalse(_is_editable(Path("console.error.log")))
+        self.assertFalse(_is_editable(Path("2026-W22.jsonl")))
+
+    def test_read_file_ok(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _read_editable, _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "a.json"
+            f.write_text('{"k": 1}', encoding="utf-8")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                result = asyncio.run(_read_editable(_safe_path("a.json")))
+        self.assertEqual(result["content"], '{"k": 1}')
+        self.assertEqual(result["encoding"], "utf-8")
+
+    def test_read_file_gbk_content(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _read_editable, _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "note.txt"
+            f.write_bytes("中文备注".encode("gbk"))
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                result = asyncio.run(_read_editable(_safe_path("note.txt")))
+        self.assertEqual(result["content"], "中文备注")
+        self.assertEqual(result["encoding"], "gbk")
+
+    def test_read_file_binary_rejected(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _read_editable, _safe_path
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "data.txt"
+            f.write_bytes(b"\x00\xff\x01")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                with self.assertRaises(self.fastapi_exc) as ctx:
+                    asyncio.run(_read_editable(_safe_path("data.txt")))
+                self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_write_file_saves_with_backup(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _safe_path, _write_editable
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "a.txt"
+            f.write_text("old", encoding="utf-8")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                rel = asyncio.run(_write_editable(_safe_path("a.txt"), "new content", "utf-8"))
+            self.assertEqual(f.read_text(encoding="utf-8"), "new content")
+            self.assertEqual((root / "a.txt.bak").read_text(encoding="utf-8"), "old")
+        self.assertEqual(rel, "a.txt")
+
+    def test_write_file_settings_json_rejected(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _safe_path, _write_editable
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cfg_dir = root / "config"
+            cfg_dir.mkdir()
+            f = cfg_dir / "settings.json"
+            f.write_text("{}", encoding="utf-8")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                with self.assertRaises(self.fastapi_exc) as ctx:
+                    asyncio.run(_write_editable(_safe_path("config/settings.json"), "{}", "utf-8"))
+                self.assertEqual(ctx.exception.status_code, 400)
+            self.assertEqual(f.read_text(encoding="utf-8"), "{}")  # 未被改写
+
+    def test_write_file_bad_encoding_rejected(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _safe_path, _write_editable
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "a.txt"
+            f.write_text("x", encoding="utf-8")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                with self.assertRaises(self.fastapi_exc) as ctx:
+                    asyncio.run(_write_editable(_safe_path("a.txt"), "x", "utf-7"))
+                self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_write_file_not_editable_rejected(self):
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from webui.api.files import _safe_path, _write_editable
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            f = root / "a.exe"
+            f.write_bytes(b"MZ")
+            with patch("webui.api.files.PROJECT_ROOT", root):
+                with self.assertRaises(self.fastapi_exc) as ctx:
+                    asyncio.run(_write_editable(_safe_path("a.exe"), "x", "utf-8"))
+                self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

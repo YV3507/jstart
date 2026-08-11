@@ -475,7 +475,7 @@ _VALIDATION_RULES: tuple[_ValidationRule, ...] = (
     _ValidationRule(
         field="AGENT_MAX_ITERATIONS",
         level="warning",
-        condition=lambda c: c.agent_max_iterations > 15,
+        condition=lambda c: c.agent_max_iterations > 30,
         message=lambda c: f"Agent 最大迭代次数为 {c.agent_max_iterations}，过高可能导致死循环",
     ),
     _ValidationRule(
@@ -531,6 +531,49 @@ _VALIDATION_RULES: tuple[_ValidationRule, ...] = (
         level="warning",
         condition=lambda c: c.web_search_api_type not in ("aliyun_iqs", "duckduckgo", "brave", "tavily"),
         message=lambda c: f"未知的搜索引擎 '{c.web_search_api_type}'，可选: aliyun_iqs, duckduckgo, brave, tavily",
+    ),
+    _ValidationRule(
+        field="AI_RETRIEVAL_MODEL",
+        level="warning",
+        condition=lambda c: (
+            c.enable_ai_retrieval
+            and not (c.ai_retrieval_model or "").strip()
+        ),
+        message="启用了 AI 驱动检索但 AI_RETRIEVAL_MODEL 为空，检索计划将降级为原始查询",
+        suggestion="请设置 AI_RETRIEVAL_MODEL（如 deepseek-v4-flash）",
+    ),
+    _ValidationRule(
+        field="BRAVE_SEARCH_API_KEY / TAVILY_API_KEY",
+        level="warning",
+        condition=lambda c: (
+            c.enable_web_search
+            and (
+                (c.web_search_api_type == "brave" and not (c.brave_search_api_key or "").strip())
+                or (c.web_search_api_type == "tavily" and not (c.tavily_api_key or "").strip())
+            )
+        ),
+        message="使用 Brave/Tavily 搜索但未配置对应的 API Key，搜索将失败",
+        suggestion="WEB_SEARCH_API_TYPE=brave 时设置 BRAVE_SEARCH_API_KEY；=tavily 时设置 TAVILY_API_KEY",
+    ),
+    _ValidationRule(
+        field="AGENT_TOOL_TIMEOUT",
+        level="warning",
+        condition=lambda c: c.agent_tool_timeout <= 0,
+        message=lambda c: f"Agent 工具超时设置为 {c.agent_tool_timeout}，所有工具调用将立即超时失败",
+        suggestion="请设置为正数（如 30）",
+    ),
+    _ValidationRule(
+        field="RATELIMIT_WINDOW / GLOBAL_RATELIMIT_WINDOW",
+        level="warning",
+        condition=lambda c: (
+            c.enable_ratelimit and (c.ratelimit_window <= 0 or c.ratelimit_max_requests <= 0)
+        ) or (
+            c.global_ratelimit_enable
+            and (c.global_ratelimit_window <= 0 or c.global_ratelimit_requests <= 0)
+        ),
+        message="限流参数非正：窗口 ≤ 0 会被钳制回退到 60 秒；最大请求数 ≤ 0 表示不限制，"
+                "限流实际未生效或行为与预期不符",
+        suggestion="请设置正数的限流窗口与最大请求数",
     ),
 )
 

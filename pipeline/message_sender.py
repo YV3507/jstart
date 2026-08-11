@@ -146,7 +146,7 @@ class _BaseSendStrategy(ABC):
 
         模板方法：
           1. 合并连续文本段
-          2. 遍历段，段间随机休眠 0.5~3s
+          2. 遍历段，段间随机休眠 0.3~1.5s（模拟真人打字停顿，依据成人平均打字速度 40~55 WPM）
           3. 委托 _do_send_segment 发送每个段
 
         Returns:
@@ -159,7 +159,7 @@ class _BaseSendStrategy(ABC):
         all_ok = True
         for idx, seg in enumerate(merged):
             if idx > 0:
-                await asyncio.sleep(random.uniform(0.5, 3.0))
+                await asyncio.sleep(random.uniform(0.3, 1.5))
             is_first = (idx == 0 and is_parallel)
             try:
                 ok = await self._do_send_segment(seg, is_first, send_func)

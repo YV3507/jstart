@@ -20,6 +20,7 @@ import {
 import {
   DownloadOutlined,
   DeleteOutlined,
+  EditOutlined,
   FolderOutlined,
   FileOutlined,
   UploadOutlined,
@@ -28,6 +29,7 @@ import {
   CloudUploadOutlined,
 } from '@ant-design/icons';
 import request from '@shared/utils/request';
+import EditorModal, { type EditableEntry } from './EditorModal';
 
 const { Text, Paragraph } = Typography;
 
@@ -37,6 +39,23 @@ interface FileEntry {
   is_dir: boolean;
   size: number;
   mtime: string;
+}
+
+// 与后端 files.py _EDITABLE_EXTENSIONS 保持一致的前端白名单（仅控制按钮显隐，
+// 最终校验仍在后端，防止通过修改前端绕过限制）。
+// 注意：.log 与 .jsonl 刻意不在其中（运行日志 / raw_logs 机器数据，禁止在线编辑）
+const EDITABLE_EXTS = new Set([
+  '.json', '.yaml', '.yml', '.txt', '.md', '.ini', '.conf',
+  '.py', '.toml', '.csv', '.xml', '.html', '.css',
+  '.js', '.ts', '.tsx', '.sql', '.sh', '.bat',
+]);
+const MAX_EDIT_SIZE = 256 * 1024;
+
+function isEditable(entry: FileEntry): boolean {
+  if (entry.is_dir || entry.size > MAX_EDIT_SIZE) return false;
+  const name = entry.name.toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return name === '.env' || (dot >= 0 && EDITABLE_EXTS.has(name.slice(dot)));
 }
 
 function formatSize(size: number): string {
@@ -62,6 +81,7 @@ const Files: React.FC = () => {
   const [items, setItems] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<EditableEntry | null>(null);
 
   const load = useCallback(
     async (path: string) => {
@@ -208,9 +228,21 @@ const Files: React.FC = () => {
     {
       title: '操作',
       key: 'action',
-      width: 160,
+      width: 200,
       render: (_: string, record: FileEntry) => (
         <Space>
+          {!record.is_dir && isEditable(record) && (
+            <Button
+              type="link"
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() =>
+                setEditingEntry({ name: record.name, path: record.path })
+              }
+            >
+              编辑
+            </Button>
+          )}
           {!record.is_dir && (
             <Button
               type="link"
@@ -293,6 +325,12 @@ const Files: React.FC = () => {
           locale={{ emptyText: <Text type="secondary">空目录</Text> }}
         />
       </Card>
+
+      <EditorModal
+        entry={editingEntry}
+        onClose={() => setEditingEntry(null)}
+        onSaved={() => load(currentPath)}
+      />
     </div>
   );
 };
