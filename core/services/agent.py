@@ -55,7 +55,7 @@ from core.tools import (
 )
 from core.tools.adjust_effort import AdjustEffortTool
 from core.tools.skill_execution import SkillExecutionTool
-from pipeline.steps.effort_utils import get_effort_config
+from utils.effort_utils import get_effort_config
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
 from utils.infra.token_counter import estimate_messages_tokens
@@ -136,6 +136,16 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         ]
 
     async def execute_tool(self, tool_name: str, arguments: dict, conversation_id: str) -> str:
+        """执行单个工具调用并返回结果文本。
+
+        Args:
+            tool_name: 工具名称（来自 LLM 的 tool_call.function.name）
+            arguments: 工具参数字典
+            conversation_id: 当前会话 ID（工具声明 requires_conversation_id 时自动注入）
+
+        Returns:
+            工具执行结果；工具不存在 / 超时 / 异常时返回错误描述文本
+        """
         tool = self.tool_registry.get(tool_name)
         if not tool:
             return f"错误：未找到工具 {tool_name}"
@@ -166,6 +176,19 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         timeout: int | None = None,
         initial_effort: str = "low",
     ) -> str:
+        """运行 Agent 工具调用循环，返回最终回复文本。
+
+        Args:
+            initial_messages: 初始消息序列（含系统提示词与对话历史）
+            conversation_id: 会话 ID，用于水位追踪、压缩摘要与记忆检索的隔离
+            send_func: 可选发送函数，供部分工具/插件向用户推送中间消息
+            max_iterations: 最大迭代次数，默认取 AgentServiceConfig.agent_max_iterations
+            timeout: 整体超时（秒），默认取 AgentServiceConfig.agent_timeout
+            initial_effort: 初始资源预算级别（"low"/"medium"/"high"）
+
+        Returns:
+            最终回复文本；超时或异常时返回对应的兜底提示
+        """
         cfg = self._get_cfg()
         max_iterations = max_iterations or cfg.agent_max_iterations
         timeout = timeout or cfg.agent_timeout

@@ -38,6 +38,15 @@ class GetGroupMsgHistoryTool(BaseTool):
     enable_rtk = True
 
     async def execute(self, group_id: str, count: int = 10, **kwargs: Any) -> str:  # type: ignore[override]
+        """查询指定群聊的最近消息记录。
+
+        Args:
+            group_id: QQ 群号
+            count: 获取的消息条数（1-40），默认 10
+
+        Returns:
+            格式化后的消息列表文本；查询失败或协议不支持时返回错误提示
+        """
         adapter = Services.bot()
         if adapter is None:
             return "错误：当前协议不支持查询群消息历史"
@@ -96,6 +105,15 @@ class GetFriendMsgHistoryTool(BaseTool):
     enable_rtk = True
 
     async def execute(self, user_id: str, count: int = 10, **kwargs: Any) -> str:  # type: ignore[override]
+        """查询与指定好友的最近私聊记录。
+
+        Args:
+            user_id: 好友 QQ 号
+            count: 获取的消息条数（1-40），默认 10
+
+        Returns:
+            格式化后的消息列表文本；查询失败或协议不支持时返回错误提示
+        """
         adapter = Services.bot()
         if adapter is None:
             return "错误：当前协议不支持查询私聊消息历史"

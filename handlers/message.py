@@ -157,6 +157,17 @@ def _cancel_aggregation(ctx: MessageContext | None, aggregation_host: bool) -> N
 
 @message_handler.handle()
 async def handle_message(event: MessageEvent, bot: Bot):
+    """NoneBot 消息事件入口：编排消息处理管线。
+
+    处理流程：
+      1. 消息 ID 去重（TTLCache），重复消息直接跳过
+      2. 命令过滤：以 command_start 前缀开头的消息不进入管线
+      3. 协议前置转换：OneBot 原生事件 → 协议无关 MessageEvent + BotProtocol
+      4. 消息语义聚集（P1）：开启时 host handler 等待超时聚集
+      5. 调用 run_message_pipeline() 执行 12 步管线
+      6. 异常处理：限流/LLM 失败/未知异常统一回滚管线事务并回复提示
+      7. finally 兜底：清理聚集缓冲区（仅 host）并递减并发计数
+    """
     _msg_ids = _get_processed_message_ids()
     current_active = await _inc_handler()
     ctx: MessageContext | None = None

@@ -8,12 +8,6 @@
 
 重构说明（2026-05）：
   各步骤的具体实现已提取到 pipeline/steps/ 下的独立模块中。
-"""
-
-from __future__ import annotations
-
-"""
-消息处理上下文模块 — 模块文档
 
 MessageContext 保留为轻量编排器，负责：
     - 数据持有（通过 MessageContextData 组合）
@@ -34,12 +28,14 @@ MessageContext 保留为轻量编排器，负责：
   10. audit_output()     - 输出审核
   11. send_reply()       - 发送回复（委托 MessageSender）
   12. store_memories()   - send_reply 成功后后台存储记忆（短期 + 长期）
-  [13]. commit_agent_history()  - ③ send_reply 成功后提交 Agent 历史（由 handler 调用）
+  [13]. commit_agent_history()  - send_reply 成功后提交 Agent 历史（由 handler 调用）
 
-  ③ 并发安全设计：Agent 模式在步骤 9 中仅返回本地历史副本，不写入全局。
+  并发安全设计：Agent 模式在步骤 9 中仅返回本地历史副本，不写入全局。
   步骤 11 发送成功后，handler 调用 commit_agent_history()（per-conversation 锁保护下的 append 操作），
   避免同一会话的并发消息相互覆盖 agent_history。
 """
+
+from __future__ import annotations
 
 import asyncio
 import contextlib

@@ -57,6 +57,11 @@ register_cache_cleaner(_clear_embedding_cache)
 
 
 class ChromaMemoryBackend(MemoryBackend):
+    """ChromaDB 向量检索后端。
+
+    基于向量相似度召回记忆，需部署 ChromaDB 服务；
+    不支持人格记忆与摘要/备份后台循环（supports_* 标志保持默认）。
+    """
     _config_cls = ChromaMemoryConfig
 
     # 注：ChromaDB 后端不支持记忆摘要/备份后台循环
@@ -104,7 +109,7 @@ class ChromaMemoryBackend(MemoryBackend):
         异步初始化 ChromaDB 后端。
 
         连接策略：
-          - 指数退避重试：最多 5 次尝试，间隔 2s（固定间隔而非指数退避，
+          - 固定间隔重试：最多 5 次尝试，间隔 2s（不使用指数退避，
             因为 chromadb.HttpClient 建立连接本身耗时，缩短总等待时间）
           - 惰性初始化：不在 __init__ 中调用，推迟到第一次操作时触发
             （由 _ensure_initialized() 双检锁调用）
@@ -150,6 +155,7 @@ class ChromaMemoryBackend(MemoryBackend):
         logger.info(f"ChromaDB 后端初始化完成，向量模型：{cfg.dashscope_embedding_model}")
 
     async def close(self):
+        """关闭后端：释放嵌入客户端连接池与 ChromaDB 客户端。"""
         if not self._initialized:
             return
         if self._embedding_client is not None:
@@ -169,6 +175,7 @@ class ChromaMemoryBackend(MemoryBackend):
         logger.info("ChromaMemoryBackend 已关闭")
 
     async def _chromadb_guard(self, operation_name: str, coro_factory):
+        """在 collection 锁与熔断器保护下执行 ChromaDB 操作。"""
         try:
             async with self._collection_lock:
                 return await self._chromadb_cb.async_call(coro_factory)
@@ -177,6 +184,7 @@ class ChromaMemoryBackend(MemoryBackend):
             raise
 
     async def health_check(self) -> bool:
+        """健康检查：确保初始化后探测 ChromaDB 心跳。"""
         try:
             await self._ensure_initialized()
             if self._client is None:
@@ -188,6 +196,7 @@ class ChromaMemoryBackend(MemoryBackend):
 
     @common_retry_with_5xx
     async def _get_embedding(self, text: str) -> list[float]:
+        """获取文本嵌入向量（TTL 缓存 + dashscope API + 熔断保护）。"""
         cached = self._embedding_cache.get(text)
         if cached is not None:
             return cached
@@ -224,6 +233,7 @@ class ChromaMemoryBackend(MemoryBackend):
         return embedding
 
     async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
+        """写入一条记忆：生成嵌入向量并写入 collection。"""
         await self._ensure_initialized()
         self._require_collection()
         if not content or not content.strip():
@@ -264,6 +274,7 @@ class ChromaMemoryBackend(MemoryBackend):
             logger.error(f"添加记忆失败: {e}")
 
     async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None, sort_mode: str = "balanced") -> list[str]:
+        """向量检索记忆：混合权重评分后返回相关文本列表。"""
         await self._ensure_initialized()
         self._require_collection()
         if not query or not query.strip():
@@ -334,6 +345,7 @@ class ChromaMemoryBackend(MemoryBackend):
             return []
 
     async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
+        """按 effort 级别自适应检索（high 且启用多路召回时走 _multi_recall）。"""
         cfg = self._get_cfg()
         if not cfg.enable_long_term_memory:
             return []
@@ -343,6 +355,7 @@ class ChromaMemoryBackend(MemoryBackend):
         return await self._multi_recall(conversation_id, query, top_k)
 
     async def get_stats(self) -> dict:
+        """获取后端统计信息（索引总量）。"""
         await self._ensure_initialized()
         collection = self._require_collection()
         try:
@@ -358,6 +371,7 @@ class ChromaMemoryBackend(MemoryBackend):
             }
 
     async def get_conversation_ids(self):
+        """获取会话列表（从元数据聚合，按最新消息时间倒序）。"""
         await self._ensure_initialized()
         collection = self._require_collection()
         try:
@@ -376,6 +390,7 @@ class ChromaMemoryBackend(MemoryBackend):
             return []
 
     async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
+        """分页列出记忆（全量拉取后在内存中过滤、排序、分页）。"""
         await self._ensure_initialized()
         collection = self._require_collection()
         try:
@@ -421,6 +436,7 @@ class ChromaMemoryBackend(MemoryBackend):
             return {"items": [], "total": 0, "page": page, "page_size": page_size}
 
     async def delete_memory(self, memory_id: str) -> bool:
+        """按 memory_id 删除记忆。"""
         await self._ensure_initialized()
         collection = self._require_collection()
         try:
@@ -431,6 +447,7 @@ class ChromaMemoryBackend(MemoryBackend):
             return False
 
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
+        """更新记忆内容（内容变更后重新计算嵌入向量）。"""
         await self._ensure_initialized()
         self._require_collection()
         try:
@@ -456,6 +473,7 @@ class ChromaMemoryBackend(MemoryBackend):
             return False
 
     async def count(self) -> int:
+        """返回记忆总数。"""
         await self._ensure_initialized()
         collection = self._require_collection()
         try:
@@ -464,7 +482,9 @@ class ChromaMemoryBackend(MemoryBackend):
             return 0
 
     async def get_personality_text(self, user_id: str = "") -> str:
+        """ChromaDB 后端不支持人格记忆，返回空串。"""
         return ""
 
     def export_all(self) -> list[dict[str, Any]]:
+        """ChromaDB 后端不支持导出，返回空列表。"""
         return []

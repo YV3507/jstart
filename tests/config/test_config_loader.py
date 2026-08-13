@@ -14,8 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from config.config_loader import Settings, _convert_value_type, validate_config
-from config.constants import get_numeric_type_sets
+from config.config_loader import Settings, _convert_value_type, get_numeric_type_sets, validate_config
 
 _DEFAULT_ENV = {
     "ADMIN_IDS": "123456",

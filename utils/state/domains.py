@@ -433,6 +433,7 @@ class GlobalState:
         return self.cache_usage_domain
 
     async def reset(self) -> dict[str, Any]:
+        """清空所有域的状态并回收 GC，返回重置前的统计（热重载调用）。"""
         sizes = self.stats()
         self.cache_cleaners_domain.reset()
         self.message_dedup_domain.reset()
@@ -464,6 +465,7 @@ class GlobalState:
         return gc.collect()
 
     def stats(self) -> dict[str, int | float]:
+        """汇总各状态域的当前规模统计（供 WebUI/健康检查展示）。"""
         return {
             "cache_cleaners": len(self.cache_cleaners_domain.cleaners),
             "processed_message_ids": len(self.message_dedup_domain.processed_message_ids) if self.message_dedup_domain.processed_message_ids else 0,

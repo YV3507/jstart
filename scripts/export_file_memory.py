@@ -18,7 +18,6 @@
 import argparse
 import json
 import os
-import sqlite3
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -27,66 +26,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config_view import EntryConfig
+from memory.file_utils import (
+    build_export_lines,
+    load_entities,
+    load_from_fts,
+    load_from_raw_logs,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_LOG_DIR = PROJECT_ROOT / "data" / "raw_logs"
 DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 
 
-def load_from_raw_logs(log_dir: Path) -> list:
-    records = []
-    for f in sorted(log_dir.glob("*.jsonl")):
-        with open(f, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    return records
-
-
-def load_from_fts(db_path: Path) -> list:
-    if not db_path.exists():
-        return []
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.execute(
-        "SELECT mf.conversation_id, mf.role, mf.content, mf.timestamp, mf.source_type, "
-        "COALESCE(mm.user_id, ''), COALESCE(mm.user_name, '') "
-        "FROM memory_fts mf "
-        "LEFT JOIN memory_meta mm ON "
-        "  mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
-        "ORDER BY mf.timestamp"
-    )
-    rows = cursor.fetchall()
-    conn.close()
-    return [
-        {"conversation_id": r[0], "role": r[1], "content": r[2],
-         "timestamp": r[3], "type": r[4], "user_id": r[5], "user_name": r[6]}
-        for r in rows
-    ]
-
-
-def load_entities(db_path: Path) -> dict:
-    if not db_path.exists():
-        return {"entities": [], "relations": []}
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.execute("SELECT name, entity_type, user_id, mention_count FROM memory_entities")
-    entities = [{"name": r[0], "type": r[1], "user_id": r[2], "mention_count": r[3]} for r in cursor.fetchall()]
-    cursor = conn.execute(
-        "SELECT me1.name, mr.predicate, me2.name, mr.confidence "
-        "FROM memory_relations mr "
-        "JOIN memory_entities me1 ON mr.subject_id = me1.id "
-        "JOIN memory_entities me2 ON mr.object_id = me2.id"
-    )
-    relations = [{"subject": r[0], "predicate": r[1], "object": r[2], "confidence": r[3]} for r in cursor.fetchall()]
-    conn.close()
-    return {"entities": entities, "relations": relations}
-
-
 def export_memory(output_file: str = "file_memory_export.jsonl", with_entities: bool = False, dry_run: bool = False) -> None:
+    """从文件记忆后端导出记忆为 JSONL。
+
+    数据来源优先 data/raw_logs/*.jsonl，缺失时回退到 FTS 索引。
+
+    Args:
+        output_file: 输出 JSONL 文件路径
+        with_entities: 是否同时导出实体关系（以 _meta 首行标注）
+        dry_run: 仅预览统计，不写入文件
+    """
     records = load_from_raw_logs(RAW_LOG_DIR)
     source = "raw_logs"
     if not records:
@@ -113,33 +74,8 @@ def export_memory(output_file: str = "file_memory_export.jsonl", with_entities: 
     total_messages = sum(len(v) for v in sessions.values())
     print(f"数据来源：{source} | 共 {total_sessions} 个会话，{total_messages} 条消息")
 
-    output_lines = []
     system_prompt = EntryConfig.from_global().system_prompt.strip()
-
-    for _conv_id, messages in sorted(sessions.items()):
-        messages.sort(key=lambda x: x.get("timestamp", 0))
-        msgs = [{"role": "system", "content": system_prompt}]
-
-        for msg in messages:
-            role = msg["role"]
-            content = msg["content"]
-            mtype = msg.get("type", role)
-
-            if role == "system":
-                continue
-            if mtype == "summary":
-                role = "assistant"
-            if role not in ("user", "assistant"):
-                continue
-
-            if role == "user" and msg.get("user_name"):
-                msgs.append({"role": "user", "name": msg["user_name"], "content": content})
-            else:
-                msgs.append({"role": role, "content": content})
-
-        if len(msgs) <= 1:
-            continue
-        output_lines.append(json.dumps({"messages": msgs}, ensure_ascii=False))
+    output_lines = build_export_lines(sessions, system_prompt)
 
     print(f"构建完成：{len(output_lines)} 个有效会话")
 

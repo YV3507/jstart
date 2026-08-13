@@ -123,6 +123,7 @@ def set_current_bot_adapter(adapter: "BotProtocol | None") -> None:
     _current_bot_adapter.set(adapter)
 
 registry = ServiceRegistry()
+# 全局注册表单例：业务代码直接 import registry / Services 使用（单例模式，跨模块共享）
 
 
 class Services:

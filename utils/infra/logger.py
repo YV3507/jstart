@@ -49,6 +49,7 @@ logging.setLoggerClass(CustomLogger)
 class MappingFormatter(logging.Formatter):
     """将特定的 logger 名称映射为简洁名称"""
     def format(self, record):
+        # 将 uvicorn 的 error/access 两个 logger 统一显示为 "uvicorn"，减少日志噪音
         if record.name in ("uvicorn.error", "uvicorn.access"):
             record.name = "uvicorn"
         return super().format(record)

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 
 class FileAdminMixin:
+    """文件记忆管理接口混入：提供 WebUI 管理后台的 CRUD 与导出接口。"""
     if TYPE_CHECKING:
         _cfg: Any
         _log_dir: Path
@@ -48,6 +49,7 @@ class FileAdminMixin:
         conv_part = memory_id[:-(len(ts_part) + len(role_part) + 2)]
         return conv_part, int(ts_part) / 1000.0, role_part
     async def get_conversation_ids(self) -> list[dict[str, Any]]:
+        """获取会话列表（聚合消息数/最新时间，按最新时间倒序）。"""
         try:
             conn = await self._get_conn()
             cursor = await conn.execute(
@@ -76,6 +78,7 @@ class FileAdminMixin:
         role: str | None = None,
         sort_order: str = "desc",
     ) -> dict:
+        """分页列出记忆，支持会话/角色/关键词过滤与时间排序。"""
         # 防御性钳制：服务层不信任上层传入值。
         # SQLite 的 LIMIT -1 语义为"不限制"，page_size<=0 会把全表一次性拉回内存；
         # page<1 会产生负 OFFSET（SQLite 视为 0）。这里统一钳到合法区间。
@@ -160,6 +163,7 @@ class FileAdminMixin:
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
     async def delete_memory(self, memory_id: str) -> bool:
+        """删除记忆（同步清理 FTS/meta/JSONL，防止对账循环复活）。"""
         try:
             conn = await self._get_conn()
             parsed = self._parse_memory_id(memory_id)
@@ -191,6 +195,7 @@ class FileAdminMixin:
             return False
 
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
+        """更新记忆内容（仅更新 FTS 表中的 content 字段）。"""
         try:
             conn = await self._get_conn()
             parsed = self._parse_memory_id(memory_id)
@@ -217,6 +222,7 @@ class FileAdminMixin:
             return False
 
     def export_all(self) -> list[dict[str, Any]]:
+        """导出全部记忆为字典列表（只读连接避免与写路径锁竞争）。"""
         try:
             # 以只读模式 + busy_timeout 打开，避免与 aiosqlite 写路径竞争导致
             # "database is locked" 错误；只读模式不会产生锁升级，互斥风险更低。

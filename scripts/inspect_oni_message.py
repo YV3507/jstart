@@ -55,6 +55,7 @@ def find_keys_at_level(data, target_key, max_depth=3, path="", depth=0):
 
 
 def main():
+    """分析 debug_dump.json：输出顶层字段，并给出 inlineKeyboardElement / elements / message / raw 的提取路径建议。"""
     # 查找 debug_dump.json
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_dir = os.path.dirname(script_dir)

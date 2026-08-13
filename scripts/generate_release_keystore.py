@@ -97,6 +97,7 @@ def write_props(props_file: Path, password: str, alias: str) -> None:
 
 
 def parse_args() -> argparse.Namespace:
+    """解析命令行参数（keystore 目录、别名、有效期、密码）。"""
     parser = argparse.ArgumentParser(
         description="生成 Android release 签名 keystore（跨平台）"
     )
@@ -123,6 +124,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """生成 release keystore 与 keystore.properties 的主流程。
+
+    Returns:
+        0 表示成功，1 表示失败（如 keystore 已存在或 keytool 调用失败）
+    """
     args = parse_args()
     repo_root = Path(__file__).resolve().parent.parent
     target_dir = repo_root / args.keystore_dir

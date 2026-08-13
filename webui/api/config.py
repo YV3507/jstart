@@ -9,11 +9,11 @@
   - PUT /：批量保存可读写字段（read_write 类型）
   - PUT /apikeys：单独保存敏感字段（write_only 类型，响应脱敏）
 
-visibility 四级可见性系统详见 config/constants.py 中的 FIELD_VISIBILITY 定义。
+visibility 四级可见性系统详见 config/field_registry.py 中的 FIELD_VISIBILITY 定义。
 
 关联文档：
   - 配置加载架构：config/config_loader.py（Settings 元类）
-  - 字段可见性定义：config/constants.py（FIELD_VISIBILITY）
+  - 字段可见性定义：config/field_registry.py（FIELD_VISIBILITY）
   - ConfigView 基类：base/config_view_base.py
   - 前端配置页面：webui-frontend/src/pages/Settings/
 """
@@ -35,7 +35,8 @@ from config.config_loader import (
     restore_settings_backup,
     write_json_settings,
 )
-from config.constants import CONFIG_SECTIONS, RESTART_REQUIRED_FIELDS, get_field_label
+from config.config_sections import CONFIG_SECTIONS
+from config.field_registry import RESTART_REQUIRED_FIELDS, get_field_label
 from utils.infra.logger import logger
 
 from .auth import verify_admin

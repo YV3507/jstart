@@ -412,7 +412,7 @@ class TestFetchUrlRedirectProtection(unittest.IsolatedAsyncioTestCase):
         mock_ctx.__aexit__ = AsyncMock(return_value=None)
         mock_client_class.return_value = mock_ctx
 
-        with patch("core.tools.fetch_url._assert_public_url", side_effect=fake_assert):
+        with patch("core.tools.fetch_url.assert_public_url", side_effect=fake_assert):
             result = await self.tool.execute(url="http://example.com/redirect")
         # 未跟随到内网；返回拦截提示
         self.assertIn("内网/保留地址", result)
@@ -502,7 +502,7 @@ class TestFetchUrlToolHeaders(unittest.TestCase):
 # MediaWiki API 直取（wiki.gg / huijiwiki，绕开 Cloudflare 页面挑战）
 # ═══════════════════════════════════════════════════════════
 
-@patch("core.tools.fetch_url._assert_public_url", return_value=None)
+@patch("core.tools.fetch_url.assert_public_url", return_value=None)
 class TestFetchUrlToolMediaWiki(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tool = FetchUrlTool()

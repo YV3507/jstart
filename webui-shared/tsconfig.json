@@ -12,7 +12,12 @@
     "skipLibCheck": true,
     "strict": true,
     "noUnusedLocals": true,
-    "noUnusedParameters": true
+    "noUnusedParameters": true,
+    "paths": {
+      "react": ["../webui-frontend/node_modules/@types/react"],
+      "react-dom": ["../webui-frontend/node_modules/@types/react-dom"],
+      "axios": ["../webui-frontend/node_modules/axios"]
+    }
   },
   "include": ["src"]
 }

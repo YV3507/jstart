@@ -52,6 +52,7 @@ class BaiduTokenManager:
 
     @common_retry_with_5xx
     async def get_token(self) -> str | None:
+        """获取有效 Access Token：有效期内直接返回，否则加锁刷新（双检锁）。"""
         # 如果 token 有效，直接返回
         if self._token and time.time() < self._expire_time - 3600:
             return self._token

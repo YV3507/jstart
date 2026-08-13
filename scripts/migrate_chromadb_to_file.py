@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
+from memory.file_utils import init_file_backend, iso_week
 
 # ==================== 路径常量 ====================
 
@@ -41,49 +42,11 @@ DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 PERSONALITY_DIR = PROJECT_ROOT / "data" / "personality"
 CHECKPOINT_FILE = PROJECT_ROOT / "data" / ".migrate_checkpoint"
 
-FTS_TABLE_SQL = """
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-    conversation_id,
-    role,
-    content,
-    timestamp,
-    source_type,
-    tokenize='unicode61'
-);
-"""
-
-META_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS memory_meta (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    doc_id TEXT UNIQUE NOT NULL,
-    conversation_id TEXT NOT NULL,
-    role TEXT NOT NULL,
-    source_type TEXT NOT NULL DEFAULT 'message',
-    timestamp REAL NOT NULL,
-    user_id TEXT DEFAULT '',
-    user_name TEXT DEFAULT '',
-    importance REAL DEFAULT 0,
-    access_count INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-);
-"""
-
-META_INDEX_SQL = """
-CREATE INDEX IF NOT EXISTS idx_meta_conv ON memory_meta(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_meta_type ON memory_meta(source_type);
-CREATE INDEX IF NOT EXISTS idx_meta_time ON memory_meta(timestamp);
-"""
-
 
 # ==================== 目标数据构建 ====================
 
-def get_iso_week() -> str:
-    now = datetime.now(timezone.utc)
-    iso = now.isocalendar()
-    return f"{iso[0]}-W{iso[1]:02d}"
-
-
 def build_record(conversation_id: str, role: str, content: str, metadata: dict) -> dict:
+    """构建迁移记录字典（补充 source="chromadb_migration" 与迁移时间标记）。"""
     return {
         "timestamp": metadata.get("timestamp", time.time()),
         "role": role,
@@ -99,20 +62,8 @@ def build_record(conversation_id: str, role: str, content: str, metadata: dict) 
 
 # ==================== 写入目标 ====================
 
-def init_fts(db_path: Path):
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(FTS_TABLE_SQL)
-    conn.execute(META_TABLE_SQL)
-    for stmt in META_INDEX_SQL.split(";"):
-        s = stmt.strip()
-        if s:
-            conn.execute(s)
-    conn.commit()
-    return conn
-
-
 def write_raw_log(records: list, log_dir: Path, week_key: str):
+    """将记录追加写入指定周份的 raw_logs JSONL 文件，返回文件路径。"""
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"{week_key}.jsonl"
     with open(log_file, "a", encoding="utf-8") as f:
@@ -121,6 +72,7 @@ def write_raw_log(records: list, log_dir: Path, week_key: str):
 
 
 def write_fts(conn: sqlite3.Connection, records: list):
+    """将记录写入 SQLite FTS 全文索引（memory_fts + memory_meta）。"""
     cursor = conn.cursor()
     for rec in records:
         cursor.execute(
@@ -151,6 +103,16 @@ def write_fts(conn: sqlite3.Connection, records: list):
 
 
 def save_personality_files(personality_dir: Path, all_records: list, retention_days: int = 0):
+    """根据迁移记录生成人格事实文件（core_facts.md / user_facts.md）。
+
+    Args:
+        personality_dir: 输出目录
+        all_records: 迁移记录列表
+        retention_days: 仅保留最近 N 天的记录（0 表示全部）
+
+    Returns:
+        (会话数, 消息数)
+    """
     personality_dir.mkdir(parents=True, exist_ok=True)
 
     if retention_days > 0:
@@ -249,6 +211,7 @@ def save_personality_files(personality_dir: Path, all_records: list, retention_d
 # ==================== 断点续传 ====================
 
 def save_checkpoint(count: int):
+    """保存迁移断点（已迁移条数与时间戳）到 data/.migrate_checkpoint。"""
     CHECKPOINT_FILE.parent.mkdir(parents=True, exist_ok=True)
     CHECKPOINT_FILE.write_text(
         json.dumps({
@@ -261,6 +224,7 @@ def save_checkpoint(count: int):
 
 
 def load_checkpoint() -> int:
+    """读取迁移断点，返回已迁移条数（无断点或解析失败返回 0）。"""
     if CHECKPOINT_FILE.exists():
         try:
             data = json.loads(CHECKPOINT_FILE.read_text(encoding="utf-8"))
@@ -273,6 +237,14 @@ def load_checkpoint() -> int:
 # ==================== 主流程 ====================
 
 def migrate(dry_run: bool = False, raw_only: bool = False):
+    """执行 ChromaDB → 文件记忆迁移主流程。
+
+    按类型分流：message/image 写入 raw_logs + FTS，summary 仅写入 FTS 索引。
+
+    Args:
+        dry_run: 仅预览数据分布，不写入任何数据
+        raw_only: 只导出原始日志，跳过 FTS 索引构建与人格文件生成
+    """
     print("=" * 60)
     print("  ChromaDB → 文件记忆 迁移工具")
     print("=" * 60)
@@ -358,13 +330,13 @@ def migrate(dry_run: bool = False, raw_only: bool = False):
 
     # 3. 初始化 FTS 索引
     print("\n[3/5] 初始化 SQLite FTS 索引...")
-    conn = init_fts(DB_PATH)
+    conn = init_file_backend(DB_PATH, RAW_LOG_DIR)
     print(f"  ✅ FTS 数据库: {DB_PATH}")
 
     # 4. 写入原始对话日志（仅 message/image 类型，不包括 summary）
     print("\n[4/5] 写入原始对话日志...")
     if raw_records:
-        week_key = get_iso_week()
+        week_key = iso_week()
         log_file = write_raw_log(raw_records, RAW_LOG_DIR, week_key)
         record_count = len(raw_records)
         file_size = os.path.getsize(log_file) if log_file.exists() else 0
@@ -405,6 +377,7 @@ def migrate(dry_run: bool = False, raw_only: bool = False):
 
 
 def main():
+    """命令行入口：解析参数并执行迁移。"""
     parser = argparse.ArgumentParser(
         description="将 ChromaDB 长期记忆迁移到文件记忆方案",
         formatter_class=argparse.RawDescriptionHelpFormatter,

@@ -54,6 +54,11 @@ from utils.state import bg_tasks
 
 
 class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMixin, MemoryBackend):
+    """文件记忆后端（默认实现）。
+
+    组合 FileAdminMixin / FilePersonalityMixin / FileMaintenanceMixin，
+    支持全部可选能力（人格记忆、实体提取、导出）。
+    """
     _config_cls = FileMemoryConfig
 
     # FileMemoryBackend 支持全部可选能力
@@ -604,6 +609,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         return documents
 
     async def count(self) -> int:
+        """返回记忆总数。"""
         try:
             conn = await self._get_conn()
             cursor = await conn.execute("SELECT COUNT(*) FROM memory_fts")
@@ -614,6 +620,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             return 0
 
     async def health_check(self) -> bool:
+        """健康检查：SELECT 1 探测数据库连通性。"""
         try:
             conn = await self._get_conn()
             cursor = await conn.execute("SELECT 1")
@@ -623,6 +630,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             return False
 
     async def get_stats(self) -> dict:
+        """获取后端统计信息（索引量/数据库大小/实体数/功能开关等）。"""
         cfg = self._get_cfg()
         total_indexed = 0
         db_size_mb = 0.0
@@ -672,6 +680,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             logger.info(f"{name} 已停止")
 
     async def close(self):
+        """关闭后端：停止后台循环任务、关闭数据库连接并持久化 recent_facts。"""
         await self._stop_loop_task(self._summary_task, "文件记忆摘要任务")
         self._summary_task = None
         await self._stop_loop_task(self._backup_task, "文件记忆备份任务")
@@ -687,6 +696,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         logger.info("FileMemoryBackend 已关闭")
 
     async def _append_user_fact(self, user_id: str, user_name: str, content: str) -> None:
+        """提取用户事实并缓冲到 _recent_facts（供人格文件使用），异步持久化。"""
         if not user_id or not content:
             return
         from memory.file_utils import extract_facts
@@ -707,6 +717,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         bg_tasks.track(task)
 
     async def _persist_recent_facts(self):
+        """将 _recent_facts 快照原子写入 recent_facts.json（磁盘 IO 在线程池执行）。"""
         async with self._facts_lock:
             if not self._recent_facts:
                 return
@@ -725,6 +736,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             logger.debug(f"持久化 recent_facts 失败: {e}")
 
     async def get_personality_text(self, user_id: str = "") -> str:
+        """读取人格文件并拼接用户专属段落与近期发现（磁盘 IO 在线程池执行）。"""
         parts = []
         core_file = self._personality_dir / "core_facts.md"
         user_file = self._personality_dir / "user_facts.md"
@@ -760,6 +772,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         return "\n\n---\n\n".join(parts) if parts else ""
 
     async def _load_all_records(self, conn: aiosqlite.Connection | None = None) -> list[dict]:
+        """读取全部记忆记录（含 user_id），供摘要/人格文件更新使用。"""
         if conn is None:
             conn = await self._get_conn()
         cursor = await conn.execute(

@@ -52,6 +52,7 @@ def _get_meme_service():
 
 
 def _is_admin(user_id: int) -> bool:
+    """检查用户是否为管理员（user_id 是否在 admin_ids 配置中）。"""
     from core.config_view import EntryConfig
     return user_id in EntryConfig.from_global().admin_ids
 

@@ -112,6 +112,9 @@ def apply_napcat_inbound_image(seg: IncomingSegment) -> IncomingSegment:
     在 data 中补入 sub_type="marketface" 标记，方便下游区分处理。
     非 NapCat 模式或非 image 段的输入原样返回。
 
+    Args:
+        seg: 入站消息段（就地修改其 data，并返回同一实例）
+
     Returns:
         增强后的 IncomingSegment，调用方可直接使用。
     """

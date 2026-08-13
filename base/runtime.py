@@ -68,6 +68,14 @@ class RuntimeProtocol(Protocol):
         """
         ...
 
+    def on_bot_disconnect(self, callback: Callable[[Any], Coroutine[Any, Any, None]]) -> None:
+        """注册 bot 断开连接回调。
+
+        Args:
+            callback: 接收 bot 参数的异步函数
+        """
+        ...
+
     @property
     def asgi_app(self) -> Any:
         """获取 ASGI 应用实例（用于 WebUI 挂载等）。"""

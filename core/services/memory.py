@@ -81,26 +81,32 @@ class MemoryService(Configurable):
     # ── 特性能力代理 ─────────────────────────────────────────────
     @property
     def supports_personality(self) -> bool:
+        """后端是否支持人设（personality）能力。"""
         return bool(self._backend and self._backend.supports_personality)
 
     @property
     def supports_entity_extraction(self) -> bool:
+        """后端是否支持实体提取与关系检索。"""
         return bool(self._backend and self._backend.supports_entity_extraction)
 
     @property
     def supports_export(self) -> bool:
+        """后端是否支持导出全部记忆。"""
         return bool(self._backend and self._backend.supports_export)
 
     async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
+        """添加一条记忆记录（委托给当前后端）。"""
         if self._backend:
             await self._backend.add(conversation_id, role, content, metadata)  # type: ignore[arg-type]
 
     async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None) -> list[str]:
+        """按关键词检索记忆（委托给当前后端）。"""
         if not self._backend:
             return []
         return await self._backend.search(conversation_id, query, top_k, source_type)
 
     async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
+        """自适应语义检索；effort=high 且开启重排序时对结果做 rerank。"""
         if not self._backend:
             return []
         cfg = self._get_cfg()
@@ -115,60 +121,72 @@ class MemoryService(Configurable):
         return documents
 
     async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
+        """按实体名称进行精确关系检索（委托给当前后端）。"""
         if not self._backend:
             return []
         return await self._backend.search_by_entity(query, conversation_id, top_k)
 
     async def close(self):
+        """关闭后端资源（如数据库连接、向量库）。"""
         if self._backend:
             await self._backend.close()
 
     async def health_check(self) -> bool:
+        """检查后端健康状态。"""
         if not self._backend:
             return False
         return await self._backend.health_check()
 
     async def get_stats(self) -> dict:
+        """获取后端统计信息（如已索引记忆数）。"""
         if not self._backend:
             return {"backend": "none", "total_indexed": 0}
         return await self._backend.get_stats()
 
     async def count(self) -> int:
+        """统计记忆总条数。"""
         if not self._backend:
             return 0
         return await self._backend.count()
 
     async def get_conversation_ids(self) -> list[dict[str, Any]]:
+        """获取所有会话 ID 及其统计信息（委托给当前后端）。"""
         if not self._backend:
             return []
         return await self._backend.get_conversation_ids()
 
     async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
+        """分页列出记忆，支持按会话/关键词/角色过滤与排序（委托给当前后端）。"""
         if not self._backend:
             return {"items": [], "total": 0, "page": page, "page_size": page_size}
         return await self._backend.list_memories(conversation_id, page, page_size, keyword, role, sort_order)
 
     async def delete_memory(self, memory_id: str) -> bool:
+        """按 ID 删除记忆（委托给当前后端）。"""
         if not self._backend:
             return False
         return await self._backend.delete_memory(memory_id)
 
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
+        """按 ID 更新记忆内容（委托给当前后端）。"""
         if not self._backend:
             return False
         return await self._backend.update_memory(memory_id, new_content)
 
     async def get_personality_text(self, user_id: str = "") -> str:
+        """获取用户的人设描述文本（后端不支持时返回空字符串）。"""
         if not self._backend or not self._backend.supports_personality:
             return ""
         return await self._backend.get_personality_text(user_id)
 
     async def append_user_fact(self, user_id: str, user_name: str, content: str) -> None:
+        """为用户追加一条事实记录（后端不支持时静默跳过）。"""
         if not self._backend or not self._backend.supports_personality:
             return
         await self._backend._append_user_fact(user_id, user_name, content)
 
     def export_all(self) -> list[dict[str, Any]]:
+        """导出全部记忆记录（用于备份/迁移，后端不支持时返回空列表）。"""
         if not self._backend or not self._backend.supports_export:
             return []
         return self._backend.export_all()

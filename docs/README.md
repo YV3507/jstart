@@ -2,11 +2,26 @@
 
 > **原则**：源码是 SSOT（Single Source of Truth），文档以引用代码位置为主，不重复罗列代码细节。
 
+## 读者导航
+
+| 场景 | 文档 |
+|------|------|
+| 新用户：5 步跑通核心功能 | [quick-start.md](quick-start.md) |
+| 生产部署与运维（systemd / Nginx / ChromaDB） | [deployment.md](deployment.md) |
+| 理解整体架构、数据流与设计决策 | [architecture.md](architecture.md) |
+| 二次开发（加命令 / 工具 / 服务 / 适配器） | [dev-guide.md](dev-guide.md) |
+| 插件开发（运行时钩子） | [plugin-development.md](plugin-development.md) |
+| 运行与编写测试 | [testing.md](testing.md) |
+| 命令参考（所有人） | [commands.md](commands.md) |
+| WebUI 桌面端前端开发 | [webui-frontend.md](webui-frontend.md) |
+| 移动端 APK 应用开发 | [webui-mobile.md](webui-mobile.md) |
+
 ## 新用户入门
 
 | 文档 | 内容 |
 |------|------|
-| [quick-start.md](quick-start.md) | 从零部署到运维配置 |
+| [quick-start.md](quick-start.md) | 快速开始（5 步跑通核心功能，WebUI 在线配置） |
+| [deployment.md](deployment.md) | 生产部署与运维（systemd / 日志轮转 / Nginx / ChromaDB） |
 
 ## 开发者文档
 
@@ -25,9 +40,11 @@
 | [webui-frontend.md](webui-frontend.md) | **前端开发者** | WebUI 前端技术栈与路由设计 |
 | [webui-mobile.md](webui-mobile.md) | **前端开发者** | 移动端 APK 应用架构、构建与发布流程 |
 
-**配置参考**：[`config/fields/`](../config/fields/)（代码即文档，所有配置项的默认值与说明）
-**API 文档**：启动 WebUI 后访问 `{mount_path}/docs`（OpenAPI/Swagger）
-**架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因。
+## 配置与 API 资源
+
+- **配置参考**：[`config/fields/`](../config/fields/)（代码即文档，所有配置项的默认值与说明）
+- **API 文档**：启动 WebUI 后访问 `{mount_path}/docs`（OpenAPI/Swagger）
+- **架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因
 
 ## 模块速览（源码位置 → 对应文档）
 
@@ -66,6 +83,7 @@
 | **命令纯函数核心** | [`commands/actions_base.py`](../commands/actions_base.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
 | **事件处理器** | [`handlers/`](../handlers/) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **消息去重** | [`utils/state/message_dedup.py`](../utils/state/message_dedup.py) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
+| **后台任务追踪** | [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py)（`track()` 统一追踪 fire-and-forget 任务，热重载自动取消） | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **记忆后端** | [`memory/`](../memory/) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **记忆摘要工具** | [`memory/summary_utils.py`](../memory/summary_utils.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
 | **基础设施** | [`utils/infra/`](../utils/infra/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) / [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
@@ -75,15 +93,17 @@
 | **限流与重试** | [`utils/throttle/`](../utils/throttle/) | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **媒体工具** | [`utils/media/`](../utils/media/) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **熔断器** | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | [architecture.md#210-熔断器](architecture.md#210-熔断器) |
+| **资源监控** | [`core/services/resource_monitor.py`](../core/services/resource_monitor.py)（内存/CPU/磁盘 IO/断线告警） | [architecture.md#53-进程守护与运维](architecture.md#53-进程守护与运维) |
+| **踢人风暴检测** | [`core/services/kick_storm.py`](../core/services/kick_storm.py) | [architecture.md#53-进程守护与运维](architecture.md#53-进程守护与运维) |
 | **Prometheus 指标** | [`utils/infra/metrics.py`](../utils/infra/metrics.py) + [`webui/api/metrics.py`](../webui/api/metrics.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **Agent 工具基类** | [`core/tools/base.py`](../core/tools/base.py) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **微信消息降级** | [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py) | [quick-start.md#114-降级模式](quick-start.md#114-降级模式) |
 | **微信限流器** | [`utils/throttle/sliding_window.py`](../utils/throttle/sliding_window.py)（`SlidingWindowRateLimiter`，微信/全局/用户/发送统一复用） | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **配置字段定义** | [`config/fields/`](../config/fields/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **配置预设** | [`config/presets/`](../config/presets/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
-| **字段可见性** | [`config/constants.py`](../config/constants.py) | [architecture.md#28-字段可见性系统](architecture.md#28-字段可见性系统) |
+| **字段元数据** | [`config/fields/`](../config/fields/) 的 `FIELD_META` + [`config/field_meta.py`](../config/field_meta.py)（聚合派生） | [architecture.md#28-字段可见性系统](architecture.md#28-字段可见性系统) |
 | **日志配置** | [`config/logging_config.py`](../config/logging_config.py) | [architecture.md#29-日志架构](architecture.md#29-日志架构) |
-| **提示词注册表** | [`config/prompts.py`](../config/prompts.py) | [dev-guide.md#七提示词扩展](dev-guide.md#七提示词扩展) |
+| **提示词注册表** | [`utils/prompts.py`](../utils/prompts.py) | [dev-guide.md#七提示词扩展](dev-guide.md#七提示词扩展) |
 | **测试套件** | [`tests/`](../tests/) | [testing.md](testing.md) |
 | **运维脚本** | [`scripts/`](../scripts/) | [dev-guide.md#十一实用脚本工具scripts](dev-guide.md#十一实用脚本工具scripts) |
 | **WebUI 后端** | [`webui/`](../webui/) | [webui-frontend.md](webui-frontend.md) |

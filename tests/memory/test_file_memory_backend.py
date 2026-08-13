@@ -11,6 +11,7 @@ FileMemoryBackend 依赖 aiosqlite / aiofiles，这些在部分环境中可能�
 import json
 import sqlite3
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -20,6 +21,10 @@ from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+# Windows 上 Path("/tmp/...") 解析为 D:\tmp（可能无写权限），
+# 统一改用系统临时目录承载测试文件写入。
+_TMP_DIR = Path(tempfile.gettempdir())
 
 # ---------------------------------------------------------------------------
 # 在导入 FileMemoryBackend 之前，mock 可能缺失的第三方模块
@@ -48,9 +53,9 @@ _BASE_CFG_DEFAULTS: dict[str, Any] = {
     "memory_summary_enable": False,
     "file_memory_auto_backup": False,
     "file_memory_enhanced_search": True,
-    "file_memory_log_dir": "/tmp/test_mem/logs",
-    "file_memory_db_path": "/tmp/test_mem/db.sqlite",
-    "file_memory_personality_dir": "/tmp/test_mem/personality",
+    "file_memory_log_dir": str(_TMP_DIR / "test_mem/logs"),
+    "file_memory_db_path": str(_TMP_DIR / "test_mem/db.sqlite"),
+    "file_memory_personality_dir": str(_TMP_DIR / "test_mem/personality"),
     "sqlite_cache_size_kb": 1000,
     "sqlite_temp_store": "FILE",
     "memory_search_recent_exclude_seconds": 0,
@@ -87,8 +92,8 @@ class TestFileMemoryBackendAdd(unittest.IsolatedAsyncioTestCase):
     """测试 add 方法：日志写入 + FTS 索引"""
 
     async def asyncSetUp(self):
-        self._db_path = Path("/tmp/test_mem/test.db")
-        self._log_dir = Path("/tmp/test_mem/logs")
+        self._db_path = _TMP_DIR / "test_mem/test.db"
+        self._log_dir = _TMP_DIR / "test_mem/logs"
 
     @patch("memory.file_backend.aiofiles.open")
     @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
@@ -190,8 +195,8 @@ class TestFileMemoryBackendSearch(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
         backend = FileMemoryBackend(
-            log_dir="/tmp/logs",
-            db_path="/tmp/test_mem/search.db",
+            log_dir=str(_TMP_DIR / "logs"),
+            db_path=str(_TMP_DIR / "test_mem/search.db"),
             cfg=_MOCK_CFG,
         )
         result = await backend.search("conv_001", "", top_k=5)
@@ -202,8 +207,8 @@ class TestFileMemoryBackendSearch(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
         backend = FileMemoryBackend(
-            log_dir="/tmp/logs",
-            db_path="/tmp/test_mem/search.db",
+            log_dir=str(_TMP_DIR / "logs"),
+            db_path=str(_TMP_DIR / "test_mem/search.db"),
             cfg=_MOCK_CFG,
         )
         mock_cursor = AsyncMock()
@@ -221,8 +226,8 @@ class TestFileMemoryBackendSearch(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
         backend = FileMemoryBackend(
-            log_dir="/tmp/logs",
-            db_path="/tmp/test_mem/search.db",
+            log_dir=str(_TMP_DIR / "logs"),
+            db_path=str(_TMP_DIR / "test_mem/search.db"),
             cfg=_MOCK_CFG,
         )
         mock_cursor = AsyncMock()
@@ -239,8 +244,8 @@ class TestFileMemoryBackendSearch(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
         backend = FileMemoryBackend(
-            log_dir="/tmp/logs",
-            db_path="/tmp/test_mem/search.db",
+            log_dir=str(_TMP_DIR / "logs"),
+            db_path=str(_TMP_DIR / "test_mem/search.db"),
             cfg=_MOCK_CFG,
         )
         mock_cursor = AsyncMock()
@@ -260,8 +265,8 @@ class TestFileMemoryBackendSearch(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
         backend = FileMemoryBackend(
-            log_dir="/tmp/logs",
-            db_path="/tmp/test_mem/search.db",
+            log_dir=str(_TMP_DIR / "logs"),
+            db_path=str(_TMP_DIR / "test_mem/search.db"),
             cfg=_MOCK_CFG,
         )
         mock_conn.execute.side_effect = Exception("DB error")
@@ -281,7 +286,7 @@ class TestFileMemoryBackendCountAndHealth(unittest.IsolatedAsyncioTestCase):
         mock_cursor.fetchone.return_value = (42,)
         mock_conn.execute.return_value = mock_cursor
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         count = await backend.count()
         self.assertEqual(count, 42)
 
@@ -291,7 +296,7 @@ class TestFileMemoryBackendCountAndHealth(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
         mock_conn.execute.side_effect = Exception("count error")
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         count = await backend.count()
         self.assertEqual(count, 0)
 
@@ -303,7 +308,7 @@ class TestFileMemoryBackendCountAndHealth(unittest.IsolatedAsyncioTestCase):
         mock_cursor.fetchone.return_value = (1,)
         mock_conn.execute.return_value = mock_cursor
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         self.assertTrue(await backend.health_check())
 
     @patch("memory.file_backend.aiosqlite", new_callable=AsyncMock)
@@ -312,7 +317,7 @@ class TestFileMemoryBackendCountAndHealth(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
         mock_conn.execute.side_effect = Exception("health error")
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         self.assertFalse(await backend.health_check())
 
 
@@ -326,7 +331,7 @@ class TestFileMemoryBackendLifecycle(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         try:
             await backend.close()
         except Exception:
@@ -337,7 +342,7 @@ class TestFileMemoryBackendLifecycle(unittest.IsolatedAsyncioTestCase):
         mock_conn = AsyncMock()
         mock_aiosqlite.connect.return_value = mock_conn
 
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test.db"), cfg=_MOCK_CFG)
         await backend._get_conn()
         self.assertIsNotNone(backend._conn)
         await backend.close()
@@ -468,7 +473,7 @@ class TestExtractEntitiesFromSummary(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_mock_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_entity.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_entity.db"), cfg=cfg)
 
         await backend._extract_entities_from_summary("小明喜欢打篮球", "conv_001")
 
@@ -487,7 +492,7 @@ class TestExtractEntitiesFromSummary(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_mock_cfg(entity_extraction_enable=False)
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_entity.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_entity.db"), cfg=cfg)
 
         await backend._extract_entities_from_summary("小明喜欢打篮球", "conv_001")
         mock_require_llm.assert_not_called()
@@ -497,7 +502,7 @@ class TestExtractEntitiesFromSummary(unittest.IsolatedAsyncioTestCase):
     async def test_extract_empty_text_skips(self, mock_aiosqlite, mock_require_llm):
         cfg = self._make_mock_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_entity.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_entity.db"), cfg=cfg)
 
         await backend._extract_entities_from_summary("", "conv_001")
         mock_require_llm.assert_not_called()
@@ -514,7 +519,7 @@ class TestExtractEntitiesFromSummary(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_mock_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_entity.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_entity.db"), cfg=cfg)
 
         try:
             await backend._extract_entities_from_summary("小明喜欢打篮球", "conv_001")
@@ -533,7 +538,7 @@ class TestExtractEntitiesFromSummary(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_mock_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_entity.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_entity.db"), cfg=cfg)
 
         try:
             await backend._extract_entities_from_summary("小明喜欢打篮球", "conv_001")
@@ -558,7 +563,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
 
         await backend._append_user_fact("user_001", "小明", "我叫小明，今年20岁。")
         self.assertIn("user_001", backend._recent_facts)
@@ -574,7 +579,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
 
         await backend._append_user_fact("user_001", "小明", "我叫小明。")
         await backend._append_user_fact("user_001", "小明", "我叫小明。")
@@ -590,7 +595,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
 
         await backend._append_user_fact("", "小明", "我叫小明")
         self.assertNotIn("", backend._recent_facts)
@@ -608,7 +613,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
 
         await backend._append_user_fact("user_001", "小明", "我叫小明。")
         await backend._append_user_fact("user_002", "小红", "我叫小红。")
@@ -625,7 +630,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
         backend._recent_facts = {"user_001": ["[自我介绍] 小明"]}
 
         await backend._persist_recent_facts()
@@ -644,7 +649,7 @@ class TestRecentFactsBuffer(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_facts.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_facts.db"), cfg=_MOCK_CFG)
         backend._recent_facts = {}
 
         await backend._persist_recent_facts()
@@ -688,7 +693,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_backup_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_backup.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_backup.db"), cfg=cfg)
 
         await backend._backup_database()
         mock_copy2.assert_called_once()
@@ -723,7 +728,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_backup_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_backup.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_backup.db"), cfg=cfg)
 
         backup_dir = backend._db_path.parent / "backups"
         import pathlib
@@ -762,7 +767,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
         with patch("sqlite3.connect", side_effect=_fake_connect):
             cfg = self._make_backup_cfg()
             from memory.file_backend import FileMemoryBackend
-            backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_backup.db", cfg=cfg)
+            backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_backup.db"), cfg=cfg)
             await backend._backup_database()
 
         fake_src.backup.assert_called_once_with(fake_dst)
@@ -774,7 +779,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
         mock_aiosqlite.connect.return_value = mock_conn
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_maintain.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_maintain.db"), cfg=_MOCK_CFG)
 
         await backend._maintain_database(mock_conn)
         pragma_calls = [c for c in mock_conn.execute.call_args_list
@@ -788,7 +793,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
         mock_conn.execute.side_effect = Exception("pragma error")
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_maintain.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_maintain.db"), cfg=_MOCK_CFG)
 
         try:
             await backend._maintain_database(mock_conn)
@@ -813,7 +818,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_backup_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_cleanup.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_cleanup.db"), cfg=cfg)
 
         await backend._cleanup_logs()
         old_log.unlink.assert_called_once()
@@ -835,7 +840,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
 
         cfg = self._make_backup_cfg()
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_cleanup.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_cleanup.db"), cfg=cfg)
 
         await backend._cleanup_logs()
         recent_log.unlink.assert_not_called()
@@ -853,7 +858,7 @@ class TestBackupLoop(unittest.IsolatedAsyncioTestCase):
         cfg_kwargs["file_memory_log_retention_weeks"] = 0
         cfg = MemoryServiceConfig(**cfg_kwargs)
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/test_cleanup.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "test_cleanup.db"), cfg=cfg)
 
         await backend._cleanup_logs()
         mock_glob.assert_not_called()

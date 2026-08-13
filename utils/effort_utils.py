@@ -1,7 +1,9 @@
 """
 Effort 配置读取辅助模块。
 
-供管线各步骤（routing, memory_steps, reply_generation 等）共享的 effort 配置读取逻辑。
+供 Agent 服务与管线各步骤（routing, memory_steps, reply_generation 等）共享的
+effort 配置读取逻辑。本模块为纯 dataclass + getattr，无任何业务层依赖，
+从原 pipeline/steps/effort_utils.py 下沉至此，消除 core → pipeline 的逆向依赖。
 
 用法：
     effort_config = get_effort_config(ctx._cfg, "medium")
@@ -40,8 +42,8 @@ def get_effort_config(cfg, effort: str) -> EffortConfig:
     Returns:
         EffortConfig dataclass
 
-    Raises:
-        ValueError: 如果 effort 不是 "low" / "medium" / "high"
+    Note:
+        非法的 effort 值不会报错，而是降级使用 "low" 档配置。
     """
     prefix = _EFFORT_MAP.get(effort)
     if prefix is None:

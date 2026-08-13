@@ -1,9 +1,5 @@
 # config/fields/core.py
 
-# =============================================================================
-# 配置预设（独立文件，仅在此处导入以保持统一入口）
-# =============================================================================
-
 
 # =============================================================================
 # 服务基础配置
@@ -23,6 +19,9 @@ LOG_FORMAT = "text"
 
 COMMAND_START = {"#"}
 """命令前缀集合。消息以这些字符开头时被识别为命令（如 "#help"）。空集合则禁用命令识别。"""
+
+COMMAND_SEP = ""
+"""命令分隔符集合。留空表示无分隔符；非空时（如 {"/"}）命令参数按分隔符切分。"""
 
 
 # =============================================================================
@@ -62,3 +61,34 @@ OneBot 适配器运行模式。
 
 MAX_MESSAGE_LENGTH = 2000
 """单条消息最大字符长度。超长消息会被截断或分段发送（取决于具体实现），避免触发 QQ 消息长度限制。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "host": {"visibility": "read_only", "restart_required": True,
+             "label": "监听地址", "section": "basic/service"},
+    "port": {"visibility": "read_only", "restart_required": True,
+             "label": "监听端口", "section": "basic/service"},
+    "log_level": {"visibility": "read_only", "restart_required": True,
+                  "label": "日志级别", "section": "basic/service"},
+    "log_format": {"restart_required": True,
+                   "label": "日志格式", "section": "basic/service"},
+    "command_start": {"visibility": "read_only", "restart_required": True,
+                      "label": "命令前缀", "section": "basic/service"},
+    "container_host_home_map": {"visibility": "read_only",
+                                "label": "宿主机家目录映射", "section": "basic/container"},
+    "one_bot_api_base": {"label": "OneBot API基础地址", "section": "basic/onebot"},
+    "onebot_access_token": {"visibility": "hidden",
+                            "label": "OneBot Access Token", "section": "basic/onebot"},
+    "onebot_secret": {"visibility": "hidden",
+                      "label": "OneBot Secret", "section": "basic/onebot"},
+    "max_message_length": {"label": "单条消息最大长度", "section": "llm/chat"},
+}

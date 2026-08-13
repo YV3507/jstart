@@ -76,7 +76,7 @@ async def generate_reply(
 
     memory_messages = await _build_memory_messages(ctx, long_term_memories)
 
-    from config.prompts import get_prompt_registry, setup_default_sections
+    from utils.prompts import get_prompt_registry, setup_default_sections
     registry = get_prompt_registry()
     if registry.section_count == 0:
         setup_default_sections(ctx._cfg.system_prompt.strip())

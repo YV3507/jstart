@@ -671,16 +671,20 @@ class SkillRegistry:
             return False
 
         class SkillDirHandler(FileSystemEventHandler):
+            """watchdog 事件处理器：.py/.json/.md 文件或新 Skill 包目录变化时触发 rediscover。"""
+
             def __init__(self, registry: "SkillRegistry"):
                 self.registry = registry
                 self._interested_suffixes: tuple[str, ...] = (".py", ".json", ".md")
 
             def on_modified(self, event):
+                """文件被修改时触发 rediscover（仅关注 .py/.json/.md 后缀）。"""
                 if not event.is_directory and str(event.src_path).endswith(self._interested_suffixes):
                     logger.debug(f"Skill 文件变化: {event.src_path}")
                     self.registry.discover()
 
             def on_created(self, event):
+                """文件或新 Skill 包目录创建时触发 rediscover。"""
                 if not event.is_directory and str(event.src_path).endswith(self._interested_suffixes):
                     logger.debug(f"Skill 文件创建: {event.src_path}")
                     self.registry.discover()
@@ -692,6 +696,7 @@ class SkillRegistry:
                         self.registry.discover()
 
             def on_deleted(self, event):
+                """文件或 Skill 包目录删除时触发 rediscover。"""
                 if not event.is_directory and str(event.src_path).endswith(self._interested_suffixes):
                     logger.debug(f"Skill 文件删除: {event.src_path}")
                     self.registry.discover()

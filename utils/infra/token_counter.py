@@ -38,6 +38,7 @@ _DEFAULT_ENCODING = "cl100k_base"
 # 缓存已加载的编码器实例
 _encoding_cache: dict[str, Any] = {}
 
+# tiktoken 可用性标志：由 enable_token_counter() 启动时探测设置
 _AVAILABLE = False
 
 

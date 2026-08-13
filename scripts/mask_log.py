@@ -3,6 +3,12 @@
 """
 智能脱敏脚本：针对 NoneBot 日志格式，精确替换敏感数字（QQ号、群号、消息ID等），
 保留前三位和后三位，中间用星号填充，避免误伤其他数字（端口号、文件大小等）。
+
+用法：
+    python scripts/mask_log.py <日志文件或通配符模式> ...
+
+示例：
+    python scripts/mask_log.py logs/console.log.[0-9]* logs/console.error.log.[0-9]*  # 对轮转后的旧日志脱敏
 """
 
 import glob
@@ -37,7 +43,7 @@ def mask_log_file(file_path: str) -> None:
         (r"(Message )(\d{5,11})( from)", lambda m: m.group(1) + mask_number(m.group(2)) + m.group(3)),
         # from 123456789@
         (r"(from )(\d{5,11})(@)", lambda m: m.group(1) + mask_number(m.group(2)) + m.group(3)),
-        # [群:123456789]
+        # [群:987654321]
         (r"(\[群:)(\d{5,11})(\])", lambda m: m.group(1) + mask_number(m.group(2)) + m.group(3)),
         # [reply:id=123456789]
         (r"(\[reply:id=)(\d{5,11})(\])", lambda m: m.group(1) + mask_number(m.group(2)) + m.group(3)),

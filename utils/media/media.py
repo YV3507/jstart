@@ -10,10 +10,10 @@ import asyncio
 
 from base.config_view_base import get_config_view
 from core.config_view import NetworkConfig
-from core.tools.fetch_url import _assert_public_url
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.network.http_client import build_async_client
+from utils.network.ssrf import assert_public_url
 from utils.throttle import common_retry
 
 
@@ -27,6 +27,7 @@ _semaphore_version = 0
 
 
 def _get_download_semaphore() -> asyncio.Semaphore:
+    """惰性获取图片下载并发信号量（配置变更由热重载重置）。"""
     global _DOWNLOAD_SEMAPHORE
     if _DOWNLOAD_SEMAPHORE is None:
         _DOWNLOAD_SEMAPHORE = asyncio.Semaphore(_get_cfg().image_download_concurrency)
@@ -34,6 +35,7 @@ def _get_download_semaphore() -> asyncio.Semaphore:
 
 
 def _get_ocr_semaphore() -> asyncio.Semaphore:
+    """惰性获取 OCR/图像描述并发信号量（配置变更由热重载重置）。"""
     global _OCR_SEMAPHORE
     if _OCR_SEMAPHORE is None:
         _OCR_SEMAPHORE = asyncio.Semaphore(_get_cfg().ocr_concurrency)
@@ -74,7 +76,7 @@ async def download_image(url: str, timeout: float = 10.0) -> bytes | None:
     """
     # SSRF 防护：图片 URL 来自群消息等用户可控输入，必须校验目标解析到公网地址，
     # 防止恶意消息诱导机器人访问内网服务/云元数据接口（169.254.169.254 等）
-    block_reason = await asyncio.to_thread(_assert_public_url, url)
+    block_reason = await asyncio.to_thread(assert_public_url, url)
     if block_reason:
         logger.warning(f"下载图片被 SSRF 防护拦截: {url[:80]} → {block_reason}")
         return None
@@ -161,12 +163,23 @@ async def store_images_as_memory(
     user_name: str,
     memory_service,
     image_caption_service,
-    precomputed_captions: list[str] | None = None,   # 新增参数
+    precomputed_captions: list[str] | None = None,
 ):
     """
     将图片描述存储到长期记忆（后台任务）。
 
-    如果提供了 precomputed_captions，则直接使用这些描述，不再重复调用 API。
+    如果提供了 precomputed_captions，则直接使用这些描述，不再重复调用 API；
+    描述为空或错误占位符（[ERROR:...]）的图片跳过不存储。
+
+    Args:
+        conversation_id: 会话 ID
+        images_data: 图片二进制数据列表
+        user_id: 发送者用户 ID
+        user_name: 发送者昵称
+        memory_service: 记忆存储服务实例
+        image_caption_service: 图像描述服务实例
+        precomputed_captions: 预计算的图片描述列表（与 images_data 对齐），
+            未提供的图片将现场调用描述服务生成
     """
     if not memory_service or not image_caption_service:
         return

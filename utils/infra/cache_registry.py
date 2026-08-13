@@ -45,6 +45,7 @@ def register_cache_cleaner(cleaner: Callable[[], Any]) -> None:
 
 
 def clear_all_caches() -> None:
+    """按注册顺序执行全部缓存清理器（失败不阻断后续），用于热重载前清空旧状态。"""
     cleaners = get_cleaners()
     logger.info(f"开始清理全局缓存，共 {len(cleaners)} 个清理器")
     for cleaner in cleaners:

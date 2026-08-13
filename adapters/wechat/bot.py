@@ -289,7 +289,11 @@ class WeChatBotAdapter:
         #                （跳过 memes.db 标签解析，mface 也降为 [表情]）
         # 随后 degrade_reply 兜底清理可能残留的 CQ 码，两种模式均执行。
         use_meme_label = self._cfg.wechat_degrade_mode != "text_only"
-        text = onebot_message_to_text(message, use_meme_label=use_meme_label)
+        # onebot_message_to_text 在解析表情标签时会查询 memes.db（同步 SQLite），
+        # 经 asyncio.to_thread 卸载到线程池，避免阻塞事件循环热路径。
+        text = await asyncio.to_thread(
+            onebot_message_to_text, message, use_meme_label=use_meme_label
+        )
         if not text.strip():
             text = "（空消息）"
         text = degrade_reply(text)

@@ -175,3 +175,57 @@ EFFORT_ADJUST_COOLDOWN = 3
 
 EFFORT_ADJUST_MAX_LEVEL = "high"
 """AI 可自主调整到的最高 effort 级别。系统硬上限，防止 AI 滥用 high 资源。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "llm_api_base": {"label": "LLM API地址", "section": "llm/connection"},
+    "llm_api_key": {"visibility": "write_only",
+                    "label": "LLM API 密钥", "section": "llm/connection"},
+    "llm_model": {"label": "默认模型", "section": "llm/connection"},
+    "llm_timeout": {"label": "请求超时(秒)", "section": "llm/connection"},
+    "llm_http_max_connections": {"label": "HTTP最大连接数", "section": "llm/connection"},
+    "llm_http_max_keepalive_connections": {"label": "HTTP最大保持连接数", "section": "llm/connection"},
+    "llm_http_keepalive_expiry": {"label": "HTTP连接保持时间(秒)", "section": "llm/connection"},
+    "effort_low_model": {"label": "Low Effort 模型", "section": "llm/effort"},
+    "effort_low_max_tokens": {"label": "Low Effort 最大 Token", "section": "llm/effort"},
+    "effort_low_temperature": {"label": "Low Effort 温度", "section": "llm/effort"},
+    "effort_low_memory_top_k": {"label": "Low Effort 记忆检索条数", "section": "llm/effort"},
+    "effort_low_enable_query_rewrite": {"label": "Low Effort 查询改写", "section": "llm/effort"},
+    "effort_low_enable_ai_retrieval": {"label": "Low Effort AI 检索", "section": "llm/effort"},
+    "effort_medium_model": {"label": "Medium Effort 模型", "section": "llm/effort"},
+    "effort_medium_max_tokens": {"label": "Medium Effort 最大 Token", "section": "llm/effort"},
+    "effort_medium_temperature": {"label": "Medium Effort 温度", "section": "llm/effort"},
+    "effort_medium_memory_top_k": {"label": "Medium Effort 记忆检索条数", "section": "llm/effort"},
+    "effort_medium_enable_query_rewrite": {"label": "Medium Effort 查询改写", "section": "llm/effort"},
+    "effort_medium_enable_ai_retrieval": {"label": "Medium Effort AI 检索", "section": "llm/effort"},
+    "effort_high_model": {"label": "High Effort 模型", "section": "llm/effort"},
+    "effort_high_max_tokens": {"label": "High Effort 最大 Token", "section": "llm/effort"},
+    "effort_high_temperature": {"label": "High Effort 温度", "section": "llm/effort"},
+    "effort_high_memory_top_k": {"label": "High Effort 记忆检索条数", "section": "llm/effort"},
+    "effort_high_enable_query_rewrite": {"label": "High Effort 查询改写", "section": "llm/effort"},
+    "effort_high_enable_ai_retrieval": {"label": "High Effort AI 检索", "section": "llm/effort"},
+    "effort_adjust_cooldown": {"label": "Effort 调整冷却期", "section": "llm/effort"},
+    "effort_adjust_max_level": {"label": "Effort 调整上限", "section": "llm/effort"},
+    "enable_cache_monitor": {"label": "缓存命中率监控", "section": "llm/cache"},
+    "enable_cache_hit_warning": {"label": "缓存命中率告警", "section": "llm/cache"},
+    "enable_cache_system_prompt_warning": {"label": "系统提示词变更检测", "section": "llm/cache"},
+    "cache_hit_rate_threshold": {"label": "缓存命中率阈值(%)", "section": "llm/cache"},
+    "cache_hit_streak_limit": {"label": "缓存命中率连续告警次数", "section": "llm/cache"},
+    "system_prompt": {"label": "系统提示词", "section": "llm/chat"},
+    "enable_vision": {"label": "启用主模型视觉识别", "section": "llm/chat"},
+    "enable_mermaid_render": {"label": "Mermaid 图表渲染", "section": "llm/mermaid"},
+    "mermaid_render_service": {"label": "Mermaid 渲染服务地址", "section": "llm/mermaid"},
+    "mermaid_cache_dir": {"visibility": "read_only",
+                          "label": "Mermaid 缓存路径", "section": "llm/mermaid"},
+    "mermaid_render_timeout": {"label": "Mermaid 渲染超时(秒)", "section": "llm/mermaid"},
+    "deepseek_reasoner_model": {"label": "深度思考模型", "section": "security/routing"},
+}

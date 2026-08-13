@@ -28,6 +28,8 @@ from utils.network.http_client import build_async_client
 
 
 class CustomImageCaptionService(ImageCaptionService):
+    """通用 HTTP API 图像描述服务（base64 图片输入 + 文本描述输出）。"""
+
     def __init__(self, api_url: str, api_key: str, model: str = "general", timeout: int = 10):
         self.api_url = api_url
         self.api_key = api_key
@@ -35,6 +37,7 @@ class CustomImageCaptionService(ImageCaptionService):
         self.timeout = timeout
 
     async def caption_image(self, image_data: bytes) -> str | None:
+        """调用自定义 API 生成图片描述，失败时返回 None。"""
         try:
             img_base64 = base64.b64encode(image_data).decode("utf-8")
             payload = {"image": img_base64, "model": self.model}

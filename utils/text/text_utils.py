@@ -15,6 +15,7 @@ from utils.infra.logger import logger
 
 
 def mask_qq(qq: int | str | None) -> str:
+    """QQ 号脱敏：长度 ≤6 全遮蔽，否则保留首 3 尾 3 位，中间用 * 填充。"""
     if qq is None:
         # None 表示"未知账号"，返回 N/A 而非 "****"（后者会误导为真实脱敏号）
         return "N/A"
@@ -26,6 +27,7 @@ def mask_qq(qq: int | str | None) -> str:
 
 
 def truncate_msg(msg: str, max_len: int = 100) -> str:
+    """截断消息用于日志显示：换行替换为空格，超长追加省略号。"""
     if not msg:
         return ""
     msg = msg.replace("\n", " ").replace("\r", "")
@@ -33,7 +35,7 @@ def truncate_msg(msg: str, max_len: int = 100) -> str:
 
 
 def log_sent_message(event, reply_text: str = "", is_forward: bool = False, segment_count: int = 0):
-
+    """记录已发送消息日志：区分群聊/私聊/未知事件，账号与群号脱敏。"""
     # 协议无关事件的 group_id 属性恒存在（私聊时为 None），
     # 需按值判断而非 hasattr，避免私聊被误记为群聊。
     group_id = getattr(event, "group_id", None)

@@ -6,7 +6,6 @@
 core/services/image_caption.py 保留为门面（含 create_image_caption_service 工厂函数）。
 
 模块：
-  __init__.py   → create_image_caption_service() 工厂函数
   mock.py       → MockImageCaptionService（测试/降级）
   aliyun.py     → AliyunImageCaptionService（阿里云百炼）
   baidu.py      → BaiduImageCaptionService（百度智能云）

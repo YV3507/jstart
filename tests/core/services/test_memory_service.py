@@ -4,6 +4,7 @@
 测试记忆服务初始化
 """
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,6 +12,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+# Windows 上 Path("/tmp/...") 解析为 D:\tmp（可能无写权限），
+# 统一改用系统临时目录承载测试文件写入。
+_TMP_DIR = Path(tempfile.gettempdir())
 
 from core.config_view import MemoryServiceConfig
 
@@ -38,7 +43,7 @@ class TestMemoryServiceInit(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         await service._ensure_initialized()
 
         mock_chromadb.assert_called_once_with(
@@ -56,7 +61,7 @@ class TestMemoryServiceInit(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         await service._ensure_initialized()
 
         mock_client.get_or_create_collection.assert_called_once_with(
@@ -111,7 +116,7 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -151,7 +156,7 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -169,7 +174,7 @@ class TestMemoryServiceSearch(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -195,7 +200,7 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -215,7 +220,7 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -236,7 +241,7 @@ class TestMemoryServiceAdd(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -267,7 +272,7 @@ class TestMemoryServiceClose(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True
@@ -286,7 +291,7 @@ class TestMemoryServiceClose(unittest.IsolatedAsyncioTestCase):
         mock_chromadb.return_value = mock_client
 
         from memory.chroma_backend import ChromaMemoryBackend
-        service = ChromaMemoryBackend(db_path="/tmp/test_memory", cfg=_MOCK_MEMORY_CFG)
+        service = ChromaMemoryBackend(db_path=str(_TMP_DIR / "test_memory"), cfg=_MOCK_MEMORY_CFG)
         service._client = mock_client
         service._collection = mock_collection
         service._initialized = True

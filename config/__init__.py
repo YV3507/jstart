@@ -2,72 +2,17 @@
 Jstart 全局默认配置文件
 所有运行参数均在此定义，可通过同级 `.env` 文件或 WebUI 进行覆盖。
 
-配置分组一览（按业务域组织，与 WebUI CONFIG_SECTIONS 对齐）：
-
-config/fields/core.py
-  服务基础配置         — host, port, log_level, log_format, command_start
-  容器路径映射         — container_host_home_map
-  OneBot 适配器        — one_bot_api_base, onebot_access_token, onebot_secret, one_bot_adapter_mode
-  其他                 — max_message_length
-
-config/fields/access.py
-  管理员与白名单       — admin_ids, admin_ratelimit_exemption, allowed_group_ids,
-                         allowed_friend_ids, private_chat_list_mode, blacklist_user_ids
-  关键词触发           — keyword_list, keyword_match_mode, keyword_at_priority
-
-config/fields/llm.py
-  LLM 连接与模型       — llm_api_key, llm_api_base, llm_model, llm_timeout, ...
-  Mermaid 图表渲染     — enable_mermaid_render, mermaid_render_service, ...
-  系统提示词           — system_prompt, deepseek_reasoner_model
-  缓存监控             — cache_hit_rate_threshold, cache_hit_streak_limit, ...
-
-config/fields/message.py
-  消息处理             — forward_threshold, message_dedup_ttl, parse_cache_ttl, ...
-  短期上下文           — context_max_turns, context_expire_time, ...
-  短期摘要             — short_term_memory_summary_threshold, ...
-  热迁移评分           — hot_migration_personal_kw, ...
-
-config/fields/vision.py
-  OCR 配置             — baidu_ocr_api_key, baidu_ocr_secret_key, ...
-  图像描述与并发       — image_caption_provider, aliyun_image_caption_*, ...
-
-config/fields/security.py
-  内容审核             — baidu_audit_api_key, content_blacklist, ...
-  智能路由与注入检测   — enable_adaptive_routing, routing_*, ...
-  上下文安全扫描       — enable_context_security_scan, ...
-  自动黑名单           — enable_auto_blacklist, ...
-
-config/fields/memory.py
-  长期记忆与 RAG       — enable_long_term_memory, memory_backend, ...
-  嵌入模型             — dashscope_embedding_model, ...
-  ChromaDB 配置        — chromadb_host, chromadb_port, ...
-  文件记忆存储         — file_memory_log_dir, file_memory_db_path, ...
-  检索与重排序         — rerank_api_key, ...
-
-config/fields/interaction.py
-  互动（戳一戳）       — poke_response_enable, poke_response_mode, ...
-  表情包               — enable_auto_collect_meme, meme_storage_path, ...
-
-config/fields/ratelimit.py
-  用户级限流           — enable_ratelimit, ratelimit_window, ...
-  全局限流             — global_ratelimit_enable, global_ratelimit_window, ...
-
-config/fields/agent.py
-  Agent 配置           — enable_agent, agent_max_iterations, ...
-  上下文水位管理       — water_level_green_ratio, context_window_size, ...
-  自动压缩             — auto_compact_pct, compaction_*, ...
-  工具结果卸载         — default_max_result_chars, ...
-  插件系统             — enable_plugin_system, plugin_external_dir, ...
-  联网搜索             — web_search_api_type, brave_search_api_key, ...
-  工具独立开关         — enable_search_memory, enable_fetch_url, ...
-
-config/fields/webui.py
-  WebUI 管理           — webui_enabled, webui_mount_path, webui_secret_key, ...
-
-config/fields/wechat.py
-  微信桥接             — wechat_enable, wechat_fake_qq_base, ...
-  心跳保活             — wechat_heartbeat_interval, ...
-  表情包映射           — wechat_meme_db_path
+模块结构（配置分组按业务域组织，与 WebUI CONFIG_SECTIONS 对齐）：
+  config/fields/*.py（12 个业务域模块）
+      配置默认值常量 + 底部 FIELD_META 元数据（见 config/field_meta.py）。
+      字段的分组与清单以各模块 FIELD_META 的 section 项为唯一来源，
+      并经 config/config_sections.py 的 CONFIG_SECTIONS 呈现于 WebUI，
+      不再在此处手工维护字段列表。
+  config/presets/            — 配置预设（最低优先级默认值层）
+  config/field_meta.py       — FIELD_META 聚合器与派生视图
+  config/field_registry.py   — 可见性/可写字段/标签派生层
+  config/config_sections.py  — WebUI 分节与卡片元数据
+  config/config_loader.py    — Settings 元类与加载/校验/热重载
 """
 
 from config.fields.access import *
@@ -83,3 +28,38 @@ from config.fields.vision import *
 from config.fields.webui import *
 from config.fields.wechat import *
 from config.presets import CONFIG_PRESETS  # noqa: F401 — 配置预设，供 WebUI 和测试使用
+
+# =============================================================================
+# CONFIG_PRESET 预设应用（最低优先级默认值层）
+# -----------------------------------------------------------------------------
+# 优先级链：系统环境变量 > .env > settings.json > CONFIG_PRESET 预设 > 字段默认值
+# 预设仅覆盖 config/fields/*.py 中的默认值常量（位于最低优先级），
+# 不会覆盖 .env / settings.json / 系统环境变量中已显式设置的值。
+#
+# 默认预设为 full（满配置运行）：专门的性能优化（RTK 过滤、缓存预热、水位管理、
+# 自动压缩等）使 full 功能集在 2C2G 服务器即约 65% 内存（文件记忆后端，未开 ChromaDB）。
+# 更低配可设 CONFIG_PRESET=balanced（阉割联网搜索/图像描述/知识库/重排序），
+# 仅验证核心对话可设 CONFIG_PRESET=minimal。
+# =============================================================================
+
+import os as _os
+
+_CURRENT_PRESET = _os.environ.get("CONFIG_PRESET", "full").strip().lower()
+_ACTIVE_PRESET = CONFIG_PRESETS.get(_CURRENT_PRESET)
+if _ACTIVE_PRESET is not None:
+    for _key, _value in _ACTIVE_PRESET.get("suggested_overrides", {}).items():
+        if _key in globals():
+            globals()[_key] = _value
+
+# =============================================================================
+# 聚合字段元数据（FIELD_META）
+# -----------------------------------------------------------------------------
+# 汇总各 config/fields/*.py 模块的 FIELD_META（见 config/field_meta.py），
+# 覆盖上面 star-import 带入的各模块同名属性，使 config.FIELD_META 为全量
+# 元数据；constants / config_sections 均由此派生。
+# 元类会跳过该名称，不会映射为配置字段。
+# =============================================================================
+from config import field_meta as _field_meta
+
+FIELD_META = _field_meta.FIELD_META  # noqa: F811 — 覆盖 star-import 带入的属性
+

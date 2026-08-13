@@ -7,10 +7,10 @@
  */
 
 import React, { useCallback, useEffect } from 'react';
-import { Form, Input, TextArea, Stepper, Selector, Button, Card } from 'antd-mobile';
+import { Form, Input, TextArea, Stepper, Selector, Button, Card, Toast } from 'antd-mobile';
 import { proxyTest } from '@shared/services/connectionTest';
-import { GENERAL_PROXY_TEMPLATES } from '../templates';
-import { formatJsonField, parseRequestBody, parseHeaders } from '../utils';
+import { GENERAL_PROXY_TEMPLATES } from '@shared/utils/connectionTestTemplates';
+import { formatJsonField, parseRequestBody, parseHeaders } from '@shared/utils/connectionTestUtils';
 import ResultView from '../ResultView';
 import type { TestResult } from '@shared/types';
 
@@ -145,7 +145,7 @@ const ProxyTestPanel: React.FC<Props> = ({ testing, result, onTestStart, onTestE
                   size="mini"
                   fill="none"
                   color="primary"
-                  onClick={() => formatJsonField(form, 'headers')}
+                  onClick={() => formatJsonField(form, 'headers', (m) => Toast.show({ icon: 'fail', content: m }))}
                 >
                   格式化 JSON
                 </Button>
@@ -169,7 +169,7 @@ const ProxyTestPanel: React.FC<Props> = ({ testing, result, onTestStart, onTestE
                     size="mini"
                     fill="none"
                     color="primary"
-                    onClick={() => formatJsonField(form, 'body')}
+                    onClick={() => formatJsonField(form, 'body', (m) => Toast.show({ icon: 'fail', content: m }))}
                   >
                     格式化 JSON
                   </Button>

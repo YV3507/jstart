@@ -1,6 +1,6 @@
-# config/prompts.py
+# utils/prompts.py
 """
-PromptRegistry — 分层系统提示词注册表
+PromptRegistry — 分层系统提示词注册表（由 config/prompts.py 迁入）。
 
 架构：
   PromptRegistry 将系统提示词拆分为静态/动态两部分，通过 Order 值区分。
@@ -50,6 +50,7 @@ class PromptSection:
 
     @property
     def is_static(self) -> bool:
+        """是否属于静态部分（order < 1000，可被缓存）。"""
         return self.order < _STATIC_BOUNDARY_ORDER
 
 
@@ -142,14 +143,17 @@ class PromptRegistry:
 
     @property
     def section_count(self) -> int:
+        """已注册的章节总数。"""
         return len(self._sections)
 
     @property
     def static_sections(self) -> list[str]:
+        """静态章节名称列表（按渲染顺序）。"""
         return [n for n in self._order if self._sections[n].is_static]
 
     @property
     def dynamic_sections(self) -> list[str]:
+        """动态章节名称列表（按渲染顺序）。"""
         return [n for n in self._order if not self._sections[n].is_static]
 
 

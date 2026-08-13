@@ -23,16 +23,22 @@ if str(PROJECT_ROOT) not in sys.path:
 # ---------------------------------------------------------------------------
 # Module-level mocks
 # ---------------------------------------------------------------------------
-_MOCKED_KEYS = []
-for _mod_name in ("nonebot", "nonebot.adapters", "nonebot.adapters.onebot",
-                   "nonebot.adapters.onebot.v11"):
-    if _mod_name not in sys.modules:
-        sys.modules[_mod_name] = MagicMock()
-        _MOCKED_KEYS.append(_mod_name)
+# 【2026-08】pipeline/steps/* 已改用 TYPE_CHECKING 导入 nonebot 类型，
+# 模块级 mock 注入已不再必要。移除注入以避免 pytest 收集后续测试模块时
+# sys.modules["nonebot"] 被 MagicMock 污染（导致 commands 等模块级
+# import nonebot 的收集报错）。若未来 steps 恢复模块级 nonebot 依赖，
+# 请恢复此注入。
+# _MOCKED_KEYS = []
+# for _mod_name in ("nonebot", "nonebot.adapters", "nonebot.adapters.onebot",
+#                    "nonebot.adapters.onebot.v11"):
+#     if _mod_name not in sys.modules:
+#         sys.modules[_mod_name] = MagicMock()
+#         _MOCKED_KEYS.append(_mod_name)
 
 
 def tearDownModule():
-    for _k in _MOCKED_KEYS:
+    # 兼容保留：模块级 mock 注入已移除（见上方注释），无需清理
+    for _k in getattr(sys, "_pipeline_steps_mocked_keys", ()):
         sys.modules.pop(_k, None)
 
 

@@ -39,6 +39,17 @@ class AdjustEffortTool(BaseTool):
     requires_conversation_id = False
 
     async def execute(self, **kwargs) -> str:
+        """执行 effort 调整（占位实现）。
+
+        此工具不实际执行任何操作：调用由 agent_service._run_loop()
+        拦截后解析参数并应用资源预算调整。
+
+        Args:
+            **kwargs: 包含 level（目标级别）与 reason（调整原因）
+
+        Returns:
+            形如 "effort_adjust:{level}:{reason}" 的标记字符串
+        """
         # 此工具不实际执行任何操作
         # 实际逻辑在 agent_loop 中拦截处理
         level = kwargs.get("level", "low")

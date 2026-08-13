@@ -204,6 +204,7 @@ def reset() -> int:
 
 
 def get_lock() -> asyncio.Lock:
+    """获取压缩历史访问锁（模块级单例）。"""
     return _lock
 
 

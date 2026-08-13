@@ -1,4 +1,13 @@
 # config/presets/minimal.py
+"""
+最小化配置预设（作为所有预设的合并基底）。
+
+仅保留核心对话能力，关闭全部可选功能（内容审核、路由、长期记忆、
+Agent、联网搜索、WebUI 等），适合 1C2G 低配云服务器或功能子集验证。
+
+config/presets/__init__.py 以本预设的 suggested_overrides 作为基底，
+与其他预设的差异项合并生成完整 overrides。
+"""
 # 注意：仅保留与字段默认值不同的覆盖项（no-op 覆盖已于 2026-08-01 清理）
 PRESET = {
     "description": "最小化配置 — 仅保留核心对话，关闭所有可选功能。适合 1C2G 低配云服务器或功能验证",

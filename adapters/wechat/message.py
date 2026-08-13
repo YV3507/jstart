@@ -23,6 +23,8 @@
 import re
 from collections.abc import Callable
 
+from utils.infra.logger import logger
+
 _HASH_PATTERN = re.compile(r"([0-9a-fA-F]{64})")
 
 try_resolve_meme_label: Callable[[str], str | None] | None = None
@@ -34,7 +36,7 @@ try_resolve_meme_label: Callable[[str], str | None] | None = None
   输出：匹配的标签名（如 "开心"），或 None（未匹配）
 
 注入时机：由 WeChatBotAdapter.__init__() 在启动时设置。
-默认值：None，此时图片降级为 generi"[图片]" 或 "[表情]"。
+默认值：None，此时图片降级为 generic "[图片]" 或 "[表情]"。
 """
 
 
@@ -136,8 +138,9 @@ def _extract_quoted_text(msg) -> str:
             ref_result = _parse_message_item(msg_item)
             if ref_result:
                 return ref_result
-    except Exception:
-        pass
+    except Exception as e:
+        # iLink 引用消息结构解析失败：降级为空字符串，留 debug 日志便于排障
+        logger.debug(f"解析微信引用消息结构失败: {e}")
 
     return ""
 

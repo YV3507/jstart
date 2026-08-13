@@ -55,6 +55,7 @@ def _extract_json(content: str) -> dict:
 
 
 class FilePersonalityMixin:
+    """人格文件生成与实体关系提取混入。"""
     if TYPE_CHECKING:
         _cfg: Any
         _personality_dir: Any
@@ -63,6 +64,7 @@ class FilePersonalityMixin:
         def _get_cfg(self) -> Any: ...
         async def _get_conn(self) -> Any: ...
     async def _update_personality_file(self, all_records: list[dict], retention_days: int = 90):
+        """汇总记忆记录生成 core_facts.md 与 user_facts.md（记录量大时追加叙事摘要）。"""
         self._personality_dir.mkdir(parents=True, exist_ok=True)
 
         now = time.time()
@@ -208,6 +210,7 @@ class FilePersonalityMixin:
                 logger.error(f"生成叙事摘要失败: {e}")
 
     async def _extract_entities_from_summary(self, summary_text: str, conversation_id: str) -> None:
+        """调用 LLM 从摘要中提取实体与关系并写入图谱表（受配置开关控制）。"""
         if not summary_text:
             return
         cfg = self._get_cfg()
@@ -293,6 +296,7 @@ class FilePersonalityMixin:
             logger.error(f"实体提取失败: {e}")
 
     async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
+        """按实体名模糊检索关联关系，返回 "主语 谓词 宾语" 文本行。"""
         try:
             conn = await self._get_conn()
             cursor = await conn.execute(

@@ -42,6 +42,11 @@ from utils.throttle import check_global_rate_limit, common_retry_with_5xx
 
 
 class OpenAIService(Configurable, LLMService):
+    """OpenAI 兼容 LLM 服务实现。
+
+    封装对话调用（call）、工具调用（call_with_tools）与自适应路由（adaptive_router），
+    内置全局限流检查、5xx 重试、缓存用量追踪与 Budget Guard 预算裁剪。
+    """
     _config_cls = LLMServiceConfig
 
     def __init__(self, cfg: LLMServiceConfig | None = None):

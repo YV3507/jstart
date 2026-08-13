@@ -1,22 +1,53 @@
 # 架构设计文档
 
-本文档详细描述 Jstart 的整体架构、核心组件、数据流以及关键设计决策，旨在帮助开发者理解系统内部运作并进行二次开发。
+> 本文档是 Jstart 整体架构、核心组件、数据流与关键设计决策的权威说明，面向二次开发与维护。
+> 阅读建议：新读者从 [一、概述](#一概述) 开始，按目录顺序阅读；已熟悉系统的开发者可直接跳到感兴趣的小节。
+> 扩展类指南见独立文档：[二次开发指南](dev-guide.md)、[插件开发指南](plugin-development.md)、[生产部署与运维](deployment.md)。
+
+## 目录
+
+- [一、概述](#一概述)
+- [二、后端架构](#二后端架构)
+  - [2.1 分层设计](#21-分层设计)
+  - [2.2 服务定位器模式](#22-服务定位器模式)
+  - [2.3 消息处理流程](#23-消息处理流程)
+  - [2.3.1 Pipeline 事务性回滚](#231-pipeline-事务性回滚)
+  - [2.4 配置管理与热重载](#24-配置管理与热重载)
+  - [2.5 安全体系](#25-安全体系)
+  - [2.6 Agent 工具调用](#26-agent-工具调用)
+  - [2.6.1 插件系统（运行时钩子）](#261-插件系统运行时钩子)
+  - [2.7 限流与重试](#27-限流与重试)
+  - [2.8 字段可见性系统](#28-字段可见性系统)
+  - [2.9 日志架构](#29-日志架构)
+  - [2.10 熔断器](#210-熔断器)
+- [三、前端架构](#三前端架构)
+- [四、数据持久化](#四数据持久化)
+  - [4.1 长期记忆（门面模式 + 双后端）](#41-长期记忆门面模式-双后端)
+  - [4.2 表情包 (SQLite)](#42-表情包-sqlite)
+  - [4.3 配置持久化 (JSON)](#43-配置持久化-json)
+- [五、部署架构](#五部署架构)
+- [六、扩展指南](#六扩展指南)
+- [七、全局状态管理](#七全局状态管理)
+- [八、架构设计决策（ADR）](#八架构设计决策adr)
+- [附 A：启动生命周期与状态机](#附-a启动生命周期与状态机)
+- [附 B：并发与异步模型](#附-b并发与异步模型)
 
 ---
 
 ## 一、概述
 
-Jstart 采用**协议前置（Protocol-First）+ 前后端分离 + 分层服务化**的架构。
+Jstart 采用**协议前置（Protocol-First）+ 前后端分离 + 分层服务化**的架构：
 
-- **协议层**：通过 `base/` 中定义的协议抽象（`MessageEvent`、`BotProtocol`、`IncomingMessage`、`OutgoingMessage`）使所有业务逻辑与具体通信协议解耦。
-- **适配器层**：`adapters/` 目录存放各协议的实现（当前内置 `onebot_v11/` 和 `wechat/`），负责将平台原生事件/API 转换为协议抽象。
-- **后端**：核心业务逻辑（LLM、记忆、审核等）完全依赖于协议抽象，通过**服务定位器模式**管理服务实例，通过 `MessageContext` + 处理步骤管道串联完整生命周期。
+- **协议层**（`base/`）：定义协议无关的抽象（`MessageEvent`、`BotProtocol`、`IncomingMessage`、`OutgoingMessage`），使所有业务逻辑与具体通信协议解耦。
+- **适配器层**（`adapters/`）：存放各协议的实现（当前内置 `onebot_v11/` 和 `wechat/`），负责将平台原生事件/API 转换为协议抽象。
+- **后端**：核心业务逻辑（LLM、记忆、审核等）完全依赖协议抽象，通过**服务定位器模式**管理服务实例，通过 `MessageContext` + 处理步骤管道串联完整生命周期。
 - **管理面**：基于 FastAPI 的 WebUI 子应用，通过 RESTful API 提供管理界面（可选 SPA 前端）。
 
 这种设计的核心优势：
-  - **零协议耦合**：添加新平台（Telegram、Discord、Minecraft 等）只需编写新的适配器，无需修改任何业务代码。
-  - **可测试性**：所有业务逻辑可 mock 几个抽象接口完成测试，无需启动完整的协议栈。
-  - **渐进式迁移**：现有 NoneBot2 事件处理器可直接在入口处增补一行协议转换代码，逐步过渡。
+
+- **零协议耦合**：添加新平台（Telegram、Discord、Minecraft 等）只需编写新的适配器，无需修改任何业务代码。
+- **可测试性**：所有业务逻辑可 mock 几个抽象接口完成测试，无需启动完整的协议栈。
+- **渐进式迁移**：现有 NoneBot2 事件处理器可直接在入口处增补一行协议转换代码，逐步过渡。
 
 整体技术栈与部署示意：
 
@@ -94,7 +125,7 @@ graph LR
 | **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
 | **应用层** | `core/services/`, `pipeline/runner.py`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具（runner.py 编排 12 步管线，MessageContext 提供步骤方法） |
 | **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：21 个导出 ConfigView + 1 个未导出共享基类（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
-| **工具层** | `core/tools/`, `config/prompts.py`, `utils/infra/decorators.py` | Agent 工具注册表 + PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
+| **工具层** | `core/tools/`, `utils/prompts.py`, `utils/infra/decorators.py` | Agent 工具注册表 + PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
 ### 2.2 服务定位器模式
@@ -104,9 +135,10 @@ graph LR
 类型化的访问器（`Services.llm()`、`Services.require_llm()` 等）和进阶 API（`typed_get`、`isolate` 上下文管理器）定义详见 [`base/service_registry.py`](../base/service_registry.py)。
 
 这种模式的优势：
-- 解耦服务消费者与具体实现，方便替换（如 Mock 服务）。
-- 支持热重载：`/重载服务` 时清空注册表、关闭旧服务、重新初始化即可。
-- 类型安全：类型化访问器提供 IDE 自动补全和静态类型检查。
+
+- **解耦**：服务消费者与具体实现分离，方便替换（如 Mock 服务）。
+- **热重载友好**：`/重载服务` 时清空注册表、关闭旧服务、重新初始化即可。
+- **类型安全**：类型化访问器提供 IDE 自动补全和静态类型检查。
 
 ### 2.3 消息处理流程
 
@@ -258,36 +290,78 @@ sequenceDiagram
     end
 ```
 
-> **机器人昵称获取**：通过 `BotProtocol.get_self_info()` 获取。空昵称 fallback 为 `"小叽"`；获取失败（网络异常或 API 不支持）fallback 为 `"Bot"`，合并转发消息时使用此名称作为发送者。
-
-> **⚡ 并发安全与异步约定**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append；上下文条目缺失时——空闲过期 / 热重载清缓存 / LRU 清理——惰性重建最小条目并写入本轮历史，不丢弃），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码注释中。
-
-> **🧹 Pipeline 事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚。详见下方 [Pipeline 回滚](#231-pipeline-事务性回滚) 章节。
-
-> **📦 MessageContextData — 数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) 的 `MessageContextData` 类中。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。唯一构造方式：`from_base()`（协议前置模式）。
+> **关键约定**
+>
+> - **机器人昵称**：通过 `BotProtocol.get_self_info()` 获取。空昵称 fallback 为 `"小叽"`；获取失败（网络异常或 API 不支持）fallback 为 `"Bot"`，合并转发消息时使用此名称作为发送者。
+> - **并发安全与异步延迟**：Agent 历史采用延迟提交（本地副本 → `commit_agent_history()` 的 per-conversation 锁 append；上下文条目缺失时——空闲过期 / 热重载清缓存 / LRU 清理——惰性重建最小条目并写入本轮历史，不丢弃），管线在引用解析、路由+安全扫描、Mermaid 渲染、记忆存储四处执行异步延迟优化。并发锁协议（全局 `context_lock` → per-conversation 锁的双层顺序、`is_context_safe()`/`get_agent_history()`/`get_compressed_session()` 的锁保护模式、`.get()` 安全访问、reset 原子清理、`_enhance_task` 生命周期、fire-and-forget 异常处理）的完整规范定义在 [`pipeline/message_context.py`](../pipeline/message_context.py) 源码注释中。
+> - **数据容器拆分**：重构后 `MessageContext` 的纯数据承载职责已提取到 [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) 的 `MessageContextData` 类。`MessageContext` 组合此类的实例作为 `data` 属性，通过属性委托暴露字段，保持外部 API 兼容。唯一构造方式：`from_base()`（协议前置模式）。
+> - **事务性回滚**：`MessageContext` 支持资源跟踪和事务性回滚，详见下方 [2.3.1 Pipeline 事务性回滚](#231-pipeline-事务性回滚)。
 
 ### 2.3.1 Pipeline 事务性回滚
 
 `MessageContext` 在三个阶段支持资源跟踪和事务性回滚：
 
-1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）
+1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）。
 2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`。此外，handler 早期返回路径（权限/限流）中通过 `ctx._cancel_enhance_task()` 显式取消引用/转发解析后台任务。
-3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位
+3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位。
 
 管线步骤中的使用示例见源码 [`pipeline/message_context.py`](../pipeline/message_context.py#L282-L288) 中的 `track_resource()` 方法签名及调用处。
 
 设计保证：
-- **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空
-- **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务
-- **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志
+
+- **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空。
+- **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务。
+- **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志。
 
 ### 2.4 配置管理与热重载
 
-配置加载优先级：系统环境变量 > `.env` 文件 > `config/settings.json`（WebUI 持久化）> `config/fields/*.py` 默认值（注入 .env / JSON 时均不覆盖已有的系统环境变量）。场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`、`performance`、`debug`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。详见源码。
+#### 2.4.1 加载优先级与预设
 
-**配置校验**（`validate_config`）采用数据驱动注册表 `_VALIDATION_RULES`（[`config/config_loader.py`](../config/config_loader.py)）：18 条规则由 `_ValidationRule` dataclass 描述（level / condition / message），`_evaluate_rule()` 统一评估；新增配置的校验只需追加一条规则，与元类自动映射的"字段自动"对称。
+配置加载优先级：系统环境变量 > `.env` 文件 > `config/settings.json`（WebUI 持久化）> `CONFIG_PRESET` 预设 > `config/fields/*.py` 默认值（注入 .env / JSON 时均不覆盖已有的系统环境变量）。
 
-#### ConfigView 依赖注入（核心架构）
+```text
+[config_loader.py]
+    │
+    ├─ .env                   (高优先级，手动编辑)
+    │
+    ├─ config/settings.json   (中优先级，WebUI 写入)
+    │
+    ├─ config/presets/        (预设层：启动时自动应用，默认 full)
+    │   ├── minimal.py        (唯一完整基底)
+    │   ├── balanced.py
+    │   └── full.py
+    │
+    └─ config/__init__.py     (低优先级，字段默认值，单一真实来源)
+```
+
+场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。**预设于启动时自动应用到字段默认值层**（`config/__init__.py` 末尾），未设置 `CONFIG_PRESET` 时默认使用 `full`；切换预设需重启进程，任一字段仍可被 `.env` / `settings.json` / 系统环境变量单独覆盖。详见源码。
+
+> **配置字段定义文件**：各配置项的默认值、说明、分组定义在 `config/fields/` 目录下的 **12 个文件**中（按业务域拆分）：
+>
+> | 文件 | 内容 |
+> |------|------|
+> | [`config/fields/core.py`](../config/fields/core.py) | 服务基础（host/port/log_level/command_start）+ 容器路径映射 + OneBot 适配器 |
+> | [`config/fields/llm.py`](../config/fields/llm.py) | LLM 连接与模型 + Mermaid 图表渲染 + 系统提示词 + 缓存监控 |
+> | [`config/fields/memory.py`](../config/fields/memory.py) | 长期记忆与 RAG + 嵌入模型 + ChromaDB + 文件记忆存储 + 检索与重排序 |
+> | [`config/fields/message.py`](../config/fields/message.py) | 消息处理 + 短期上下文 + 短期摘要 + 热迁移评分 |
+> | [`config/fields/webui.py`](../config/fields/webui.py) | WebUI 管理（启用/挂载路径/密钥/文档开关） |
+> | [`config/fields/access.py`](../config/fields/access.py) | 管理员与白名单 + 关键词触发 |
+> | [`config/fields/agent.py`](../config/fields/agent.py) | Agent 配置 + 上下文水位 + 自动压缩 + 插件系统 + 联网搜索 + 工具独立开关 |
+> | [`config/fields/interaction.py`](../config/fields/interaction.py) | 互动（戳一戳）+ 表情包 |
+> | [`config/fields/ratelimit.py`](../config/fields/ratelimit.py) | 用户级限流 + 全局限流 |
+> | [`config/fields/security.py`](../config/fields/security.py) | 内容审核 + 智能路由与注入检测 + 上下文安全扫描 + 自动黑名单 |
+> | [`config/fields/vision.py`](../config/fields/vision.py) | OCR 配置 + 图像描述与并发 |
+> | [`config/fields/wechat.py`](../config/fields/wechat.py) | 微信桥接 + 心跳保活 + 表情包映射 |
+>
+> 分组描述以 [`config/__init__.py`](../config/__init__.py) 模块 docstring 为准。
+>
+> 字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/field_registry.py`](../config/field_registry.py)，详见 [2.8 字段可见性系统](#28-字段可见性系统)。
+
+#### 2.4.2 配置校验
+
+**配置校验**（`validate_config`）采用数据驱动注册表 `_VALIDATION_RULES`（[`config/config_loader.py`](../config/config_loader.py)）：18 条规则由 `_ValidationRule` dataclass 描述（field / level / condition / message / suggestion），`_evaluate_rule()` 统一评估；新增配置的校验只需追加一条规则，与元类自动映射的"字段自动"对称。此外含系统级内联检查：`CONFIG_PRESET` 当前预设通知 / 未知预设告警，以及 **硬件感知**（`full` 预设 + 物理内存不足时提示切换 `balanced`/`minimal`）。
+
+#### 2.4.3 ConfigView 依赖注入（核心架构）
 
 为了避免全局 `config` 对象的直接耦合，项目全面采用 **ConfigView 依赖注入** 模式。所有业务模块通过 `_get_cfg()` 辅助函数动态读取配置，保证热重载生效。
 
@@ -295,25 +369,40 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["config/fields/*.py — 配置唯一真实来源（SSOT）<br/>UPPER_CASE 常量（12 文件 · 285+ 项，含默认值与说明）"]
-    B["config/config_loader.py<br/>_SettingsMeta 元类：自动映射生成 Pydantic 字段<br/>lambda 捕获模块引用而非值 → 热重载读取最新值"]
-    C["core/config_view.py — ConfigView 中枢<br/>21 个导出 ConfigView + 1 个未导出共享基类<br/>（base/config_views/，_FIELD_NAMES 风格声明）<br/>全部继承 base/config_view_base.py 的 ConfigViewBase"]
-    D["业务模块 — 通过 _get_cfg() 动态读取配置<br/>5 个服务类：base/configurable.py 的 Configurable 混入类<br/>工具模块：模块级 _get_cfg() 函数"]
-    E["运行时行为"]
+    subgraph SRC["① 配置定义（SSOT）"]
+        A["config/fields/*.py<br/>UPPER_CASE 常量 · 12 文件 · ~290 项<br/>默认值 + FIELD_META 元数据（唯一真实来源）"]
+    end
 
-    A -->|"元类自动发现 UPPER_CASE 常量"| B
-    B -->|"仅 config_view.py 内部 from_global() 引用<br/>（ConfigViewBase 自动 _FIELD_NAMES 映射）"| C
-    C -->|"_get_cfg() 每次调用 = 最新配置<br/>热重载 100% 兼容"| D
-    D -->|"配置生效"| E
+    subgraph LOAD["② 加载与模型化"]
+        B["config/config_loader.py<br/>_SettingsMeta 元类<br/>按 field_registry.DEFAULT_FIELD_NAMES 显式收集<br/>（292 个字段名）→ 生成 Pydantic 字段<br/>default_factory 按常量名惰性读取 config（热重载读最新值）"]
+    end
+
+    subgraph VIEW["③ ConfigView 层"]
+        C["base/config_view_base.py<br/>ConfigViewBase.from_global()<br/>按 _FIELD_NAMES 提取字段"]
+        D["core/config_view.py<br/>21 个导出 ConfigView + 1 共享基类"]
+    end
+
+    subgraph USE["④ 业务消费层"]
+        E1["服务类 ×5（LLM/Memory/Agent/OCR/Audit）<br/>Configurable 混入 → _get_cfg()"]
+        E2["工具模块<br/>模块级 _get_cfg() 函数"]
+    end
+
+    A -->|"field_registry 收集字段全集 → 元类生成字段"| B
+    B -->|"生成 Settings 模型"| C
+    C -->|"_FIELD_NAMES 自动映射<br/>（仅 config_view.py 内部引用）"| D
+    D -->|"依赖注入"| E1
+    D -->|"依赖注入"| E2
+    E1 -->|"每次调用读取最新值，热重载 100% 兼容"| F["配置生效"]
+    E2 -->|"每次调用读取最新值，热重载 100% 兼容"| F
 ```
 
-这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量，Pydantic 字段和 ConfigView 自动映射无需任何额外代码。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 ~285 个字段。
+这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量（常量名需符合 `UPPER_CASE` 约定，或属 OneBot 小写令牌名白名单），Pydantic 字段和 ConfigView 自动映射无需任何额外代码。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 292 个字段。
 
 详见三个关键基类的源码实现：
 
-- **`_SettingsMeta` 元类** (`config/config_loader.py`): 自动从 config 包（`config/fields/*.py`）发现 `UPPER_CASE` 常量，通过 lambda 捕获模块引用，运行时惰性读取当前值以支持热重载。
-- **`ConfigViewBase`** (`base/config_view_base.py`): 基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
-- **`Configurable` 混入类** (`base/configurable.py`): 提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
+- **`_SettingsMeta` 元类**（`config/config_loader.py`）：字段全集由 `config/field_registry.py` 的 `DEFAULT_FIELD_NAMES` 显式收集（导入时遍历 12 个 fields 模块命名空间），元类按清单生成 Pydantic 字段；默认值经 `default_factory` 闭包按**常量名**惰性读取当前 `config` 模块（刻意不捕获模块引用，每次现取，保证热重载读最新值）。
+- **`ConfigViewBase`**（`base/config_view_base.py`）：基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
+- **`Configurable` 混入类**（`base/configurable.py`）：提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
 ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
 
@@ -340,9 +429,10 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 | `OneBotConfig` | `adapters/onebot_v11/`（OneBot V11 适配器专属配置） |
 | `PluginConfig` | `core/plugins/`（插件系统配置） |
 | `SkillConfig` | `core/tools/skill_execution.py`（Skills 执行工具开关 + 沙箱执行参数） |
-| `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_file_memory.py`, `scripts/export_chromadb_memory.py` | `log_level`, `log_format`（支持 `text` / `json`）
+| `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_file_memory.py`, `scripts/export_chromadb_memory.py` | `log_level`, `log_format`（支持 `text` / `json`） |
 
 关键设计原则：
+
 - 所有 ConfigView 类使用 `_FIELD_NAMES` 风格声明字段，纯 Python 类无需 dataclass 装饰器。
 - `from_global()` 通过 `ConfigViewBase` 基类提供，通过 `__getattr__` 代理到 `_values` 字典，使用**延迟导入**（函数内 `import`）避免循环依赖。
 - 仅 `EntryConfig` 在启动时一次性读取（`HOST`、`PORT`、`LOG_LEVEL` 等需重启生效），其余均通过 `_get_cfg()` 动态读取。
@@ -353,45 +443,10 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 >
 > **依赖版本锁定概况**（详见 [`pyproject.toml`](../pyproject.toml#L1-L70)）：全部 23 个主依赖均仅声明 `>=` 下界约束，**无一设置上界**。唯一例外是 `onnxruntime<1.24`（`test`/`chromadb` 可选组）。关键依赖 openai、httpx、fastapi、nonebot2 均无上界。[`uv.lock`](../uv.lock) 存在提供实际锁定能力，但宽松约束意味着 `uv sync --upgrade` 可能一次拉入多个大版本变更。项目未配置 Dependabot 或 Renovate 自动化依赖更新。
 
-```
-[config_loader.py]
-    │
-    ├─ .env                   (高优先级，手动编辑)
-    │
-    ├─ config/settings.json   (中优先级，WebUI 写入)
-    │
-    ├─ config/presets/        (场景化预设模板，仅供参考)
-    │   ├── minimal.py
-    │   ├── balanced.py
-    │   ├── full.py
-    │   ├── performance.py
-    │   └── debug.py
-    │
-    └─ config/__init__.py     (低优先级，默认值，单一真实来源)
-```
+#### 2.4.4 热重载机制（蓝绿模式）
 
-> **配置字段定义文件**：各配置项的默认值、说明、分组定义在 `config/fields/` 目录下的 **12 个文件**中（按业务域拆分）：
->
-> | 文件 | 内容 |
-> |------|------|
-> | [`config/fields/core.py`](../config/fields/core.py) | 服务基础（host/port/log_level/command_start）+ 容器路径映射 + OneBot 适配器 |
-> | [`config/fields/llm.py`](../config/fields/llm.py) | LLM 连接与模型 + Mermaid 图表渲染 + 系统提示词 + 缓存监控 |
-> | [`config/fields/memory.py`](../config/fields/memory.py) | 长期记忆与 RAG + 嵌入模型 + ChromaDB + 文件记忆存储 + 检索与重排序 |
-> | [`config/fields/message.py`](../config/fields/message.py) | 消息处理 + 短期上下文 + 短期摘要 + 热迁移评分 |
-> | [`config/fields/webui.py`](../config/fields/webui.py) | WebUI 管理（启用/挂载路径/密钥/文档开关） |
-> | [`config/fields/access.py`](../config/fields/access.py) | 管理员与白名单 + 关键词触发 |
-> | [`config/fields/agent.py`](../config/fields/agent.py) | Agent 配置 + 上下文水位 + 自动压缩 + 插件系统 + 联网搜索 + 工具独立开关 |
-> | [`config/fields/interaction.py`](../config/fields/interaction.py) | 互动（戳一戳）+ 表情包 |
-> | [`config/fields/ratelimit.py`](../config/fields/ratelimit.py) | 用户级限流 + 全局限流 |
-> | [`config/fields/security.py`](../config/fields/security.py) | 内容审核 + 智能路由与注入检测 + 上下文安全扫描 + 自动黑名单 |
-> | [`config/fields/vision.py`](../config/fields/vision.py) | OCR 配置 + 图像描述与并发 |
-> | [`config/fields/wechat.py`](../config/fields/wechat.py) | 微信桥接 + 心跳保活 + 表情包映射 |
->
-> 分组描述以 [`config/__init__.py`](../config/__init__.py) 模块 docstring 为准。
->
-> 字段可见性分类（read_write/write_only/read_only/hidden）的统一管理见 [`config/constants.py`](../config/constants.py)。
+`/重载服务` 或 WebUI 保存配置后触发热重载：
 
-**热重载机制** (`/重载服务` 或 WebUI 保存)：
 1. 重新加载配置（`reload_settings()`），重新读取 `.env` + `settings.json`。
 2. 清空缓存注册表（`clear_all_caches()`），释放旧资源。
 3. **蓝绿模式创建新服务**：按顺序依次创建 OCR → 审核 → LLM → 记忆 → 表情包 → 图像描述 → Agent → 微信桥接的新实例。若 **LLM 服务创建失败**，整个重载回滚，旧服务保持不变（系统继续使用旧配置运行）。
@@ -400,23 +455,27 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 6. 执行 `gc.collect()` 并尝试回收内存碎片（对 Linux 7×24 运行进程有价值，保留此项）。
 
 关键改进（蓝绿模式相比旧的事务性重载）：
-- **零停机窗口**：旧服务持续服务直到新服务就绪
-- **关闭容错**：旧服务关闭异常不会导致回滚或服务中断
-- **原子切换**：单次 dict 赋值，无中间状态
+
+- **零停机窗口**：旧服务持续服务直到新服务就绪。
+- **关闭容错**：旧服务关闭异常不会导致回滚或服务中断。
+- **原子切换**：单次 dict 赋值，无中间状态。
 
 > **启动 vs 热重载的 LLM 降级差异**：启动时（`Application.run()`）LLM 初始化失败会注册 `MockLLMService` 替身保证机器人可用（详见 ADR-0010）；热重载时则执行完整回滚保持旧服务不变。前者目标是"保活"，后者目标是"保稳"。
 
-**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 [`config/constants.py`](../config/constants.py#L110) 的 `RESTART_REQUIRED_FIELDS` 硬编码集合，与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
+#### 2.4.5 元数据与全局状态
 
-**缓存注册表** (`utils/infra/cache_registry.py`) 要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
+**配置热重载元数据**：后端 API 返回的每个配置项包含 `"needs_restart": bool` 字段，标识哪些变更需重启进程。该字段来源于 `FIELD_META` 中的 `restart_required` 元数据（经 [`config/field_meta.py`](../config/field_meta.py) 派生为 `RESTART_REQUIRED_FIELDS`），与 `FIELD_VISIBILITY` 中的 `read_only` 分类部分重叠但定义独立。
 
-**全局状态容器** ([`utils/state/domains.py`](../utils/state/domains.py)) 集中管理所有跨模块的全局可变状态，各域类委托到独立状态模块。`GlobalState` 单例的容器属性、`reset()` 和 `stats()` 方法详见源码。
+**缓存注册表**（`utils/infra/cache_registry.py`）：要求所有使用全局可变状态（字典、TTLCache、deque 等）的模块注册清理函数，确保热重载后状态清零。
 
-设计原则：
+**全局状态容器**（[`utils/state/domains.py`](../utils/state/domains.py)）：集中管理所有跨模块的全局可变状态，各域类委托到独立状态模块。`GlobalState` 单例的容器属性、`reset()` 和 `stats()` 方法详见源码。设计原则：
+
 - **集中不耦合**：状态集中声明，各模块仍自行管理业务逻辑。
 - **域分离**：每个状态域有独立清理接口，支持按域重置。
 - **可观测**：`stats()` 方法返回所有容器当前大小。
 - **可重置**：`reset()` 方法用于测试清理和热重载。
+
+完整的状态域清单见 [七、全局状态管理](#七全局状态管理)。
 
 ### 2.5 安全体系
 
@@ -437,7 +496,7 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 
 Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](../core/services/agent.py)。工具结果去重由 [`core/services/read_gate.py`](../core/services/read_gate.py) 的 `ReadGate` 处理（per-conversation SHA256 哈希去重，TTL 300s），避免重复工具结果浪费 token。
 
-所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](../core/tools/base.py)。`ToolRegistry` 类定义于 [`core/tools/base.py`](../core/tools/base.py#L114)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L89-L98)。
+所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](../core/tools/base.py)。`ToolRegistry` 类定义于 [`core/tools/base.py`](../core/tools/base.py#L114)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
 
 ### 2.6.1 插件系统（运行时钩子）
 
@@ -461,13 +520,18 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 - **全局 API 限流**：控制所有 LLM API 请求的总频率。
 - **重试**：使用 `tenacity` 库，装饰器 `common_retry_with_5xx` 对可重试异常（网络超时、5xx 状态码）进行指数退避重试，不可重试错误（审核失败、权限错误）则直接抛出。
 
-#### 表情映射系统
-
-`[表情:标签]` 标记通过**五级回退链**实现表情发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默。mface 商城表情发送失败时走**短退避**重试（区别于限流长退避），3 次仍失败则降级为对应文本补发。详见[表情包系统](#42-表情包-sqlite)。
+表情发送的短退避重试与五级回退链见 [4.2 表情包 (SQLite)](#42-表情包-sqlite)。
 
 ### 2.8 字段可见性系统
 
-配置字段的 WebUI 可见性由 [`config/constants.py`](../config/constants.py) 中的 `FIELD_VISIBILITY` 字典统一管理。该字典是可见性的**唯一真实来源**，前端配置页面通过 `GET /api/config/` 返回的 `visibility` 字段动态决定 UI 行为：
+配置字段的**元数据**（可见性、中文标签、重启需求、数字列表、WebUI 分区归属）统一在各 [`config/fields/*.py`](../config/fields/) 模块的 `FIELD_META` 字典中**就地声明**，由 [`config/field_meta.py`](../config/field_meta.py) 聚合为单一真实来源，再派生出各消费方使用的视图：
+
+- `FIELD_VISIBILITY`（可见性非默认字段）→ [`config/field_registry.py`](../config/field_registry.py) 推导四类集合；
+- `RESTART_REQUIRED_FIELDS` / `NUMERIC_LIST_FIELDS` → 由 `restart_required` / `numeric_list` 元数据派生；
+- `FIELD_LABELS`（中文标签覆盖表）→ [`config/field_registry.py`](../config/field_registry.py) 的 `get_field_label` 消费；
+- `FIELD_SECTIONS`（WebUI 分区归属）→ [`config/config_sections.py`](../config/config_sections.py) 自动填充各卡片字段。
+
+前端配置页面通过 `GET /api/config/` 返回的 `visibility` 字段动态决定 UI 行为：
 
 | visibility | 含义 | 前端行为 |
 |------------|------|----------|
@@ -476,7 +540,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `read_only` | 只读（需重启） | 禁用输入框，橙色「需重启」标签 |
 | `hidden` | 不可见 | 过滤不渲染 |
 
-新增配置项时，需在 `FIELD_VISIBILITY` 中添加对应分类。`RESTART_REQUIRED_FIELDS` 集合独立于可见性定义，详见 [`config/constants.py`](../config/constants.py#L109)。
+新增配置项时，只需在对应 `config/fields/*.py` 的 `FIELD_META` 中声明所需元数据（`visibility` / `label` / `restart_required` / `numeric_list` / `section`，`section` 支持多个分区），`field_registry.py` / `config_sections.py` 等派生层自动更新，无需手工修改。`RESTART_REQUIRED_FIELDS` 由 `restart_required=True` 派生，与 `read_only` 分类部分重叠但定义独立。
 
 ### 2.9 日志架构
 
@@ -488,6 +552,8 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `json` | JSON Lines 格式，每条日志为一行 JSON | ELK / Loki 日志聚合 |
 
 **自定义 SUCCESS 级别**（level=25）：用于标记成功操作（消息发送成功、服务连接成功等），日志显示为绿色 `[SUCCESS]` 前缀。
+
+**notice 事件降噪**：nonebot 的通知事件日志（`[notice.*]` 前缀，如群成员变动/文件上传）经 [`config/logging_config.py`](../config/logging_config.py) 的 `notice_event_log_filter` 统一降为 DEBUG 级——群成员批量变动（踢人/加群）时会瞬时涌入大量此类事件，与机器人业务无关，逐条打印只会放大磁盘占用；降级后仅在 `log_level` 含 DEBUG 时可见，便于故障时按需排查。
 
 详见 [`utils/infra/logger.py`](../utils/infra/logger.py)（`CustomLogger`、`MappingFormatter`）和 [`config/logging_config.py`](../config/logging_config.py)（`setup_root_logger`）。
 
@@ -503,7 +569,9 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 ## 三、前端架构
 
-前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。另有移动端应用 [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，最终形态为 Android APK，非网站），页面集合与桌面端基本一致（文件管理页 `/files` 暂仅桌面端，桌面端已支持白名单文本在线编辑），服务器地址由用户运行时配置，详见 [webui-mobile.md](webui-mobile.md)。
+前端详情见独立文档 [webui-frontend.md](webui-frontend.md)。核心要点：React 19 + TypeScript + Vite + Ant Design 6，JWT 认证，后端驱动渲染的配置页面。
+
+另有移动端应用 [`webui-mobile/`](../webui-mobile/)（React + antd-mobile + Capacitor，最终形态为 Android APK，非网站），页面集合与桌面端基本一致（文件管理页 `/files` 暂仅桌面端，桌面端已支持白名单文本在线编辑），服务器地址由用户运行时配置，详见 [webui-mobile.md](webui-mobile.md)。
 
 ---
 
@@ -511,8 +579,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 
 ### 4.1 长期记忆（门面模式 + 双后端）
 
-记忆系统通过 `MemoryService` 门面（`core/services/memory.py`）统一对外接口，
-根据 `memory_backend` 配置自动选择后端实现：
+记忆系统通过 `MemoryService` 门面（`core/services/memory.py`）统一对外接口，根据 `memory_backend` 配置自动选择后端实现：
 
 - `memory_backend = "file"`（默认）：`FileMemoryBackend`（`memory/file_backend.py`）
 - `memory_backend = "chromadb"`：`ChromaMemoryBackend`（`memory/chroma_backend.py`）
@@ -524,7 +591,7 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `base.py` | `MemoryBackend` 抽象基类 + 共享实现：`rank_memories()`（评分公式统一）/ `make_doc_id()` / `_multi_recall()`（多路召回）/ `effort_top_k()`（effort→top_k 映射）/ `_recent_exclude_before()`（时间过滤） |
 | `chroma_backend.py` | ChromaDB HTTP 客户端向量检索实现（支持多路召回策略） |
 | `file_backend.py` | JSONL + FTS5 文件记忆核心 CRUD（默认后端，支持多路召回: time/importance/relevance） |
-| `file_utils.py` | jieba 分词扩展 / 重要性评分 / 事实提取工具 / **CJK 相关性评分（短语匹配 + 否定词惩罚）** |
+| `file_utils.py` | jieba 分词扩展 / 重要性评分 / 事实提取工具 / **CJK 相关性评分（短语匹配 + 否定词惩罚）**；同时收敛 scripts/ 记忆导出/导入/迁移脚本的公共实现（raw_logs / FTS 读取、文件后端建表、导出组装） |
 | `file_personality.py` | 人格文件生成 + 实体关系图谱提取 mixin |
 | `file_maintenance.py` | 摘要循环 / 备份 / SQLite 维护 mixin |
 | `file_admin.py` | 管理接口 mixin（WebUI CRUD + 导出） |
@@ -614,10 +681,10 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 - **存储**：对话消息即时追加到 `data/raw_logs/*.jsonl` 文件（按 ISO 周分文件，O(1) 追加写），同时写入 SQLite FTS5 全文索引（`data/memory_index.db`）。
 - **索引**：使用 SQLite FTS5（`unicode61` tokenizer）支持中文全文搜索，毫米级响应，无外部网络依赖。
 - **检索**：支持按 effort 分级检索（`search_adaptive(effort)`），根据 effort 等级和 `enable_ai_retrieval` 配置选择检索策略：
-  - **effort=low**：简单 FTS5 查询（top_k=2），低延迟
-  - **effort=medium**：查询改写 + 三路召回（time/importance/relevance 三种排序策略）
-  - **effort=high + AI 检索禁用**：多路召回 + **多轮迭代检索**（`_iterative_retrieval`：检索 → LLM 判断 → 补充 query → 再检索，最多 2 轮）
-  - **effort=medium/high + AI 检索启用**：`AIRetrievalGateway` 分析上下文生成多维 query → 多 query 并发检索 → AI 相关性评分（阈值 0.3）→ 记忆缺失检测 → 补充检索（检索计划 JSON 截断自动修复；解析失败降级为原始查询，避免空查询静默跳过）
+  - **effort=low**：简单 FTS5 查询（top_k=2），低延迟。
+  - **effort=medium**：查询改写 + 三路召回（time/importance/relevance 三种排序策略）。
+  - **effort=high + AI 检索禁用**：多路召回 + **多轮迭代检索**（`_iterative_retrieval`：检索 → LLM 判断 → 补充 query → 再检索，最多 2 轮）。
+  - **effort=medium/high + AI 检索启用**：`AIRetrievalGateway` 分析上下文生成多维 query → 多 query 并发检索 → AI 相关性评分（阈值 0.3）→ 记忆缺失检测 → 补充检索（检索计划 JSON 截断自动修复；解析失败降级为原始查询，避免空查询静默跳过）。
 - `search_memory` Agent 工具支持 AI 增强检索（`enable_ai_retrieval` 配置），也支持跨会话检索（`global_search=True`）、精确实体知识检索（`entity` 参数）、来源类型过滤（`source_type`），以及实体关系表 `search_by_entity()` 方法。
 - **事实提取**：对话时即时从用户消息中提取身份、偏好等事实，存入内存缓冲 `_recent_facts` 并同时持久化到 `personality/recent_facts.json`（原子写入），重启不丢失。
 - **热迁移**：短期上下文淘汰时，高重要性消息自动写入长期记忆 FTS 索引，减少有价值信息流失。
@@ -628,7 +695,7 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface），LLM 输出中的 `[表情:标签]` 标记通过五级回退链解析，实现文本-表情交替发送。mface 发送失败走短退避重试，3 次仍失败则降级为文本片段补发（`pipeline/message_sender.py`）。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。
 
 | 职责 | 源码入口 |
 |------|---------|
@@ -670,18 +737,31 @@ sequenceDiagram
 
 | 组件 | 位置 | 说明 |
 |------|------|------|
-| 主进程守护 | `/etc/systemd/system/jstart.service` | 崩溃自动重启（`Restart=always`） |
-| 进程守护 | systemd（jstart.service）                    |
+| 主进程守护 | systemd：`/etc/systemd/system/jstart.service` | 崩溃自动重启（`Restart=always`） |
 | 日志轮转 | `/etc/logrotate.d/jstart` | **每日轮转并自动重启服务**，轮转时调用 `mask_log.py` 脱敏 |
 | Nginx 前端 | `/etc/nginx/sites-available/jstart-webui` | 静态文件托管 + `/webui/api` 反向代理 + SPA fallback |
 | Prometheus 指标 | `GET {WEBUI_MOUNT_PATH}/api/metrics` | Prometheus 文本格式指标，定义与埋点见 [`utils/infra/metrics.py`](../utils/infra/metrics.py)；受 `verify_admin` JWT 鉴权保护，外部采集需代理层绕过 |
 | 快速操作 | `botctl` | shell 脚本，封装 start/stop/restart/logs 等常用命令 |
 
-systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 脱敏示例分别嵌入在 `bot.py` 与 `scripts/mask_log.py` 末尾注释中。Nginx 站点配置（`jstart-webui`）暂无仓库内模板，需按 §5.3 表格描述自行维护。详细运维指南见 [快速开始 → 运维文件速查](quick-start.md#8-运维文件速查)。
+**运行期资源监控与预警**：除 Prometheus 指标外，jstart 内建 [`core/services/resource_monitor.py`](../core/services/resource_monitor.py)（`ResourceMonitor`，随 Application 启动/关闭）周期性检查四类风险，日志告警（ERROR）并附带进程级快照辅助定位：
 
-**第三方适配降级行为**：微信桥接在 iLink SDK 异常时自动切换至降级模式，逻辑见 [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py)；NapCat 私有 API（如贴表情）不可用时对应处理见 [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py)。两处均可通过配置项（`WeChatConfig`、`OneBotConfig`）控制降级阈值。
+| 检查项 | 阈值（默认） | 告警附带信息 |
+|--------|-------------|-------------|
+| 系统内存使用率 | ≥85% | jstart 自身 RSS + Top 5 内存进程（name/pid/RSS） |
+| 系统 CPU 使用率 | ≥95% | Top 5 内存进程（供参考） |
+| 系统磁盘 IO 速率（读+写 BPS） | ≥50MB/s | Top 5 IO 进程（尽力而为） |
+| 机器人断线持续时间 | ≥5 分钟 | 机器人与告警时长 |
+| jstart 自身 RSS 相对启动基线 | 增长 ≥500MB | 进程内泄漏识别 |
 
-**NapCat 耦合范围**（基于静态分析）：NapCat 特定逻辑集中在 [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py)（152 行隔离层）和 [`commands/napcat_admin.py`](../commands/napcat_admin.py)（3 个私有 API 命令）两个专用文件中。全代码库 NapCat 引用的 Python 源文件共 7 个（~14%），**核心业务层（core/services/、core/tools/、core/plugins/）和微信适配器渗透率为 0%**，协议抽象层（base/）仅注释提及。已知问题：[`adapters/onebot_v11/bot.py`](../adapters/onebot_v11/bot.py#L175) 中存在 3 行 NapCat 字段兼容代码（另见 L216、L229）未走隔离层，属于技术债。
+所有告警带**冷却去重**（同状态默认 10 分钟）与**恢复日志**（INFO 回落/重连）。依赖 `psutil`（可选，缺失时静默降级为仅断线监控）。**非 sudo 权限**：系统内存/CPU/磁盘 IO 均读全局 `/proc` 接口（普通用户可读）；Top IO 进程依赖进程级 `/proc/<pid>/io`（仅属主与 root 可读），其他用户进程（如异用户运行的 NapCat/QQNT）读取失败时自动跳过，属尽力而为的定位辅助——若需完整进程级 IO 画像，可将 NapCat 与 jstart 运行于同一系统用户。
+
+**踢人风暴检测**：[`core/services/kick_storm.py`](../core/services/kick_storm.py) 在事件绑定层（`core/event_bindings.py`）统计群踢人事件速率：同一群 **60s 内踢出 ≥10 人**即触发 WARNING（同群冷却 10 分钟）。背景：群成员被批量踢出时 QQNT 内核可能触发资源失控（CPU 100%/磁盘 IO 暴增/内存攀升），而 OneBot 侧 kick 通知只是冰山一角（非管理员仅收到部分通知，[事件绑定层对 kick 本身零处理](../core/event_bindings.py)）——此检测在事件到达时**立即**告警并精确到群号，早于系统资源告警数十分钟。
+
+systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 脱敏示例分别嵌入在 `bot.py` 与 `scripts/mask_log.py` 末尾注释中。Nginx 站点配置（`jstart-webui`）暂无仓库内模板，需按上表描述自行维护。详细运维指南见 [生产部署与运维](deployment.md)。
+
+**第三方适配降级行为**：微信桥接在 iLink SDK 异常时自动切换至降级模式，逻辑见 [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py)；NapCat 私有 API 命令（贴表情/群签到/在线状态）见 [`commands/napcat_admin.py`](../commands/napcat_admin.py)，其调用失败时的降级处理随各命令实现。两处均可通过配置项（`WeChatConfig`、`OneBotConfig`）控制降级阈值。
+
+**NapCat 耦合范围**（基于静态分析）：NapCat 特定逻辑集中在 [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py)（154 行隔离层）和 [`commands/napcat_admin.py`](../commands/napcat_admin.py)（3 个私有 API 命令）两个专用文件中。全代码库 NapCat 提及的 Python 源文件共 12 个（含测试与脚本，排除后 8 个），**核心业务层仅 [`core/services/resource_monitor.py`](../core/services/resource_monitor.py) 的注释提及**（Top IO 进程说明），core/tools/、core/plugins/ 与微信适配器渗透率为 0%，协议抽象层（base/）仅注释提及。已知问题：[`adapters/onebot_v11/bot.py`](../adapters/onebot_v11/bot.py#L175) 中存在 3 行 NapCat 字段兼容代码（另见 L218、L231）未走隔离层，属于技术债。
 
 ---
 
@@ -692,10 +772,10 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L86-L95)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接 |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接 |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
-| 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方"七、全局状态管理"） |
+| 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |
 | 记忆后端迁移 | `scripts/` 目录 | 文件记忆 ↔ ChromaDB 双向迁移见 [`scripts/migrate_file_to_chromadb.py`](../scripts/migrate_file_to_chromadb.py) 和 [`scripts/migrate_chromadb_to_file.py`](../scripts/migrate_chromadb_to_file.py)；数据导出见 [`scripts/export_file_memory.py`](../scripts/export_file_memory.py) / [`scripts/export_chromadb_memory.py`](../scripts/export_chromadb_memory.py)；导入见 [`scripts/import_memory.py`](../scripts/import_memory.py) |
 
 ---
@@ -705,10 +785,11 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类（`GlobalState`）通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
 
 设计原则：
-- **域分离**：每个状态域仅维护单一类别的可变状态，域间零耦合
-- **模块级单例**：各域使用模块级变量而非类实例，import 即获取引用
-- **可清理**：每个域提供 `reset()` 方法，热重载时统一调用
-- **可观测**：`GlobalState.stats()` 返回所有容器当前大小
+
+- **域分离**：每个状态域仅维护单一类别的可变状态，域间零耦合。
+- **模块级单例**：各域使用模块级变量而非类实例，import 即获取引用。
+- **可清理**：每个域提供 `reset()` 方法，热重载时统一调用。
+- **可观测**：`GlobalState.stats()` 返回所有容器当前大小。
 
 ### 状态域清单
 
@@ -722,16 +803,17 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 限流 | [`utils/throttle/throttle.py`](../utils/throttle/throttle.py) | 用户级 + 全局请求窗口（`deque` 列表） | 已注册 cache_cleaner，热重载自动清理 |
 | 熔断器 | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `get_breakers().clear()` 清空字典 |
 | 缓存注册表 API | [`utils/infra/cache_registry.py`](../utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
+| 后台任务追踪 | [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py) | fire-and-forget 后台任务集合（模块级全局容器，支持自定义容器）：强引用防 GC 提前回收、done 自动移除、异常安全消费（检查 cancelled 再取异常） | `cancel_all()` 取消并清空（已注册 cache_cleaner，热重载自动清理） |
 | 微信伪 QQ 映射 | [`adapters/wechat/event.py`](../adapters/wechat/event.py) | `user_to_fake_qq` / `fake_qq_to_user` 双向映射缓存 | `clear_mappings()` 清空，伪 QQ 号可确定性重建 |
 | Mermaid 渲染缓存 | [`utils/text/mermaid_renderer.py`](../utils/text/mermaid_renderer.py) | 渲染结果 + 代码缓存字典 | `_cache`/`_code_cache` 清空 |
 | 表情映射表 | [`utils/text/meme_utils.py`](../utils/text/meme_utils.py) | `_TAG_EMOJI_MAP` / `_TAG_FACE_ID_MAP` / `_TAG_MFACE_MAP`（JSON 持久化源） | `reload_meme_maps()` 从磁盘重载（保留 WebUI 运行时编辑） |
 
 ### 使用建议
 
-- **模块内状态**：模块级变量（如 parser.py 的 `_consecutive_timeouts`）无需迁移到 domains.py，直接留在原模块
-- **跨模块状态**：被多个模块读写的全局变量（如限流 deque、会话上下文）应通过 domains.py 管理
-- **新状态域**：新增全局可变状态时，在 `utils/state/` 下创建新文件，定义模块级变量和 `reset()`，然后在 `domains.py` 中添加对应域类
-- **测试隔离**：`ServiceRegistry.isolate()` 上下文管理器隔离服务注册表；状态域测试前调用 `GlobalState.reset()`
+- **模块内状态**：模块级变量（如 parser.py 的 `_consecutive_timeouts`）无需迁移到 domains.py，直接留在原模块。
+- **跨模块状态**：被多个模块读写的全局变量（如限流 deque、会话上下文）应通过 domains.py 管理。
+- **新状态域**：新增全局可变状态时，在 `utils/state/` 下创建新文件，定义模块级变量和 `reset()`，然后在 `domains.py` 中添加对应域类。
+- **测试隔离**：`ServiceRegistry.isolate()` 上下文管理器隔离服务注册表；状态域测试前调用 `GlobalState.reset()`。
 
 ---
 
@@ -769,7 +851,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 
 ### A.1 启动初始化时序
 
-启动流程由 [`core/application.py`](../core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_framework → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 系统环境变量 > `.env` > `settings.json` > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
+启动流程由 [`core/application.py`](../core/application.py) 的 `Application` 类封装。包含 8 个阶段（bootstrap → init_framework → init_services → validate_config → bind_handlers → mount_webui → mount_wechat → run），配置优先级为 系统环境变量 > `.env` > `settings.json` > `CONFIG_PRESET` 预设 > `config/fields/*.py` 默认值。各阶段的异常回退策略详见 `Application.run()` 源码。
 
 `Application` 不直接依赖 NoneBot。NoneBot 的初始化/事件循环/生命周期钩子统一封装在 [`core/runtime.py`](../core/runtime.py) 的 `NoneBotRuntime` 中，Application 以组合方式委托调用。若替换框架，只需提供新的 Runtime 实现。
 
@@ -796,11 +878,11 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 11 | `send_reply()` | [`pipeline/message_sender.py`](../pipeline/message_sender.py) |
 | 12 | `store_memories()` | [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py) |
 
-> `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `pipeline/runner.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。effort 配置（模型 / top_k / 查询改写开关等）由 [`pipeline/steps/effort_utils.py`](../pipeline/steps/effort_utils.py) 统一读取。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
+> `is_context_safe()` 并非 `MessageContext` 的步骤方法，而是由 `pipeline/runner.py` 在步骤 8 处创建 `asyncio.create_task` 与 `route()` 并行调度。`retrieve_memories()` 由步骤 9 (`generate_reply`) 内部调用，不独立作为管线步骤。effort 配置（模型 / top_k / 查询改写开关等）由 [`utils/effort_utils.py`](../utils/effort_utils.py) 统一读取。详见 [`pipeline/steps/memory_steps.py`](../pipeline/steps/memory_steps.py)。
 
 路由决策树：
 
-```
+```text
 复杂度 0 (简单聊天) → effort=low, 简单 FTS5 检索 (top_k=2)
 复杂度 1 (中等问题) → effort=medium, 查询改写 + 多路召回 (time/importance/relevance)
 复杂度 2 (复杂问题) → effort=high, 多路召回 + 迭代检索 (最多 2 轮)
@@ -810,6 +892,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 ### A.3 FileMemoryBackend 数据状态流
 
 **写入流**：`add(conversation_id, role, content, metadata)` 依次执行：
+
 1. 空内容检查 → return
 2. JSONL 日志追加写 (O(1))
 3. SQLite FTS5 索引写入
@@ -817,15 +900,19 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 5. commit
 
 **检索流**：`search(conversation_id, query, top_k)` 三级退避：
+
 1. FTS5 MATCH 搜索 → 排序评分 → 返回 top_k
 2. (退避) LIKE 模糊搜索 → 按时间倒序
 3. (退避) 时间倒序 SELECT
 
 **后台摘要循环**（默认每小时执行）：
+
 1. 查询过期消息 → LLM 生成摘要 → 写入 FTS (source_type='summary')
 2. 实体提取 (entities + relations)
 3. 更新人格文件 (core_facts.md + user_facts.md)
 4. SQLite 维护 (PRAGMA optimize)
+
+**摘要失败退避**：LLM 连续不可用（如上游服务超时）时，若连续 3 个会话摘要失败（返回空），本轮摘要循环提前结束并跳过人格更新，随后**指数退避**（每轮间隔倍增，上限 4 倍基准间隔）；LLM 恢复后自动回退到基准间隔，避免在资源紧张/上游故障期间反复触发高开销的 LLM 调用。
 
 ---
 
@@ -834,6 +921,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 ### B.1 异步/同步划分
 
 **异步非阻塞操作**（不进线程池，纯 asyncio）：
+
 - LLM API 调用：`openai.AsyncOpenAI + httpx.AsyncClient`
 - HTTP 请求（OCR/审核/Rerank/IQS/搜索）：经 [`utils/network/http_client.py`](../utils/network/http_client.py) 的 `build_async_client()` 统一构造（语义化超时 FAST/DEFAULT/MEDIUM/SLOW + 创建日志），重试/熔断由上层中间件承载
 - SQLite 读写：`aiosqlite`
@@ -842,6 +930,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 - 后台任务循环：`asyncio.create_task`（摘要、备份、心跳）
 
 **同步操作**（进程启动时执行）：
+
 - 配置加载：Pydantic Settings 一次性读取
 - SQLite 初始化 DDL：`sqlite3`（非 aiosqlite）
 - 缓存清理：热重载时同步执行
@@ -857,6 +946,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 百度 Token 刷新锁 | 每个 API Key 独立 | access_token 缓存 | `asyncio.Lock` + 双重检查 |
 
 **短期上下文双层锁设计**：
+
 - Phase 1：全局锁（微秒级，检查/创建 entry）
 - Phase 2：per-conversation 锁（实际读写，不同会话完全并行）
 
@@ -870,44 +960,22 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 缓存预热 | Agent 工具结果超阈值 | 按需 | 自动完成 |
 | 微信心跳 | 微信适配器 init | wechat_heartbeat_interval (22h) | 进程退出 |
 
+> 所有 fire-and-forget 后台任务（记忆存储、Agent 缓存预热、微信心跳/重连、Mermaid 渲染、短期摘要等）统一经 [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py) 的 `track()` 追踪：持有强引用防 GC 提前回收、done 自动移除、异常安全消费（先检查 `cancelled()` 再取异常，避免 `CancelledError` 传播到事件循环异常处理器）；热重载时经 cache_cleaner 取消全局容器中未完成任务。需要 shutdown 精确取消的使用点（如 skills/executor.py 的自动恢复任务池）传入自定义容器。
+
 ### B.4 Agent 并发安全
 
 Agent 模式并发安全设计要点：
-1. `generate_reply` 不写入全局状态，仅返回本地历史副本
-2. `commit_agent_history` 在 `send_reply` 成功后调用，受 per-conversation 锁保护
-3. 同一会话的多条并发消息各自持有独立 Agent 循环
-4. 锁仅作用于 append 操作，不会序列化整个对话流程
-5. 上下文条目缺失时（会话空闲过期、热重载 `clear_all_caches()`、LRU 清理，或会话首条消息时后台 `update_context` 尚未建条目），`commit_agent_history` 惰性重建最小条目并写入本轮历史，避免 Agent 历史静默丢失
+
+1. `generate_reply` 不写入全局状态，仅返回本地历史副本。
+2. `commit_agent_history` 在 `send_reply` 成功后调用，受 per-conversation 锁保护。
+3. 同一会话的多条并发消息各自持有独立 Agent 循环。
+4. 锁仅作用于 append 操作，不会序列化整个对话流程。
+5. 上下文条目缺失时（会话空闲过期、热重载 `clear_all_caches()`、LRU 清理，或会话首条消息时后台 `update_context` 尚未建条目），`commit_agent_history` 惰性重建最小条目并写入本轮历史，避免 Agent 历史静默丢失。
 
 ### B.5 无锁模块级状态
 
 以下模块使用全局变量但无需锁：
+
 - Token 计数器：仅 Agent 单线程写入
 - 压缩历史记录：仅 Agent 单线程访问
 - 清理器列表：仅启动时注册
-
----
-
-## 附 C：测试基础设施
-
-测试套件概况（基于 [`tests/`](../tests/) 目录静态分析）：
-
-| 指标 | 数值 |
-|------|------|
-| 测试文件数 | 94 个（另有 1 个 `tests/conftest.py`） |
-| 测试用例数（`def test_` + subtests） | ~1814 个（以全量 pytest 运行输出为准） |
-| 覆盖子目录 | 26 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
-| pytest 配置 | [`pyproject.toml`](../pyproject.toml#L104-L108)（testpaths + filterwarnings，**无 `--cov` 配置**） |
-| 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
-| CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 运行 `ruff check .` 与 `pytest --benchmark-skip`，不收集覆盖率） |
-| 测试子目录 `__init__.py` | **仅顶层存在**，26 个子目录均缺失 |
-
-> 测试策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)，`ServiceRegistry.isolate()` 和 `GlobalState.reset()` 的具体用法见 [§七](#七全局状态管理)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
-
-
-
-
-
-
-
-

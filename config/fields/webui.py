@@ -64,3 +64,33 @@ App 内的版本提示与更新引导将不再显示。"""
 WEBUI_APP_DOWNLOAD_URL = ""
 """移动端 APK 下载直链（可选）。设置后 /api/app/version 的 download_url 返回该值，
 App 检测到新版本时可直接跳转下载。留空则不提供下载入口。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "webui_enabled": {"visibility": "read_only", "restart_required": True,
+                      "label": "启用 WebUI", "section": "webui/webui_access"},
+    "webui_mount_path": {"visibility": "read_only", "restart_required": True,
+                         "label": "WebUI 挂载路径", "section": "webui/webui_access"},
+    "webui_enable_docs": {"visibility": "read_only", "restart_required": True,
+                          "label": "启用 API 文档页", "section": "webui/webui_access"},
+    "webui_secret_key": {"visibility": "hidden",
+                         "label": "WebUI JWT 密钥", "section": "webui/webui_access"},
+    "webui_password": {"visibility": "hidden",
+                       "label": "WebUI 登录密码", "section": "webui/webui_access"},
+    "webui_token_expire_hours": {"label": "WebUI令牌有效期(小时)", "section": "webui/webui_access"},
+    "webui_max_login_attempts": {"label": "最大登录失败次数", "section": "webui/webui_access"},
+    "webui_cors_origins": {"visibility": "read_only", "restart_required": True,
+                           "label": "CORS 允许来源", "section": "webui/webui_access"},
+    "webui_trust_proxy_headers": {"label": "信任反向代理头", "section": "webui/webui_access"},
+    "webui_app_version_check": {"label": "启用 App 版本检查", "section": "webui/webui_app"},
+    "webui_app_download_url": {"label": "App 下载直链", "section": "webui/webui_app"},
+}

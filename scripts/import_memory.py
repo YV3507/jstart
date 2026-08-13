@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-
+from memory.file_utils import guess_importance, init_file_backend, iso_week
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_LOG_DIR = PROJECT_ROOT / "data" / "raw_logs"
@@ -39,64 +39,16 @@ DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 
 # ==================== 文件后端导入 ====================
 
-def _init_file_backend():
-    RAW_LOG_DIR.mkdir(parents=True, exist_ok=True)
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.executescript("""
-        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
-            conversation_id, role, content, timestamp, source_type,
-            tokenize='unicode61'
-        );
-        CREATE TABLE IF NOT EXISTS memory_meta (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            doc_id TEXT UNIQUE NOT NULL,
-            conversation_id TEXT NOT NULL,
-            role TEXT NOT NULL,
-            source_type TEXT NOT NULL DEFAULT 'message',
-            timestamp REAL NOT NULL,
-            user_id TEXT DEFAULT '',
-            user_name TEXT DEFAULT '',
-            importance REAL DEFAULT 0,
-            access_count INTEGER DEFAULT 0,
-            created_at TEXT DEFAULT (datetime('now'))
-        );
-        CREATE INDEX IF NOT EXISTS idx_meta_conv ON memory_meta(conversation_id);
-        CREATE INDEX IF NOT EXISTS idx_meta_type ON memory_meta(source_type);
-        CREATE INDEX IF NOT EXISTS idx_meta_time ON memory_meta(timestamp);
-    """)
-    conn.commit()
-    return conn
-
-
-def _iso_week() -> str:
-    now = datetime.now(timezone.utc)
-    iso = now.isocalendar()
-    return f"{iso[0]}-W{iso[1]:02d}"
-
-
 def _log_path(log_dir: Path, week_key: str | None = None) -> Path:
+    """返回按周分片的日志文件路径（默认使用当前周），目录不存在则创建。"""
     log_dir.mkdir(parents=True, exist_ok=True)
-    return log_dir / f"{week_key or _iso_week()}.jsonl"
-
-
-def _guess_importance(content: str, role: str) -> float:
-    if role != "user" or not content:
-        return 0.0
-    if any(kw in content for kw in ["我叫", "我是", "我的名字", "我是做", "我是学"]):
-        return 0.8
-    if any(kw in content for kw in ["我喜欢", "我不喜欢", "我讨厌", "我很喜欢", "我最爱"]):
-        return 0.7
-    if any(kw in content for kw in ["我住在", "我来自", "我在", "我今年", "我生日"]):
-        return 0.7
-    if len(content) > 100:
-        return 0.5
-    return 0.0
+    return log_dir / f"{week_key or iso_week()}.jsonl"
 
 
 def _write_to_file_backend(conn: sqlite3.Connection, conversation_id: str, role: str, content: str,
                             user_id: str = "", user_name: str = "", msg_type: str = "message",
                             timestamp: float | None = None):
+    """写入一条记录到 raw_logs JSONL，并更新 FTS 索引与 memory_meta。"""
     if timestamp is None:
         timestamp = time.time()
     record = {
@@ -114,7 +66,7 @@ def _write_to_file_backend(conn: sqlite3.Connection, conversation_id: str, role:
     with open(log_file, "a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    importance = _guess_importance(content, role)
+    importance = guess_importance(content, role)
     conn.execute(
         "INSERT INTO memory_fts(conversation_id, role, content, timestamp, source_type) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -134,9 +86,10 @@ def _write_to_file_backend(conn: sqlite3.Connection, conversation_id: str, role:
 async def _write_to_chromadb(service, conversation_id: str, role: str, content: str,
                               user_id: str = "", user_name: str = "", msg_type: str = "message",
                               timestamp: float | None = None):
+    """写入一条记录到 ChromaDB（附带重要性评分与来源标记元数据）。"""
     if timestamp is None:
         timestamp = time.time()
-    importance = _guess_importance(content, role)
+    importance = guess_importance(content, role)
     await service.add(
         conversation_id=conversation_id,
         role=role,
@@ -155,6 +108,17 @@ async def _write_to_chromadb(service, conversation_id: str, role: str, content: 
 # ==================== 主流程 ====================
 
 def load_export_file(file_path: str) -> list:
+    """读取导出的 JSONL 文件，返回会话消息列表。
+
+    兼容两种行格式：{"messages": [...]} 或单条消息对象；
+    跳过 _meta 元数据行（entity_graph 不处理）。
+
+    Args:
+        file_path: 导出的 JSONL 文件路径
+
+    Returns:
+        会话消息列表，每项是一个消息 dict 列表
+    """
     sessions = []
     with open(file_path, encoding="utf-8") as f:
         for line in f:
@@ -180,7 +144,15 @@ def load_export_file(file_path: str) -> list:
 
 
 def import_to_file(conversations: list, dry_run: bool = False):
-    conn = _init_file_backend() if not dry_run else None
+    """将会话消息导入文件记忆后端（raw_logs + FTS）。
+
+    跳过 system 角色与空内容消息；dry_run 时仅打印预览。
+
+    Args:
+        conversations: 会话消息列表（load_export_file 的返回值）
+        dry_run: 仅预览，不写入
+    """
+    conn = init_file_backend(DB_PATH, RAW_LOG_DIR) if not dry_run else None
     total_imported = 0
     total_skipped = 0
 
@@ -216,6 +188,13 @@ def import_to_file(conversations: list, dry_run: bool = False):
 
 
 async def import_to_chromadb(conversations: list, dry_run: bool = False, batch_size: int = 50):
+    """将会话消息批量导入 ChromaDB（按 batch_size 分批写入，批间短暂休眠限流）。
+
+    Args:
+        conversations: 会话消息列表（load_export_file 的返回值）
+        dry_run: 仅预览，不写入
+        batch_size: 每批写入条数
+    """
     if dry_run:
         total = sum(len(msgs) for msgs in conversations)
         skipped = sum(1 for msgs in conversations for m in msgs if m.get("role") == "system" or not m.get("content", "").strip())
@@ -286,6 +265,7 @@ async def import_to_chromadb(conversations: list, dry_run: bool = False, batch_s
 
 
 async def main():
+    """命令行入口：解析参数，按 --backend 选择目标后端执行导入。"""
     parser = argparse.ArgumentParser(description="通用记忆导入工具")
     parser.add_argument("input_file", help="导出的 JSONL 文件路径")
     parser.add_argument("--backend", choices=["file", "chromadb"], default="file",

@@ -109,3 +109,38 @@ MESSAGE_AGGREGATION_MAX_SEGMENTS = 10
 
 MESSAGE_AGGREGATION_SEPARATOR = "\n"
 """消息聚集时各片段之间的连接符。默认换行，可改为空格或空行。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "forward_threshold": {"label": "合并转发阈值", "section": "message/processing"},
+    "message_dedup_ttl": {"label": "去重窗口(秒)", "section": "message/processing"},
+    "message_dedup_maxsize": {"label": "去重缓存容量", "section": "message/processing"},
+    "enable_reply_context": {"label": "解析引用消息", "section": "message/processing"},
+    "enable_forward_context": {"label": "解析转发消息", "section": "message/processing"},
+    "reply_max_depth": {"label": "递归深度", "section": "message/processing"},
+    "enable_message_aggregation": {"label": "消息语义聚集", "section": "message/aggregation"},
+    "message_aggregation_timeout": {"label": "聚集等待超时(秒)", "section": "message/aggregation"},
+    "message_aggregation_max_segments": {"label": "最大聚集片段数", "section": "message/aggregation"},
+    "message_aggregation_separator": {"label": "片段连接符", "section": "message/aggregation"},
+    "context_max_turns": {"label": "上下文最大轮数", "section": "message/context"},
+    "context_expire_time": {"label": "上下文过期时间(秒)", "section": "message/context"},
+    "context_max_conversations": {"label": "最大会话数", "section": "message/context"},
+    "max_context_length": {"label": "上下文最大长度", "section": "message/context"},
+    "parse_cache_ttl": {"label": "解析缓存TTL(秒)", "section": "message/context"},
+    "parse_cache_size": {"label": "解析缓存容量", "section": "message/context"},
+    "agent_history_max_msgs": {"label": "Agent历史消息最大条数", "section": "message/context"},
+    "short_term_memory_summary_threshold": {"label": "短消息摘要阈值(字符)", "section": "message/context_summary"},
+    "short_term_memory_summary_concurrency": {"label": "摘要并发数", "section": "message/context_summary"},
+    "short_term_memory_summary_model": {"label": "摘要模型", "section": "message/context_summary"},
+    "short_term_memory_summary_temperature": {"label": "摘要温度", "section": "message/context_summary"},
+    "short_term_memory_summary_prompt": {"label": "短期摘要提示词", "section": "message/context_summary"},
+}

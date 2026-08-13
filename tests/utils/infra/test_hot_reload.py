@@ -144,14 +144,37 @@ class TestConfigReload(unittest.TestCase):
         self.assertIsNotNone(settings.llm_model)
 
     def test_json_override_whitelist_filtering(self):
-        from config.config_loader import _load_json_overrides
-        from config.constants import WRITABLE_FIELDS, sync_webui_editable_fields
+        """settings.json 中的非可写字段被 _load_json_overrides 过滤"""
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
 
-        sync_webui_editable_fields()
-        overrides = _load_json_overrides()
-        for key in overrides:
-            self.assertIn(key, WRITABLE_FIELDS,
-                          f"settings.json 中的字段 {key} 不在 WRITABLE_FIELDS 中")
+        from config import config_loader as loader
+        from config.field_registry import WRITABLE_FIELDS, sync_webui_editable_fields
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "settings.json"
+            # host 为 read_only（不在可写白名单），llm_model 为可写字段
+            target.write_text(json.dumps({
+                "llm_model": "gpt-4o-mini",
+                "host": "127.0.0.1",
+            }), encoding="utf-8")
+
+            # 保存原始状态并在 finally 中还原：sync_webui_editable_fields 会原地填充
+            # 全局 WRITABLE_FIELDS，若不还原会污染其他测试。
+            original = set(WRITABLE_FIELDS)
+            try:
+                sync_webui_editable_fields()
+                with patch.object(loader, "SETTINGS_JSON_PATH", target):
+                    overrides = loader._load_json_overrides()
+                self.assertIn("llm_model", overrides,
+                              "可写字段应被加载")
+                self.assertNotIn("host", overrides,
+                                 "read_only 字段不在 WRITABLE_FIELDS 中，应被过滤")
+            finally:
+                WRITABLE_FIELDS.clear()
+                WRITABLE_FIELDS.update(original)
 
     def test_convert_value_type_int_fields(self):
         from config.config_loader import _convert_value_type

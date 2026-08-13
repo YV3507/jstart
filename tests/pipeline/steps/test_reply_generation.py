@@ -299,8 +299,8 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
              patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
-             patch("config.prompts.setup_default_sections"), \
-             patch("config.prompts.get_prompt_registry") as mock_registry, \
+             patch("utils.prompts.setup_default_sections"), \
+             patch("utils.prompts.get_prompt_registry") as mock_registry, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 
             mock_get_ctx.return_value = []
@@ -322,8 +322,8 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
              patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
-             patch("config.prompts.setup_default_sections"), \
-             patch("config.prompts.get_prompt_registry") as mock_registry, \
+             patch("utils.prompts.setup_default_sections"), \
+             patch("utils.prompts.get_prompt_registry") as mock_registry, \
              patch("base.service_registry.Services.agent") as mock_agent, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 
@@ -348,8 +348,8 @@ class TestGenerateReply(unittest.IsolatedAsyncioTestCase):
         with patch("pipeline.steps.reply_generation.get_context_messages") as mock_get_ctx, \
              patch("pipeline.steps.reply_generation.retrieve_memories") as mock_retrieve, \
              patch("pipeline.steps.reply_generation.get_compressed_session", new_callable=AsyncMock) as mock_compressed, \
-             patch("config.prompts.setup_default_sections"), \
-             patch("config.prompts.get_prompt_registry") as mock_registry, \
+             patch("utils.prompts.setup_default_sections"), \
+             patch("utils.prompts.get_prompt_registry") as mock_registry, \
              patch("base.service_registry.Services.agent") as mock_agent, \
              patch("pipeline.steps.reply_generation.markdown_to_text") as mock_md:
 

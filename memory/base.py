@@ -119,6 +119,11 @@ def effort_top_k(cfg, effort: str) -> int:
 
 
 class MemoryBackend(ABC):
+    """记忆后端统一抽象接口。
+
+    子类需实现 add / search / close / health_check / get_stats / search_adaptive；
+    通过 supports_* 标志声明可选能力（人格记忆、实体提取、导出）。
+    """
     _config_cls = MemoryServiceConfig
 
     # ── 特性能力标志 ─────────────────────────────────────────────
@@ -164,51 +169,64 @@ class MemoryBackend(ABC):
 
     @abstractmethod
     async def add(self, conversation_id: str, role: str, content: str, metadata: dict[str, Any] | None = None):
+        """写入一条记忆记录。"""
         ...
 
     @abstractmethod
     async def search(self, conversation_id: str, query: str, top_k: int = 5, source_type: str | None = None, sort_mode: str = "balanced") -> list[str]:
+        """按查询检索记忆，返回相关文本列表。"""
         ...
 
     @abstractmethod
     async def close(self):
+        """关闭后端，释放连接与后台任务。"""
         ...
 
     @abstractmethod
     async def health_check(self) -> bool:
+        """健康检查，返回后端是否可用。"""
         ...
 
     @abstractmethod
     async def get_stats(self) -> dict:
+        """获取后端统计信息。"""
         ...
 
     @abstractmethod
     async def search_adaptive(self, conversation_id: str, query: str, effort: str = "low") -> list[str]:
+        """按 effort 级别自适应检索记忆。"""
         ...
 
     async def search_by_entity(self, query: str, conversation_id: str = "", top_k: int = 5) -> list[str]:
+        """按实体检索关联记忆（默认返回空，支持实体图谱的后端覆写）。"""
         return []
 
     async def get_conversation_ids(self) -> list[dict[str, Any]]:
+        """获取会话列表（默认返回空，管理后台使用）。"""
         return []
 
     async def list_memories(self, conversation_id: str | None = None, page: int = 1, page_size: int = 20, keyword: str | None = None, role: str | None = None, sort_order: str = "desc") -> dict:
+        """分页列出记忆（默认返回空结果）。"""
         return {"items": [], "total": 0, "page": page, "page_size": page_size}
 
     async def delete_memory(self, memory_id: str) -> bool:
+        """按 memory_id 删除记忆（默认返回 False）。"""
         return False
 
     async def update_memory(self, memory_id: str, new_content: str) -> bool:
+        """更新记忆内容（默认返回 False）。"""
         return False
 
     # ── 人格记忆（可选能力，由 supports_personality 控制） ──────
     async def get_personality_text(self, user_id: str = "") -> str:
+        """获取人格文本（默认返回空串，supports_personality 后端覆写）。"""
         return ""
 
     async def _append_user_fact(self, user_id: str, user_name: str, content: str) -> None:
         """追加用户事实（人格记忆后端覆写此方法）。"""
 
     def export_all(self) -> list[dict[str, Any]]:
+        """导出全部记忆数据（默认返回空列表）。"""
         return []
 
 

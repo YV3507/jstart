@@ -200,3 +200,69 @@ SKILL_WORKER_TIMEOUT = 60
 
 SKILL_WORKER_MEMORY_MB = 64
 """每个 Worker 进程的内存限制（MB）。Linux 通过 setrlimit(RLIMIT_AS) 实施，Windows 仅靠超时控制。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "enable_agent": {"label": "启用Agent", "section": "agent/agent_config"},
+    "enable_agent_routing": {"label": "Agent 路由模式", "section": "agent/agent_config"},
+    "agent_max_iterations": {"label": "最大迭代次数", "section": "agent/agent_config"},
+    "agent_tool_model": {"label": "工具调用模型", "section": "agent/agent_config"},
+    "agent_timeout": {"label": "Agent超时(秒)", "section": "agent/agent_config"},
+    "agent_tool_timeout": {"label": "工具调用超时(秒)", "section": "agent/agent_config"},
+    "agent_memory_trunc_single": {"label": "记忆截断(单条)", "section": "agent/agent_config"},
+    "agent_memory_trunc_total": {"label": "记忆截断(总计)", "section": "agent/agent_config"},
+    "warm_cache_chars_threshold": {"label": "缓存预热触发(字符)", "section": "agent/agent_config"},
+    "water_level_green_ratio": {"label": "水位绿色阈值", "section": "agent/water_level"},
+    "water_level_yellow_ratio": {"label": "水位黄色阈值", "section": "agent/water_level"},
+    "context_window_size": {"label": "上下文窗口大小", "section": "agent/water_level"},
+    "auto_compact_pct": {"label": "压缩触发百分比(%)", "section": "agent/water_level"},
+    "compaction_backoff_limit": {"label": "压缩连续上限", "section": "agent/water_level"},
+    "compaction_keep_msgs": {"label": "压缩保留消息数", "section": "agent/water_level"},
+    "default_max_result_chars": {"label": "工具结果最大字符", "section": "agent/water_level"},
+    "cumulative_offload_threshold": {"label": "累积卸载阈值(字符)", "section": "agent/water_level"},
+    "compression_summary_model": {"label": "压缩摘要模型", "section": "agent/water_level"},
+    "compression_summary_temperature": {"label": "压缩摘要温度", "section": "agent/water_level"},
+    "enable_web_search": {"label": "联网搜索", "section": "agent/web_search"},
+    "web_search_api_type": {"label": "搜索引擎类型", "section": "agent/web_search"},
+    "aliyun_iqs_api_key": {"visibility": "write_only",
+                           "label": "阿里云 IQS API Key", "section": "agent/web_search"},
+    "aliyun_iqs_endpoint": {"label": "IQS服务端点", "section": "agent/web_search"},
+    "aliyun_iqs_engine_type": {"label": "IQS搜索格式", "section": "agent/web_search"},
+    "web_search_max_results": {"label": "最大结果数", "section": "agent/web_search"},
+    "web_search_max_content_len": {"label": "结果最大字符数", "section": "agent/web_search"},
+    "web_search_total_budget": {"label": "总字符预算", "section": "agent/web_search"},
+    "web_search_request_timeout": {"label": "搜索超时(秒)", "section": "agent/web_search"},
+    "web_search_user_agent": {"label": "搜索User-Agent", "section": "agent/web_search"},
+    "brave_search_api_key": {"visibility": "write_only",
+                             "label": "Brave Search API Key", "section": "agent/web_search"},
+    "tavily_api_key": {"visibility": "write_only",
+                       "label": "Tavily Search API Key", "section": "agent/web_search"},
+    "tavily_search_depth": {"label": "Tavily 搜索深度", "section": "agent/web_search"},
+    "tavily_include_domains": {"label": "Tavily 域名白名单", "section": "agent/web_search"},
+    "tavily_exclude_domains": {"label": "Tavily 域名黑名单", "section": "agent/web_search"},
+    "tavily_search_country": {"label": "Tavily 搜索地区", "section": "agent/web_search"},
+    "enable_search_memory": {"label": "记忆检索工具", "section": "agent/tool_toggles"},
+    "enable_query_oni_wiki": {"label": "缺氧Wiki查询工具", "section": "agent/tool_toggles"},
+    "enable_oni_rag_search": {"label": "缺氧RAG知识库工具", "section": "agent/tool_toggles"},
+    "enable_get_system_time": {"label": "系统时间工具", "section": "agent/tool_toggles"},
+    "enable_fetch_url": {"label": "URL获取工具", "section": "agent/tool_toggles"},
+    "enable_skill_execution": {"label": "Skill 执行工具", "section": "agent/tool_toggles"},
+    "enable_get_group_msg_history": {"label": "群聊历史消息工具", "section": "agent/tool_toggles"},
+    "enable_get_friend_msg_history": {"label": "好友历史消息工具", "section": "agent/tool_toggles"},
+    "skill_enabled": {"label": "Skills 沙箱执行", "section": "agent/skills_sandbox"},
+    "skill_worker_timeout": {"label": "Skill 执行超时(秒)", "section": "agent/skills_sandbox"},
+    "skill_worker_memory_mb": {"label": "Worker 内存限制(MB)", "section": "agent/skills_sandbox"},
+    "skill_max_workers": {"visibility": "read_only", "restart_required": True,
+                          "label": "Worker 进程数", "section": "agent/skills_sandbox"},
+    "skill_dir": {"visibility": "read_only", "restart_required": True,
+                  "label": "Skill 目录", "section": "agent/skills_sandbox"},
+}

@@ -105,6 +105,7 @@ class AgentCompactionMixin:
         messages: list[dict[str, Any]],
         conversation_id: str,
     ) -> list[dict[str, Any]]:
+        """稳定消息序列：系统消息 + 压缩摘要 + 其余消息（去重压缩摘要）。"""
         if not messages:
             return messages
         system_msgs = [m for m in messages if m.get("role") == "system"]
@@ -128,6 +129,7 @@ class AgentCompactionMixin:
         return ordered
 
     def _get_compressed_session(self, conversation_id: str) -> list[dict[str, Any]]:
+        """读取会话的压缩摘要消息列表（无摘要时返回空列表）。"""
         ctx = _get_conversation_context().get(conversation_id)
         if ctx is None:
             return []
@@ -140,6 +142,7 @@ class AgentCompactionMixin:
         cfg: AgentServiceConfig,
         conversation_id: str | None = None,
     ) -> tuple[str, float]:
+        """按 token 占用率计算上下文水位（绿/黄/红），返回 (水位, 占用率)。"""
         usage = self._get_prompt_tokens(conversation_id)
         window = cfg.context_window_size
         if window <= 0:
@@ -159,6 +162,7 @@ class AgentCompactionMixin:
         conversation_id: str,
         excess_tokens: int,
     ) -> list[dict[str, Any]]:
+        """回收可回收的工具调用对为摘要消息，返回更新后的消息序列。"""
         recyclable_pairs = self._find_recyclable_pairs(messages)
         if not recyclable_pairs:
             return messages
@@ -194,6 +198,7 @@ class AgentCompactionMixin:
         return remaining
 
     def _find_recyclable_pairs(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """查找可回收的 assistant(tool_calls) + tool 结果对（豁免状态性/插件保护消息）。"""
         pairs = []
         i = 0
         while i < len(messages):
@@ -258,6 +263,7 @@ class AgentCompactionMixin:
         conversation_id: str,
         cfg: AgentServiceConfig,
     ) -> list[dict[str, Any]]:
+        """执行会话级自动压缩：生成摘要并替换工作区消息（受 backoff 保护）。"""
         if is_backing_off(limit=cfg.compaction_backoff_limit):
             logger.warning(
                 f"压缩 backoff 保护生效（连续失败 ≥ {cfg.compaction_backoff_limit} 次且在冷却期内），跳过本次压缩"
@@ -379,6 +385,7 @@ class AgentCompactionMixin:
         conversation_id: str,
         cfg: AgentServiceConfig,
     ) -> str:
+        """处理工具结果供 LLM 使用：Read Gate 去重 + 超长结果卸载。"""
         # Read Gate 去重：对工具结果做 hash 比对，避免重复内容占用 token
         # check() 返回的 deduped 在命中时是摘要、未命中时是原文，
         # 两个分支取值相同，无需 if/else 区分。

@@ -40,6 +40,7 @@ async def extract_images(ctx: "MessageContext") -> None:
 
 
 async def _extract_images_from_base_event(ctx: "MessageContext") -> list:
+    """从协议无关事件提取图片 URL 并下载，缺 URL 时回退到本地文件路径。"""
     from core.config_view import NetworkConfig
     cfg = NetworkConfig.from_global()
 

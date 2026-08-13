@@ -49,7 +49,7 @@ async def generate_narrative_summary(
         persona=persona or "(未提供角色设定)",
     )
     try:
-        # This can fail — caller handles the exception
+        # 该调用可能失败（如限流），由调用方处理异常
         llm_service = Services.require_llm()
         content = await llm_service.call(
             model=_cfg.memory_summary_model,

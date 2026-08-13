@@ -322,6 +322,17 @@ class OniWikiTool(BaseTool):
     # ── 主入口 ───────────────────────────────────────────────────
 
     async def execute(self, keyword: str, **kwargs) -> str:  # type: ignore[override]
+        """查询《缺氧》Wiki 条目内容。
+
+        按 持久缓存 → RAG 本地知识库 → MediaWiki API（含 opensearch 兜底）
+        的顺序取数，并在后台异步刷新缓存。
+
+        Args:
+            keyword: 要查询的关键词（物品/建筑/生物名称等）
+
+        Returns:
+            条目详细内容；全部来源均未命中时返回提示信息
+        """
         logger.info(f"[OniWikiTool] 开始查询，关键词: {keyword}")
 
         # ---- Step 1: RAG 模糊匹配，找到最佳条目名称 ----

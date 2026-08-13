@@ -24,6 +24,17 @@ from utils.infra.logger import logger
 
 
 def create_image_caption_service(cfg: ImageCaptionServiceConfig | None = None) -> ImageCaptionService:
+    """根据配置创建图像描述服务实例。
+
+    按 IMAGE_CAPTION_PROVIDER 选择后端（mock/aliyun/baidu/custom），
+    后端缺少必要配置或未知 provider 时降级为 Mock 模式。
+
+    Args:
+        cfg: 图像描述服务配置，默认从全局配置读取
+
+    Returns:
+        对应后端实现的 ImageCaptionService 实例
+    """
     _cfg = cfg or ImageCaptionServiceConfig.from_global()
     provider = _cfg.image_caption_provider
 

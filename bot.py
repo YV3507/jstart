@@ -1,8 +1,12 @@
 # bot.py
 """
-Jstart 机器人主入口
+Jstart 机器人主入口。
 
-使用 Application 类管理完整启动生命周期。
+使用 Application 类管理完整启动生命周期（框架初始化、服务初始化、配置校验、
+事件处理器绑定、WebUI/微信桥接挂载等，各阶段详见 core/application.py）。
+
+运行方式：
+    python bot.py
 """
 
 from core.application import Application

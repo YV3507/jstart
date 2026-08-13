@@ -6,6 +6,7 @@
 
 import json
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -14,6 +15,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+# Windows 上 Path("/tmp/...") 解析为 D:\tmp（可能无写权限），
+# 统一改用系统临时目录承载 .tmp 写入。
+_TMP_DIR = Path(tempfile.gettempdir())
 
 
 class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
@@ -31,7 +36,7 @@ class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
         from memory.file_personality import FilePersonalityMixin
         host = MagicMock()
         host._recent_facts = {"user_1": ["喜欢音乐", "会弹吉他"]}
-        host._personality_dir.__truediv__.return_value = Path("/tmp/p_facts.md.tmp")
+        host._personality_dir.__truediv__.return_value = _TMP_DIR / "p_facts.md.tmp"
 
         with patch("memory.file_personality.os.replace") as mock_replace:
             await FilePersonalityMixin._update_personality_file(host, [], retention_days=90)
@@ -42,7 +47,7 @@ class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
         from memory.file_personality import FilePersonalityMixin
         host = MagicMock()
         host._recent_facts = {}
-        host._personality_dir.__truediv__.return_value = Path("/tmp/facts.md.tmp")
+        host._personality_dir.__truediv__.return_value = _TMP_DIR / "facts.md.tmp"
 
         now = time.time()
         records = [
@@ -66,7 +71,7 @@ class TestUpdatePersonalityFile(unittest.IsolatedAsyncioTestCase):
         from memory.file_personality import FilePersonalityMixin
         host = MagicMock()
         host._recent_facts = {}
-        host._personality_dir.__truediv__.return_value = Path("/tmp/narr.md.tmp")
+        host._personality_dir.__truediv__.return_value = _TMP_DIR / "narr.md.tmp"
         many_records = []
         for i in range(15):
             many_records.append({

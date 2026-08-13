@@ -8,7 +8,7 @@ from typing import Any
 各模块只需 from utils.infra.errors import XxxError 即可使用。
 
 层次结构：
-  JstartError                     ← BaseException 子类，所有业务异常的根
+  JstartError                     ← Exception 子类，所有业务异常的根
   ├── ServiceError                ← 服务相关错误
   │   └── ServiceNotFoundError    ← 服务未注册
   ├── RateLimitError              ← 限流相关错误

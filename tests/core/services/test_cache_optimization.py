@@ -637,8 +637,8 @@ class TestConfigConstants:
         assert cfg.compression_summary_temperature == 0.3
 
     def test_config_fields_registered_in_constants(self):
-        """字段已注册到 FIELD_LABEL_OVERRIDES"""
-        from config.constants import _FIELD_LABEL_OVERRIDES
+        """字段已注册到 FIELD_LABELS"""
+        from config.field_registry import FIELD_LABELS
         expected = [
             "water_level_green_ratio",
             "water_level_yellow_ratio",
@@ -652,7 +652,7 @@ class TestConfigConstants:
             "compression_summary_temperature",
         ]
         for field in expected:
-            assert field in _FIELD_LABEL_OVERRIDES, f"字段 {field} 未注册到 _FIELD_LABEL_OVERRIDES"
+            assert field in FIELD_LABELS, f"字段 {field} 未注册到 FIELD_LABELS"
 
 
 # =============================================================================

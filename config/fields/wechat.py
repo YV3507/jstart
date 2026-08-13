@@ -66,3 +66,27 @@ WECHAT_MAX_NO_REPLY_HEARTBEATS = 3
 连续保活 N 次无回复后，标记用户为"被动模式"，不再主动发送。
 避免机器人对已删除/不活跃的微信用户持续发送消息。
 """
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "wechat_enable": {"visibility": "read_only", "restart_required": True,
+                      "label": "启用微信桥接", "section": "wechat/wechat_general"},
+    "wechat_fake_qq_base": {"visibility": "read_only", "restart_required": True,
+                            "label": "微信伪QQ号段基址", "section": "wechat/wechat_general"},
+    "wechat_allow_users": {"label": "微信用户白名单", "section": "wechat/wechat_general"},
+    "wechat_rate_limit": {"label": "微信消息限流(条/分钟)", "section": "wechat/wechat_general"},
+    "wechat_degrade_mode": {"label": "微信降级模式", "section": "wechat/wechat_general"},
+    "wechat_heartbeat_interval": {"label": "微信心跳间隔(秒)", "section": "wechat/wechat_heartbeat"},
+    "wechat_heartbeat_message": {"label": "微信心跳消息内容", "section": "wechat/wechat_heartbeat"},
+    "wechat_max_no_reply_heartbeats": {"label": "微信最大无回复次数", "section": "wechat/wechat_heartbeat"},
+    "wechat_meme_db_path": {"label": "微信表情包数据库路径", "section": "wechat/wechat_meme"},
+}

@@ -27,6 +27,11 @@ export default defineConfig({
     alias: {
       // 与桌面端/移动端共享的代码层（types/services/utils/config 元数据）
       '@shared': fileURLToPath(new URL('../webui-shared/src', import.meta.url)),
+      // webui-shared 无独立 node_modules，其 import 的外部包（react/react-dom/axios）
+      // 由 vite 从文件位置向上解析会失败，故显式指向本端 node_modules
+      react: fileURLToPath(new URL('./node_modules/react', import.meta.url)),
+      'react-dom': fileURLToPath(new URL('./node_modules/react-dom', import.meta.url)),
+      axios: fileURLToPath(new URL('./node_modules/axios', import.meta.url)),
     },
   },
   server: {

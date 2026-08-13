@@ -29,6 +29,8 @@ from utils.throttle import common_retry_with_5xx
 
 
 class AliyunImageCaptionService(ImageCaptionService):
+    """阿里云百炼图像描述服务（DashScope 多模态生成 API）。"""
+
     def __init__(self, app_id: str, api_key: str, timeout: int = 15):
         self.app_id = app_id
         self.api_key = api_key
@@ -38,6 +40,7 @@ class AliyunImageCaptionService(ImageCaptionService):
 
     @common_retry_with_5xx
     async def caption_image(self, image_data: bytes, question: str = "请用简洁的中文描述这张图片的内容") -> str | None:
+        """生成图片描述，失败时返回 None（5xx/超时由重试装饰器处理）。"""
         try:
             img_base64 = base64.b64encode(image_data).decode("utf-8")
             payload = {

@@ -23,6 +23,7 @@ from utils.infra.logger import logger
 
 
 class FileMaintenanceMixin:
+    """文件记忆后台维护循环混入（摘要/备份/日志清理/数据对账）。"""
     if TYPE_CHECKING:
         _cfg: Any
         _db_path: Any
@@ -137,10 +138,15 @@ class FileMaintenanceMixin:
                 await asyncio.sleep(300)  # 异常后 5 分钟重试
 
     async def _memory_summary_loop(self):
+        """摘要循环：定期摘要过期消息并删除原文，随后更新人格文件与数据库维护。"""
         cfg = self._get_cfg()
+        base_interval = cfg.memory_summary_interval
+        next_interval = base_interval
+        # 跨周期累计：连续摘要失败次数（LLM 超时/失败返回空摘要），作为指数退避依据
+        consecutive_failures = 0
         while True:
             try:
-                await asyncio.sleep(cfg.memory_summary_interval)
+                await asyncio.sleep(next_interval)
                 conn = await self._get_conn()
                 cutoff = time.time() - cfg.memory_summary_max_age
                 # 选取时记录 rowid/role/timestamp，摘要成功后据此精确删除原始消息；
@@ -152,6 +158,7 @@ class FileMaintenanceMixin:
                     (cutoff, cfg.memory_summary_batch_size),
                 )
                 rows = await cursor.fetchall()
+                early_exit = False
                 if rows:
                     # 按会话分组：每个会话的旧消息单独生成摘要，避免跨会话数据串扰
                     groups: dict[str, list] = {}
@@ -165,7 +172,19 @@ class FileMaintenanceMixin:
                             batch_texts = [row[3] for row in conv_rows]
                             summary = await generate_summary(batch_texts, cfg)
                             if not summary:
+                                # LLM 失败/超时返回空摘要：计入连续失败，
+                                # 达到阈值后本周期提前结束并指数退避，
+                                # 避免逐会话空等 LLM 超时导致循环长时间卡死
+                                consecutive_failures += 1
+                                if consecutive_failures >= 3:
+                                    logger.error(
+                                        f"记忆摘要: 连续 {consecutive_failures} 个会话摘要失败，"
+                                        f"疑似 LLM 不可用，本周期提前结束并延长下次间隔"
+                                    )
+                                    early_exit = True
+                                    break
                                 continue
+                            consecutive_failures = 0
                             now = time.time()
                             await conn.execute(
                                 FTS_INSERT_SQL,
@@ -223,12 +242,23 @@ class FileMaintenanceMixin:
                             f"剩余 {remaining} 条待处理"
                         )
 
-                all_records = await self._load_all_records(conn)
-                retention_days = cfg.file_memory_personality_retention_days
-                await self._update_personality_file(all_records, retention_days)
+                # 连续失败提前退出时跳过人格更新与数据库维护，
+                # 避免 LLM 不可用期间人格文件反复超时重试
+                if not early_exit:
+                    consecutive_failures = 0
+                    all_records = await self._load_all_records(conn)
+                    retention_days = cfg.file_memory_personality_retention_days
+                    await self._update_personality_file(all_records, retention_days)
 
-                if cfg.file_memory_sqlite_maintenance_enable:
-                    await self._maintain_database(conn)
+                    if cfg.file_memory_sqlite_maintenance_enable:
+                        await self._maintain_database(conn)
+
+                # 指数退避：连续失败后拉长下次间隔（上限 4 倍周期），LLM 恢复后回到基准
+                if early_exit or consecutive_failures > 0:
+                    backoff_factor = 2 ** min(consecutive_failures, 3)
+                    next_interval = min(base_interval * backoff_factor, base_interval * 4)
+                else:
+                    next_interval = base_interval
 
             except asyncio.CancelledError:
                 break
@@ -237,6 +267,7 @@ class FileMaintenanceMixin:
                 await asyncio.sleep(60)
 
     async def _backup_loop(self):
+        """备份循环：定期备份数据库并清理过期日志。"""
         cfg = self._get_cfg()
         while True:
             try:
@@ -305,6 +336,7 @@ class FileMaintenanceMixin:
         logger.debug(f"数据库已备份: {backup_path.name} ({len(backups)} 个备份)")
 
     async def _maintain_database(self, conn=None):
+        """执行 SQLite 维护（PRAGMA optimize / incremental_vacuum）。"""
         if conn is None:
             conn = await self._get_conn()
         try:
@@ -316,6 +348,7 @@ class FileMaintenanceMixin:
             logger.warning(f"SQLite 数据库维护失败: {e}")
 
     async def _cleanup_logs(self):
+        """按保留周数清理过期的 JSONL 原始日志。"""
         cfg = self._get_cfg()
         retention = cfg.file_memory_log_retention_weeks
         if retention <= 0:

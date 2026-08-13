@@ -13,10 +13,9 @@ from unittest.mock import MagicMock, patch
 class TestApplicationBootstrap(unittest.TestCase):
     """测试 Application.bootstrap() 阶段"""
 
-    @patch("core.application.sync_webui_editable_fields")
     @patch("core.application.setup_root_logger")
     @patch("core.application.validate_field_visibility", return_value=[])
-    def test_bootstrap_returns_entry_config(self, mock_validate, mock_logger, mock_sync):
+    def test_bootstrap_returns_entry_config(self, mock_validate, mock_logger):
         from core.application import Application
 
         app = Application()
@@ -50,12 +49,11 @@ class TestApplicationBootstrap(unittest.TestCase):
 class TestApplicationPhaseOrder(unittest.TestCase):
     """验证 Application.run() 按正确顺序调用各阶段。"""
 
-    @patch("core.application.sync_webui_editable_fields")
     @patch("core.application.setup_root_logger")
     @patch("core.application.EntryConfig")
     @patch("core.application.validate_field_visibility", return_value=[])
     def test_run_calls_phases_in_order(self, mock_validate,
-                                       mock_entry, mock_logger, mock_sync):
+                                       mock_entry, mock_logger):
         """验证 run() 按 bootstrap → init_framework → init_services → ... 顺序调用。"""
         from core.application import Application
 

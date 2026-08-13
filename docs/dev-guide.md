@@ -26,9 +26,10 @@
 新服务所需的配置项应在 `config/fields/` 下对应文件中定义（如 LLM 相关放 `llm.py`，消息相关放 `message.py`）。请确认：
 
 - [ ] 在 `config/fields/*.py` 中添加了新的配置常量及其注释（类型、默认值、作用描述）
+- [ ] 在同一个 `config/fields/*.py` 文件的 `FIELD_META` 中补充一条元数据记录（`label`/`visibility`/`restart_required`/`numeric_list`/`section`），`field_registry.py` 为纯派生层无需手工修改；`config_sections.py` 的分节/卡片骨架（key/label/icon）需手工维护，卡片内字段归属由 `FIELD_META.section` 自动填充
 - [ ] 在 `base/config_views/` 中添加了对应的 ConfigView（`_FIELD_NAMES` 引用新字段）
-- [ ] 如果新配置项影响 WebUI 展示，检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
-- [ ] 如果新配置项是敏感字段（API Key 等），在 `config/constants.py` 的 `FIELD_VISIBILITY` 字典中为其添加 `write_only` 分类（ConfigView 不处理可见性，WebUI 按该字典过滤）
+- [ ] 如果新配置项影响 WebUI 展示，在 `FIELD_META` 的 `section` 中填写展示位置（格式 `section/card`，可多个），并检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
+- [ ] 如果新配置项是敏感字段（API Key 等），在 `FIELD_META` 中为其声明 `visibility: "write_only"`（ConfigView 不处理可见性，WebUI 按派生自 FIELD_META 的 `FIELD_VISIBILITY` 过滤）
 
 ---
 
@@ -140,6 +141,8 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `GetFriendMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取与指定好友的最近私聊记录 |
 | `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；开关见 `SkillConfig`） |
 | `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 9 个注册工具 |
+
+> 另有 [`core/tools/content_compressor.py`](../core/tools/content_compressor.py)：内容类型感知的工具输出压缩器（`PipelineCompressor`，按 JSON / 日志 / 代码 / HTML 等类型选择压缩策略，`compress()` 为便捷入口）。与 RTK 过滤互补（先 `rtk_filter` 再压缩效果最佳）。**非注册工具**，当前为独立模块（仅带单测），尚未接入 Agent 主流程。
 
 工具基类规范见 [`core/tools/base.py`](../core/tools/base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
 
@@ -277,7 +280,7 @@ register_cache_cleaner(_clear)
 
 ## 七、提示词扩展
 
-系统提示词通过 [`config/prompts.py`](../config/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词通过 `get_prompt_registry()` 获取全局注册表，再 `register(PromptSection(...))` 注册，最终由 `assemble()` 组装为完整系统提示词。
+系统提示词通过 [`utils/prompts.py`](../utils/prompts.py) 的 `PromptRegistry` 管理，采用**静态/动态分离**设计。新增提示词通过 `get_prompt_registry()` 获取全局注册表，再 `register(PromptSection(...))` 注册，最终由 `assemble()` 组装为完整系统提示词。
 
 ---
 
@@ -344,6 +347,8 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 | 脚本 | 用途 |
 |------|------|
+| [`init_env.py`](../scripts/init_env.py) | 一键生成并引导填写 `.env`：必填项（管理员/白名单/LLM Key）+ 配置预设选择（`--preset` 直接指定），仅标准库、安装依赖前可运行 |
+| [`build_webui.py`](../scripts/build_webui.py) | 一键构建 WebUI 前端：检查 Node 版本、安装依赖、构建并复制产物到后端静态目录（跨平台） |
 | [`test_plugin.py`](../scripts/test_plugin.py) | 插件行为验证工具：隔离环境中测试插件的 5 个钩子，支持 --verbose/--hook/--timeout |
 | [`mask_log.py`](../scripts/mask_log.py) | 日志脱敏（替换 QQ 号等敏感信息），由 logrotate 轮转后自动调用 |
 | [`export_file_memory.py`](../scripts/export_file_memory.py) | 从文件记忆后端（JSONL + SQLite FTS5）导出记忆为 JSONL 格式 |

@@ -28,6 +28,7 @@ def _get_cfg() -> NetworkConfig:
 # ==================== 容器路径映射 ====================
 
 def get_container_path(host_path: Path) -> Path:
+    """将宿主机路径映射为容器内路径（配置了 container_host_home_map 时生效）。"""
     host_path_str = str(host_path.absolute())
     home = str(Path.home())
     if host_path_str.startswith(home) and _get_cfg().container_host_home_map:
@@ -36,12 +37,14 @@ def get_container_path(host_path: Path) -> Path:
 
 
 def init_meme_storage() -> Path:
+    """确保表情包存储目录存在并返回其绝对路径。"""
     storage_path = Path(_get_cfg().meme_storage_path).absolute()
     storage_path.mkdir(parents=True, exist_ok=True)
     return storage_path
 
 
 def calculate_file_hash(file_path: Path) -> str:
+    """分块计算文件的 SHA256 哈希；读取失败时返回空字符串。"""
     try:
         sha256 = hashlib.sha256()
         with open(file_path, "rb") as f:
@@ -210,6 +213,7 @@ register_cache_cleaner(reload_meme_maps)
 
 
 def extract_meme_tags(text: str) -> tuple[str, list[str]]:
+    """提取文本中所有 [表情:标签]，返回 (去除标签后的文本, 标签列表)。"""
     tags = []
     for m in _MEME_TAG_PATTERN.finditer(text):
         tag = m.group(1).strip()
@@ -220,11 +224,16 @@ def extract_meme_tags(text: str) -> tuple[str, list[str]]:
 
 
 def extract_meme_tag(text: str) -> tuple[str, str | None]:
+    """提取文本中的第一个 [表情:标签]，无标签时返回 (原文, None)。"""
     clean_text, tags = extract_meme_tags(text)
     return clean_text, tags[0] if tags else None
 
 
 def split_meme_segments(text: str) -> list[dict]:
+    """按 [表情:标签] 切分文本为有序片段列表。
+
+    片段格式：{"type": "text", "content": str} 或 {"type": "tag", "content": 标签}。
+    """
     segments = []
     last_end = 0
     for m in _MEME_TAG_PATTERN.finditer(text):
@@ -245,6 +254,7 @@ def split_meme_segments(text: str) -> list[dict]:
 
 
 def tag_to_emoji(tag: str) -> str | None:
+    """标签 → emoji 字符：先精确匹配（小写），再子串包含模糊匹配。"""
     tag_lower = tag.strip().lower()
     if tag_lower in _TAG_EMOJI_MAP:
         return _TAG_EMOJI_MAP[tag_lower]
@@ -262,6 +272,17 @@ MemeResolution = tuple[str | None, dict | None]
 
 
 async def resolve_meme_tag(tag: str, meme_service=None) -> MemeResolution:
+    """按回退链解析标签到可用表情资源。
+
+    回退顺序：本地表情包文件 ➔ mface 商城表情 ➔ QQ 小黄豆 face_id ➔ emoji ➔ 静默。
+
+    Args:
+        tag: 表情标签（如 "开心"）
+        meme_service: 可选的表情包服务；查询失败时继续回退到本地映射
+
+    Returns:
+        (资源类型, 载荷)：类型为 "image"/"mface"/"face"/"text" 或 None（无资源）。
+    """
     tag_lower = tag.strip().lower()
     if not tag_lower:
         return None, None
@@ -276,8 +297,8 @@ async def resolve_meme_tag(tag: str, meme_service=None) -> MemeResolution:
                     "host_path": str(abs_path),
                     "original_path": meme_path,
                 }
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"表情包标签解析失败，回退到本地映射（tag={tag}）: {e}")
 
     mface_params = _resolve_tag_fuzzy(tag_lower, _TAG_MFACE_MAP)
     if mface_params is not None:
@@ -295,6 +316,7 @@ async def resolve_meme_tag(tag: str, meme_service=None) -> MemeResolution:
 
 
 def _resolve_tag_fuzzy(tag_lower: str, mapping: dict) -> dict | None:
+    """映射表模糊匹配：精确命中优先，否则按子串包含匹配返回首个条目。"""
     if tag_lower in mapping:
         return mapping[tag_lower]
     for key, value in mapping.items():
@@ -304,6 +326,7 @@ def _resolve_tag_fuzzy(tag_lower: str, mapping: dict) -> dict | None:
 
 
 def _resolve_tag_fuzzy_int(tag_lower: str, mapping: dict) -> int | None:
+    """整数值映射表的模糊匹配（逻辑同 _resolve_tag_fuzzy，值类型为 int）。"""
     if tag_lower in mapping:
         return mapping[tag_lower]
     for key, value in mapping.items():
@@ -317,15 +340,18 @@ def _resolve_tag_fuzzy_int(tag_lower: str, mapping: dict) -> int | None:
 # =============================================================================
 
 def get_emoji_map() -> dict:
+    """返回 emoji 映射表的副本（WebUI 展示用）。"""
     return dict(_TAG_EMOJI_MAP)
 
 
 def set_emoji_mapping(tag: str, emoji_char: str) -> None:
+    """新增/更新 emoji 映射并持久化到 JSON。"""
     _TAG_EMOJI_MAP[tag] = emoji_char
     _save_json_map("emoji", _TAG_EMOJI_MAP)
 
 
 def delete_emoji_mapping(tag: str) -> bool:
+    """删除 emoji 映射并持久化；不存在时返回 False。"""
     result = _TAG_EMOJI_MAP.pop(tag, None)
     if result is not None:
         _save_json_map("emoji", _TAG_EMOJI_MAP)
@@ -334,15 +360,18 @@ def delete_emoji_mapping(tag: str) -> bool:
 
 
 def get_mface_map() -> dict:
+    """返回 mface 商城表情映射表的副本（WebUI 展示用）。"""
     return dict(_TAG_MFACE_MAP)
 
 
 def set_mface_mapping(tag: str, params: dict) -> None:
+    """新增/更新 mface 映射并持久化到 JSON。"""
     _TAG_MFACE_MAP[tag] = {k: str(v) for k, v in params.items()}
     _save_json_map("mface", _TAG_MFACE_MAP)
 
 
 def delete_mface_mapping(tag: str) -> bool:
+    """删除 mface 映射并持久化；不存在时返回 False。"""
     result = _TAG_MFACE_MAP.pop(tag, None)
     if result is not None:
         _save_json_map("mface", _TAG_MFACE_MAP)
@@ -351,6 +380,7 @@ def delete_mface_mapping(tag: str) -> bool:
 
 
 def get_face_id_map() -> dict:
+    """返回 face_id 映射表的副本（WebUI 展示用）。"""
     return dict(_TAG_FACE_ID_MAP)
 
 
@@ -368,11 +398,13 @@ def get_face_preview_url(face_id: int) -> str:
 
 
 def set_face_mapping(tag: str, face_id: int) -> None:
+    """新增/更新 face_id 映射并持久化到 JSON。"""
     _TAG_FACE_ID_MAP[tag] = face_id
     _save_json_map("face", _TAG_FACE_ID_MAP)
 
 
 def delete_face_mapping(tag: str) -> bool:
+    """删除 face_id 映射并持久化；不存在时返回 False。"""
     result = _TAG_FACE_ID_MAP.pop(tag, None)
     if result is not None:
         _save_json_map("face", _TAG_FACE_ID_MAP)

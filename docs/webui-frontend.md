@@ -1,8 +1,32 @@
 # WebUI 前端开发指南
 
 > 前端基于 **React 19 + TypeScript + Vite + Ant Design 6** 构建。
+> 双端（桌面 `webui-frontend` / 移动 `webui-mobile`）共享后端 API 与 `webui-shared` 共享代码层，移动端差异见 [webui-mobile.md](webui-mobile.md)。
 
-## 快速开始
+## 目录
+
+- [一、快速开始](#一快速开始)
+- [二、路由与页面](#二路由与页面)
+- [三、核心架构](#三核心架构)
+  - [3.1 认证体系](#31-认证体系)
+  - [3.2 全局错误边界](#32-全局错误边界)
+  - [3.3 路由懒加载与过渡动画](#33-路由懒加载与过渡动画)
+  - [3.4 命令面板（Ctrl/Cmd+K）](#34-命令面板ctrlcmdk)
+- [四、配置页：后端驱动渲染](#四配置页后端驱动渲染)
+  - [4.1 数据驱动渲染](#41-数据驱动渲染)
+  - [4.2 保存事务化（useConfig）](#42-保存事务化useconfig)
+  - [4.3 visibility 与 needs_restart 元数据](#43-visibility-与-needs_restart-元数据)
+- [五、共享代码层（webui-shared）](#五共享代码层webui-shared)
+- [六、特色功能](#六特色功能)
+  - [6.1 实时日志终端（Logs 页终端视图）](#61-实时日志终端logs-页终端视图)
+  - [6.2 文件在线编辑（Files 页 EditorModal）](#62-文件在线编辑files-页-editormodal)
+- [七、构建优化](#七构建优化)
+- [八、后端 API 路由一览](#八后端-api-路由一览)
+- [九、目录结构](#九目录结构)
+
+---
+
+## 一、快速开始
 
 ```bash
 cd webui-frontend
@@ -12,7 +36,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 # 后端仅托管 webui/static/，构建后需将 dist/* 复制到 ../webui/static/
 ```
 
-## 路由与页面
+## 二、路由与页面
 
 | 路由 | 页面 | 说明 |
 |------|------|------|
@@ -27,13 +51,38 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
 | `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 + 白名单文本在线编辑（CodeMirror，懒加载） |
 
-## 核心架构
+## 三、核心架构
 
-### 配置页面：后端驱动渲染
+### 3.1 认证体系
+
+- 登录：`POST /api/auth/login` → JWT 存入 `localStorage`
+- 自动注入：Axios 拦截器添加 `Authorization: Bearer`
+- 过期处理：401 → 清除令牌 → 跳转 `/login`
+- 路由守卫：`ProtectedRoute` 组件
+
+> 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
+
+### 3.2 全局错误边界
+
+`main.tsx` 内层包裹 `<AppErrorBoundary>`（react-error-boundary），捕获子树渲染异常防白屏，错误页展示 `error.message`（React 19 中 error 为 `unknown`，需 `instanceof Error` 判断）+ 重试按钮。移动端以 antd-mobile `ErrorBlock` 同构实现。
+
+### 3.3 路由懒加载与过渡动画
+
+- 全部 10 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
+  构建收益：桌面主包从 1.39MB 降至 ~282KB，各页面独立 chunk 按需加载。
+- 路由切换动画：`AnimatedOutlet`（`AnimatePresence mode="wait"` + `motion.div`，按 `location.pathname` 淡入上移 0.2s），布局（AppLayout）不参与动画。
+
+### 3.4 命令面板（Ctrl/Cmd+K）
+
+`AppLayout` 全局监听 `Ctrl/Cmd+K` 呼出 `CommandPalette`（AntD 复刻 NapCat 交互）：9 个页面导航命令（id 为路由 path），模糊匹配 + path 前缀优先排序，`↑↓` 键盘导航、`Enter` 执行、`Esc` 关闭。移动端命令面板列为二期。
+
+## 四、配置页：后端驱动渲染
+
+### 4.1 数据驱动渲染
 
 设置页面的 Tab、Card、字段全由 `GET /api/config/` 的 `sections` 数组动态生成。后端新增配置项无需改前端代码。
 
-#### 配置保存事务化（useConfig）
+### 4.2 保存事务化（useConfig）
 
 设置页保存采用"快照回滚"事务模式（借鉴 NapCat `use-config.ts`，见 `src/hooks/useConfig.ts`）：
 
@@ -42,11 +91,11 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 3. 成功后重新拉取配置；**失败则回滚到快照**，表单不残留脏状态
 4. `warnings` / `restart_needed` 与后端 `update_config` 返回联动提示
 
-桌面端抽为 `useConfig` 钩子；移动端为内联实现（同模式，见 docs/webui-mobile.md）。
+桌面端抽为 `useConfig` 钩子；移动端为内联实现（同模式，见 [webui-mobile.md](webui-mobile.md)）。
 
-### visibility 四级可见性 + needs_restart 独立元数据
+### 4.3 visibility 与 needs_restart 元数据
 
-每个配置项包含 `visibility` 和 `needs_restart` 两个独立的元数据字段：
+每个配置项包含 `visibility` 和 `needs_restart` 两个**独立**的元数据字段：
 
 | visibility | 含义 | 前端行为 |
 |------------|------|----------|
@@ -63,79 +112,36 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 详见 [`fieldRenderer.tsx`](../webui-frontend/src/pages/Settings/fieldRenderer.tsx) 的 `getLabel()` 实现。
 
-### 认证体系
+## 五、共享代码层（webui-shared）
 
-- 登录：`POST /api/auth/login` → JWT 存入 `localStorage`
-- 自动注入：Axios 拦截器添加 `Authorization: Bearer`
-- 过期处理：401 → 清除令牌 → 跳转 `/login`
-- 路由守卫：`ProtectedRoute` 组件
+双端（frontend/mobile）复用单一代码源：`webui-shared/src` 提供 services（8 个 API 封装）、types、utils（`request` / `format` / `logParser` / `stringify` / `connectionTestUtils` / `connectionTestTemplates`）、hooks（`useBaiduToken`）、config 元数据（`fieldConfig` / `configTransform`），共 18 文件。双端通过 `@shared/*` 别名（vite alias + tsconfig paths）引用源码，消除同路径文件分叉（frontend / mobile 分别有 37 / 22 个文件引用共享层）。
 
-> 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
-
-### 全局错误边界
-
-`main.tsx` 内层包裹 `<AppErrorBoundary>`（react-error-boundary），捕获子树渲染异常防白屏，
-错误页展示 `error.message`（React 19 中 error 为 `unknown`，需 `instanceof Error` 判断）+ 重试按钮。
-移动端以 antd-mobile `ErrorBlock` 同构实现。
-
-### 路由懒加载与过渡动画
-
-- 全部 10 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
-  构建收益：桌面主包从 1.39MB 降至 ~282KB，各页面独立 chunk 按需加载。
-- 路由切换动画：`AnimatedOutlet`（`AnimatePresence mode="wait"` + `motion.div`，
-  按 `location.pathname` 淡入上移 0.2s），布局（AppLayout）不参与动画。
-
-### 命令面板（Ctrl/Cmd+K）
-
-`AppLayout` 全局监听 `Ctrl/Cmd+K` 呼出 `CommandPalette`（AntD 复刻 NapCat 交互）：
-9 个页面导航命令（id 为路由 path），模糊匹配 + path 前缀优先排序，
-`↑↓` 键盘导航、`Enter` 执行、`Esc` 关闭。移动端命令面板列为二期。
-
-### 共享代码层（webui-shared）
-
-双端（frontend/mobile）复用单一代码源：`webui-shared/src` 提供 services（8 个 API 封装）、
-types、utils（`request` / `format` / `logParser` / `stringify`）、config 元数据
-（`fieldConfig` / `configTransform`），共 15 文件。双端通过 `@shared/*` 别名
-（vite alias + tsconfig paths）引用源码，消除同路径文件分叉（frontend 40→25、
-mobile 26→11 文件引用共享层）。
-
-- [`request.ts`](../webui-shared/src/utils/request.ts)：共享 Axios 实例，支持运行时
-  服务器地址（localStorage，移动端专用）、401 自动登出、429/413/502/504 错误提示；
-  `configureApiClient({ notifyError })` 由各端注入 UI 无关的错误通知（前端 antd `message` /
-  移动端 antd-mobile `Toast`）。
+- [`request.ts`](../webui-shared/src/utils/request.ts)：共享 Axios 实例，支持运行时服务器地址（localStorage，移动端专用）、401 自动登出、429/413/502/504 错误提示；`configureApiClient({ notifyError })` 由各端注入 UI 无关的错误通知（前端 antd `message` / 移动端 antd-mobile `Toast`）。
 - `import.meta.env` 的完整类型由各端 vite/client 提供，shared 自身不依赖 vite。
 
-### 实时日志终端（Logs 页终端视图）
+## 六、特色功能
 
-- 后端 `GET /api/status/logs/stream`（SSE，verify_admin 保护）：初始 tail 回放 + 每秒增量
-  推送 + 心跳，文件轮转自动从头重读。
-- 前端 `components/log/TerminalLogViewer.tsx`：xterm.js 只读终端（`disableStdin`），深色主题，
-  ResizeObserver 自适应，滚动跟随（用户上翻时暂停跟随）；`utils/sse.ts` 用 fetch +
-  ReadableStream 解析 SSE 帧（EventSource 无法携带 JWT Authorization 头）。
+### 6.1 实时日志终端（Logs 页终端视图）
+
+- 后端 `GET /api/status/logs/stream`（SSE，verify_admin 保护）：初始 tail 回放 + 每秒增量推送 + 心跳，文件轮转自动从头重读。
+- 前端 `components/log/TerminalLogViewer.tsx`：xterm.js 只读终端（`disableStdin`），深色主题，ResizeObserver 自适应，滚动跟随（用户上翻时暂停跟随）；`utils/sse.ts` 用 fetch + ReadableStream 解析 SSE 帧（EventSource 无法携带 JWT Authorization 头）。
 - 终端视图下暂停 useStatus 轮询（`useStatus` 新增 `enabled` 选项）。
 
-### 文件在线编辑（Files 页 EditorModal）
+### 6.2 文件在线编辑（Files 页 EditorModal）
 
-- 后端 `GET /api/files/read` + `PUT /api/files/write`（verify_admin 保护）：仅白名单文本扩展名、
-  ≤256KB、UTF-8/GBK 编码嗅探（写回用同一编码防乱码）、保存前自动生成 `.bak` 备份、
-  settings.json 拒绝文件级直写（改配置走设置页或导入）。
-- **刻意不可编辑**：`.log`（进程实时追加的运行日志，编辑会篡改运行记录且易被覆盖，查看走日志页/
-  下载/删除）；`.jsonl`（`data/raw_logs` 机器生成数据，手改会造成与派生索引不一致，修正走数据管理 API）。
-- 前端 `pages/Files/EditorModal.tsx`：`React.lazy` 懒加载 CodeMirror + 动态 `import` 语言包
-  （json/markdown/yaml/python），仅打开编辑器才加载，不进主 bundle（服务器内存受限，主包不增重）；
-  按钮显隐用与后端一致的前端白名单（`isEditable`），最终校验仍在后端。
+- 后端 `GET /api/files/read` + `PUT /api/files/write`（verify_admin 保护）：仅白名单文本扩展名、≤256KB、UTF-8/GBK 编码嗅探（写回用同一编码防乱码）、保存前自动生成 `.bak` 备份、settings.json 拒绝文件级直写（改配置走设置页或导入）。
+- **刻意不可编辑**：`.log`（进程实时追加的运行日志，编辑会篡改运行记录且易被覆盖，查看走日志页/下载/删除）；`.jsonl`（`data/raw_logs` 机器生成数据，手改会造成与派生索引不一致，修正走数据管理 API）。
+- 前端 `pages/Files/EditorModal.tsx`：`React.lazy` 懒加载 CodeMirror + 动态 `import` 语言包（json/markdown/yaml/python），仅打开编辑器才加载，不进主 bundle（服务器内存受限，主包不增重）；按钮显隐用与后端一致的前端白名单（`isEditable`），最终校验仍在后端。
 
-### 构建优化
+## 七、构建优化
 
-`vite.config.ts` 桌面端（移动端不启用压缩，见 docs/webui-mobile.md）：
-- `vite-plugin-image-optimizer`：PNG/JPEG/WebP 质量 80（依赖 `svgo` + `sharp`），
-  图片总体积缩减约 2/3（mobile 69% / frontend 64%）。
-- `vite-plugin-compression`（brotli，threshold 10KB）：产物 `.br` 预压缩落盘 `dist/assets/`
-  （比 gzip 再小约 15%），配合 Nginx `brotli_static` 直接下发。
-  **部署提示**：`.br` 为可选冗余——仅需上传 `index.html + assets/*.js/css + 图片`（约 2.6MB），
-  托管组件开动态压缩或 `brotli_static` 时才需要 `.br`。
+`vite.config.ts` 桌面端（移动端不启用压缩，见 [webui-mobile.md](webui-mobile.md)）：
 
-### 后端 API 路由一览
+- `vite-plugin-image-optimizer`：PNG/JPEG/WebP 质量 80（依赖 `svgo` + `sharp`），图片总体积缩减约 2/3（mobile 69% / frontend 64%）。
+- `vite-plugin-compression`（brotli，threshold 10KB）：产物 `.br` 预压缩落盘 `dist/assets/`（比 gzip 再小约 15%），配合 Nginx `brotli_static` 直接下发。
+  **部署提示**：`.br` 为可选冗余——仅需上传 `index.html + assets/*.js/css + 图片`（约 2.6MB），托管组件开动态压缩或 `brotli_static` 时才需要 `.br`。
+
+## 八、后端 API 路由一览
 
 所有 API 挂载在 `WEBUI_MOUNT_PATH`（默认 `/webui`）下，需 JWT 鉴权（除 login 外）。
 
@@ -154,9 +160,9 @@ mobile 26→11 文件引用共享层）。
 
 > 完整 OpenAPI 文档：启动 WebUI 后访问 `{WEBUI_MOUNT_PATH}/docs`（需 `WEBUI_ENABLE_DOCS=true`）。
 
-### 目录结构
+## 九、目录结构
 
-```
+```text
 webui-frontend/src/
 ├── main.tsx               # 入口（配置共享请求客户端 + 全局错误边界）
 ├── App.tsx                # 路由（页面懒加载）+ Ant Design 主题 + Suspense 兜底
@@ -190,5 +196,4 @@ webui-frontend/src/
     └── WeChatManage/     # 微信管理
 ```
 
-> API 服务层、类型与通用 utils（request/format/logParser/stringify）已迁至 `webui-shared/`
-> 并经 `@shared/*` 别名引用，frontend 本地不再维护（见上文"共享代码层"小节）。
+> API 服务层、类型与通用 utils（request/format/logParser/stringify）已迁至 `webui-shared/` 并经 `@shared/*` 别名引用，frontend 本地不再维护（见上文 [五、共享代码层](#五共享代码层webui-shared)）。

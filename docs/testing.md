@@ -35,6 +35,7 @@ python -m pytest tests/benchmarks/test_benchmarks.py -v
 | 类别 | 说明 |
 |------|------|
 | **核心逻辑** | 配置加载、限流、熔断器、路由、上下文管理、消息管线编排、管线回滚、启动生命周期 |
+| **运行期监控** | `ResourceMonitor` 内存/CPU/磁盘 IO/断线告警（阈值/冷却/恢复/无 psutil 降级）、踢人风暴滑动窗口与冷却去重（`tests/core/services/test_resource_monitor.py` / `test_kick_storm.py`） |
 | **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/pipeline/test_message_aggregator.py` — 25 个测试） |
 | **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/截断 JSON 修复/降级（`tests/memory/test_ai_retrieval.py` — 27 个测试） |
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
@@ -94,6 +95,24 @@ def test_isolated_registry():
 ## 四、基准测试
 
 基准测试定义在 `tests/benchmarks/test_benchmarks.py` 中，包含 FTS5 检索延迟、并发吞吐量、热重载耗时、RTK 过滤延迟等性能断言。默认值已在测试代码中明确声明，每次运行测试时自动验证，无需在此独立维护。
+
+---
+
+## 五、测试套件概况
+
+> 以下数据基于 [`tests/`](../tests/) 目录静态分析，为当前快照（由 architecture.md 附 C 迁入）。
+
+| 指标 | 数值 |
+|------|------|
+| 测试文件数 | 98 个（另有 1 个 `tests/conftest.py`） |
+| 测试用例数（`def test_` + subtests） | ~1896 个（以全量 pytest 运行输出为准，`-n 4` 实测 1893 passed + 3 subtests） |
+| 覆盖子目录 | 26 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
+| pytest 配置 | [`pyproject.toml`](../pyproject.toml#L104-L108)（testpaths + filterwarnings，**无 `--cov` 配置**） |
+| 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
+| CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 运行 `ruff check .` 与 `pytest --benchmark-skip`，不收集覆盖率） |
+| 测试子目录 `__init__.py` | **仅顶层存在**，26 个子目录均缺失 |
+
+> 测试隔离策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)；`ServiceRegistry.isolate()` 与 `GlobalState.reset()` 的具体用法见上方 [三、编写新测试](#三编写新测试)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
 
 ---
 

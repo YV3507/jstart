@@ -66,14 +66,17 @@ class CircuitBreaker:
 
     @property
     def is_open(self) -> bool:
+        """当前是否处于熔断打开状态。"""
         return self.state == State.OPEN
 
     def _prune_old_failures(self):
+        """丢弃超出失败计数窗口（window）的过期失败记录。"""
         now = time.time()
         while self._failures and self._failures[0] < now - self.window:
             self._failures.popleft()
 
     def _record_failure(self):
+        """记录一次失败：更新失败计数，并决定是否打开/重新打开熔断。"""
         now = time.time()
         self._failures.append(now)
         self._total_failures += 1
@@ -140,12 +143,15 @@ class CircuitBreaker:
         return False
 
     def on_success(self):
+        """手动上报成功（用于非装饰器包装的调用路径）。"""
         self._record_success()
 
     def on_failure(self):
+        """手动上报失败（用于非装饰器包装的调用路径）。"""
         self._record_failure()
 
     def get_stats(self) -> dict:
+        """返回熔断器当前状态与累计成功/失败计数。"""
         return {
             "state": self.state.value,
             "total_failures": self._total_failures,
@@ -219,6 +225,7 @@ async def get_or_create_cb(
     window: float = 60.0,
     cooldown: float = 30.0
 ) -> CircuitBreaker:
+    """按名称获取熔断器，不存在时按给定参数创建（带锁，线程/协程安全）。"""
     async with _cb_lock:
         if name not in _breakers:
             _breakers[name] = CircuitBreaker(
@@ -247,10 +254,12 @@ def set_breakers(value: dict) -> None:
 
 
 def get_cb_lock() -> asyncio.Lock:
+    """返回熔断器注册表保护锁（供全局状态域 setter 复用）。"""
     return _cb_lock
 
 
 def _clear_all_circuit_breakers():
+    """清空全部熔断器实例（热重载清理回调）。"""
     old_count = len(_breakers)
     _breakers.clear()
     logger.debug(f"已清理 {old_count} 个熔断器实例")

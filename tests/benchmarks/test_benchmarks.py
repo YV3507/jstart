@@ -12,6 +12,7 @@
 
 import asyncio
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -22,6 +23,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+# Windows 上 Path("/tmp/...") 解析为 D:\tmp（可能无写权限），
+# 统一改用系统临时目录承载测试文件写入。
+_TMP_DIR = Path(tempfile.gettempdir())
+
 from core.config_view import MemoryServiceConfig
 
 # ── 共享 Mock 配置 ──────────────────────────────────────────
@@ -31,9 +36,9 @@ _BASE_CFG_DEFAULTS: dict[str, Any] = {
     "memory_summary_enable": False,
     "file_memory_auto_backup": False,
     "file_memory_enhanced_search": True,
-    "file_memory_log_dir": "/tmp/bench_logs",
-    "file_memory_db_path": "/tmp/bench/db.sqlite",
-    "file_memory_personality_dir": "/tmp/bench/personality",
+    "file_memory_log_dir": str(_TMP_DIR / "bench_logs"),
+    "file_memory_db_path": str(_TMP_DIR / "bench/db.sqlite"),
+    "file_memory_personality_dir": str(_TMP_DIR / "bench/personality"),
     "sqlite_cache_size_kb": 1000,
     "sqlite_temp_store": "FILE",
     "memory_search_recent_exclude_seconds": 0,
@@ -81,7 +86,7 @@ class TestFTS5RetrievalBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_conn.execute.return_value = mock_cursor
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_1k.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_1k.db"), cfg=_MOCK_CFG)
 
         iterations = 20
         times = []
@@ -106,7 +111,7 @@ class TestFTS5RetrievalBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_conn.execute.return_value = mock_cursor
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_10k.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_10k.db"), cfg=_MOCK_CFG)
 
         iterations = 20
         times = []
@@ -131,7 +136,7 @@ class TestFTS5RetrievalBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_conn.execute.return_value = mock_cursor
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_100k.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_100k.db"), cfg=_MOCK_CFG)
 
         iterations = 20
         times = []
@@ -164,7 +169,7 @@ class TestConcurrentMessagePipelineBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_aiofiles.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_con_10.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_con_10.db"), cfg=_MOCK_CFG)
 
         concurrency = 10
         t0 = time.perf_counter()
@@ -185,7 +190,7 @@ class TestConcurrentMessagePipelineBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_aiofiles.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_con_50.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_con_50.db"), cfg=_MOCK_CFG)
 
         concurrency = 50
         t0 = time.perf_counter()
@@ -206,7 +211,7 @@ class TestConcurrentMessagePipelineBenchmark(unittest.IsolatedAsyncioTestCase):
         mock_aiofiles.return_value.__aenter__ = AsyncMock(return_value=AsyncMock())
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_con_100.db", cfg=_MOCK_CFG)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_con_100.db"), cfg=_MOCK_CFG)
 
         concurrency = 100
         t0 = time.perf_counter()
@@ -351,7 +356,7 @@ class TestSearchAdaptiveBenchmark(unittest.IsolatedAsyncioTestCase):
         cfg = MemoryServiceConfig(**cfg_kwargs)
 
         from memory.file_backend import FileMemoryBackend
-        backend = FileMemoryBackend(log_dir="/tmp", db_path="/tmp/bench_adaptive.db", cfg=cfg)
+        backend = FileMemoryBackend(log_dir=str(_TMP_DIR), db_path=str(_TMP_DIR / "bench_adaptive.db"), cfg=cfg)
 
         iterations = 20
         times = []

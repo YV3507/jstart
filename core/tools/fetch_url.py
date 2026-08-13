@@ -9,8 +9,6 @@ URL 获取与内容提取工具。
 """
 
 import asyncio
-import ipaddress
-import socket
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -19,6 +17,7 @@ from bs4 import BeautifulSoup
 from core.tools.base import BaseTool
 from utils.infra.logger import logger
 from utils.network.http_client import build_async_client
+from utils.network.ssrf import assert_public_url
 
 # ── 尝试导入 curl_cffi（TLS 指纹模拟） ─────────────────────
 if TYPE_CHECKING:
@@ -48,18 +47,6 @@ except ImportError:
 _MAX_REDIRECTS = 5
 
 
-def _is_restricted_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """内网/回环/链路本地（含云元数据 169.254.169.254）/保留/组播/未指定地址均不可访问。"""
-    return (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-    )
-
-
 def _resolve_redirect(location: str | None, current_url: str) -> str | None:
     """将 Location 头解析为绝对 URL；缺失/非 http(s) scheme 时返回 None（停止跟随）。"""
     from urllib.parse import urljoin
@@ -74,41 +61,6 @@ def _resolve_redirect(location: str | None, current_url: str) -> str | None:
 
 class _SSRFBlockedError(Exception):
     """SSRF 防护拦截：目标（含重定向后）解析到内网/保留地址。"""
-
-
-def _assert_public_url(url: str) -> str | None:
-    """SSRF 防护：校验 URL 目标必须解析到公网地址。
-
-    返回 None 表示允许访问；否则返回错误描述文本。
-    域名解析后检查所有结果，任一命中内网/保留段即拒绝，
-    防止 prompt injection 诱导 Agent 访问内网服务/云元数据接口。
-    """
-    try:
-        parsed = urlparse(url)
-        host = parsed.hostname
-        if not host:
-            return "URL 缺少有效的主机名。"
-        try:
-            addr = ipaddress.ip_address(host)
-        except ValueError:
-            try:
-                infos = socket.getaddrinfo(host, None)
-            except OSError:
-                return f"无法解析主机名: {host}"
-            for info in infos:
-                try:
-                    ip = ipaddress.ip_address(info[4][0])
-                except ValueError:
-                    continue
-                if _is_restricted_ip(ip):
-                    return f"目标 {host} 解析到内网/保留地址（{info[4][0]}），已拒绝访问"
-            return None
-        else:
-            if _is_restricted_ip(addr):
-                return f"目标地址 {host} 为内网/保留地址，已拒绝访问"
-            return None
-    except Exception as e:
-        return f"URL 安全校验失败: {e}"
 
 
 # ── 浏览器级请求头 ────────────────────────────────────────
@@ -413,7 +365,7 @@ class FetchUrlTool(BaseTool):
         current = url
         resp = None
         for _ in range(_MAX_REDIRECTS + 1):
-            block_reason = await asyncio.to_thread(_assert_public_url, current)
+            block_reason = await asyncio.to_thread(assert_public_url, current)
             if block_reason:
                 raise _SSRFBlockedError(block_reason)
             resp = await s.get(
@@ -559,7 +511,7 @@ class FetchUrlTool(BaseTool):
                 resp = None
                 # 逐跳 SSRF 校验 + 手动跟随重定向（关闭自动跟随）
                 for _ in range(_MAX_REDIRECTS + 1):
-                    block_reason = await asyncio.to_thread(_assert_public_url, current)
+                    block_reason = await asyncio.to_thread(assert_public_url, current)
                     if block_reason:
                         raise _SSRFBlockedError(block_reason)
                     resp = await loop.run_in_executor(
@@ -605,7 +557,7 @@ class FetchUrlTool(BaseTool):
             resp = None
             # 关闭自动跟随，手动循环跟随重定向并逐跳校验（防 302 → 内网绕过）
             for _ in range(_MAX_REDIRECTS + 1):
-                block_reason = await asyncio.to_thread(_assert_public_url, current_url)
+                block_reason = await asyncio.to_thread(assert_public_url, current_url)
                 if block_reason:
                     raise _SSRFBlockedError(block_reason)
                 async with build_async_client(
@@ -673,7 +625,7 @@ class FetchUrlTool(BaseTool):
 
         # SSRF 防护：目标必须解析到公网地址（防止访问内网/云元数据接口）
         # getaddrinfo 为同步阻塞调用，放入线程池避免卡住事件循环
-        block_reason = await asyncio.to_thread(_assert_public_url, url)
+        block_reason = await asyncio.to_thread(assert_public_url, url)
         if block_reason:
             logger.warning(f"[FetchUrlTool] SSRF 防护拦截: {url} → {block_reason}")
             return f"错误：{block_reason}"

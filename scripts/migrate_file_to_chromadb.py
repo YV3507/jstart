@@ -19,7 +19,6 @@
 
 import argparse
 import asyncio
-import json
 import sys
 import time
 from pathlib import Path
@@ -27,64 +26,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
+from memory.file_utils import guess_importance, load_from_fts, load_from_raw_logs
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_LOG_DIR = PROJECT_ROOT / "data" / "raw_logs"
 DB_PATH = PROJECT_ROOT / "data" / "memory_index.db"
 
 
-def load_from_raw_logs(log_dir: Path) -> list:
-    records = []
-    for f in sorted(log_dir.glob("*.jsonl")):
-        with open(f, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    return records
-
-
-def load_from_fts(db_path: Path) -> list:
-    if not db_path.exists():
-        return []
-    import sqlite3
-    conn = sqlite3.connect(str(db_path))
-    cursor = conn.execute(
-        "SELECT mf.conversation_id, mf.role, mf.content, mf.timestamp, mf.source_type, "
-        "COALESCE(mm.user_id, ''), COALESCE(mm.user_name, '') "
-        "FROM memory_fts mf "
-        "LEFT JOIN memory_meta mm ON "
-        "  mm.doc_id = (mf.conversation_id || '_' || CAST(CAST(mf.timestamp * 1000 AS INTEGER) AS TEXT) || '_' || mf.role) "
-        "ORDER BY mf.timestamp"
-    )
-    rows = cursor.fetchall()
-    conn.close()
-    return [
-        {"conversation_id": r[0], "role": r[1], "content": r[2],
-         "timestamp": r[3], "type": r[4], "user_id": r[5], "user_name": r[6]}
-        for r in rows
-    ]
-
-
-def guess_importance(content: str, role: str) -> float:
-    if role != "user" or not content:
-        return 0.0
-    if any(kw in content for kw in ["我叫", "我是", "我的名字", "我是做", "我是学"]):
-        return 0.8
-    if any(kw in content for kw in ["我喜欢", "我不喜欢", "我讨厌", "我很喜欢", "我最爱"]):
-        return 0.7
-    if any(kw in content for kw in ["我住在", "我来自", "我在", "我今年", "我生日"]):
-        return 0.7
-    if len(content) > 100:
-        return 0.5
-    return 0.0
-
-
 async def migrate(dry_run: bool = False, batch_size: int = 50):
+    """将文件记忆（raw_logs / FTS）迁移到 ChromaDB。
+
+    数据来源优先 raw_logs，缺失时回退 FTS；按 batch_size 分批写入。
+
+    Args:
+        dry_run: 仅预览统计，不连接 ChromaDB
+        batch_size: 每批写入条数
+    """
     records = load_from_raw_logs(RAW_LOG_DIR)
     source = "raw_logs"
     if not records:
@@ -114,6 +71,7 @@ async def migrate(dry_run: bool = False, batch_size: int = 50):
         sys.exit(1)
 
     assert service._client is not None
+    # 确认 long_term_memory 集合已初始化，避免在空库上误导入
     collections = service._client.list_collections()
     if "long_term_memory" not in [c.name for c in collections]:
         print("❌ 未找到 'long_term_memory' 集合，请确认记忆库已初始化")
@@ -172,6 +130,7 @@ async def migrate(dry_run: bool = False, batch_size: int = 50):
 
 
 async def main():
+    """命令行入口：解析参数并执行迁移。"""
     parser = argparse.ArgumentParser(description="将文件记忆迁移到 ChromaDB")
     parser.add_argument("--dry-run", action="store_true", help="仅预览，不写入")
     parser.add_argument("--batch-size", type=int, default=50, help="每批写入条数（默认 50）")

@@ -21,9 +21,9 @@ import {
 } from 'antd-mobile';
 import type { ImageUploadItem } from 'antd-mobile';
 import { proxyTest } from '@shared/services/connectionTest';
-import { useBaiduToken } from '../hooks/useBaiduToken';
-import { BAIDU_TEMPLATES } from '../templates';
-import { formatJsonField, parseRequestBody, fileToDataUrl } from '../utils';
+import { useBaiduToken, type TokenFeedback } from '@shared/hooks/useBaiduToken';
+import { BAIDU_TEMPLATES } from '@shared/utils/connectionTestTemplates';
+import { formatJsonField, parseRequestBody, fileToDataUrl } from '@shared/utils/connectionTestUtils';
 import ResultView from '../ResultView';
 import type { TestResult } from '@shared/types';
 
@@ -45,9 +45,15 @@ const ENCODING_OPTIONS = [
   { label: '原始', value: 'raw', description: '自定义文本' },
 ];
 
+const TOKEN_FEEDBACK: TokenFeedback = {
+  success: (m) => Toast.show({ icon: 'success', content: m }),
+  error: (m) => Toast.show({ icon: 'fail', content: m }),
+  warning: (m) => Toast.show({ content: m }),
+};
+
 const BaiduServicePanel: React.FC<Props> = ({ testing, result, onTestStart, onTestEnd }) => {
   const [form] = Form.useForm();
-  const { baiduToken, loading: tokenLoading, fetchToken } = useBaiduToken();
+  const { baiduToken, loading: tokenLoading, fetchToken } = useBaiduToken(TOKEN_FEEDBACK);
 
   const [imageList, setImageList] = useState<ImageUploadItem[]>([]);
   const [needImage, setNeedImage] = useState(false);
@@ -238,7 +244,7 @@ const BaiduServicePanel: React.FC<Props> = ({ testing, result, onTestStart, onTe
                     size="mini"
                     fill="none"
                     color="primary"
-                    onClick={() => formatJsonField(form, 'body')}
+                    onClick={() => formatJsonField(form, 'body', (m) => Toast.show({ icon: 'fail', content: m }))}
                   >
                     格式化 JSON
                   </Button>

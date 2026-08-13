@@ -17,6 +17,7 @@ import {
   Space,
   Tooltip,
   Card,
+  message,
 } from 'antd';
 import {
   ThunderboltOutlined,
@@ -24,8 +25,8 @@ import {
   QuestionCircleOutlined,
 } from '@ant-design/icons';
 import { proxyTest } from '@shared/services/connectionTest';
-import { GENERAL_PROXY_TEMPLATES } from '../templates';
-import { formatJsonField, parseRequestBody, parseHeaders } from '../utils';
+import { GENERAL_PROXY_TEMPLATES } from '@shared/utils/connectionTestTemplates';
+import { formatJsonField, parseRequestBody, parseHeaders } from '@shared/utils/connectionTestUtils';
 import TestPanelLayout from '../../../components/TestPanelLayout';
 import TestResultView from '../components/TestResultView';
 import type { TestResult } from '@shared/types';
@@ -167,7 +168,7 @@ const ProxyTestPanel: React.FC<Props> = ({ testing, result, onTestStart, onTestE
                     size="small"
                     type="link"
                     icon={<FormatPainterOutlined />}
-                    onClick={() => formatJsonField(form, 'headers')}
+                    onClick={() => formatJsonField(form, 'headers', (m) => message.error(m))}
                   >
                     格式化
                   </Button>
@@ -190,7 +191,7 @@ const ProxyTestPanel: React.FC<Props> = ({ testing, result, onTestStart, onTestE
                       size="small"
                       type="link"
                       icon={<FormatPainterOutlined />}
-                      onClick={() => formatJsonField(form, 'body')}
+                      onClick={() => formatJsonField(form, 'body', (m) => message.error(m))}
                     >
                       格式化
                     </Button>

@@ -111,6 +111,9 @@ CONTENT_BLACKLIST = [
 AUDIT_BLACKLIST_MASK = "***"
 """黑名单匹配的替换掩码。黑名单命中时将匹配内容替换为掩码字符串。"""
 
+PII_CUSTOM_PATTERNS = []
+"""自定义 PII（敏感个人信息）正则模式列表。用于在日志/输出中识别并脱敏自定义敏感信息。"""
+
 
 # =============================================================================
 # 上下文安全扫描（多轮攻击检测）
@@ -164,3 +167,49 @@ AUTO_BLACKLIST_THRESHOLD = 50
 
 AUTO_BLACKLIST_NOTIFY_MESSAGE = ""
 """自动加入黑名单时的通知提示消息。留空则静默添加，不发送任何通知。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "baidu_audit_api_key": {"visibility": "write_only",
+                            "label": "百度审核 API Key", "section": "security/audit"},
+    "baidu_audit_secret_key": {"visibility": "write_only",
+                               "label": "百度审核 Secret Key", "section": "security/audit"},
+    "enable_input_audit": {"label": "输入审核", "section": "security/audit"},
+    "enable_output_audit": {"label": "输出审核", "section": "security/audit"},
+    "input_audit_reject_message": {"label": "输入拦截回复", "section": "security/audit"},
+    "output_audit_fail_message": {"label": "输出拦截回复", "section": "security/audit"},
+    "audit_suspicious_action": {"label": "疑似处理", "section": "security/audit"},
+    "content_blacklist": {"label": "本地黑名单", "section": "security/audit"},
+    "audit_blacklist_mask": {"label": "黑名单替换掩码", "section": "security/audit"},
+    "text_censor_url": {"label": "审核接口地址", "section": "security/audit"},
+    "enable_adaptive_routing": {"label": "启用自适应路由", "section": "security/routing"},
+    "routing_model": {"label": "路由模型", "section": "security/routing"},
+    "routing_temperature": {"label": "路由温度", "section": "security/routing"},
+    "routing_max_tokens": {"label": "路由最大token", "section": "security/routing"},
+    "routing_timeout": {"label": "路由超时(秒)", "section": "security/routing"},
+    "routing_retries": {"label": "路由重试次数", "section": "security/routing"},
+    "routing_fallback_action": {"label": "路由降级动作", "section": "security/routing"},
+    "unified_routing_prompt_template": {"label": "路由提示词模板", "section": "security/routing"},
+    "enable_deepseek_message": {"label": "复杂问题提示", "section": "security/routing"},
+    "deepseek_message": {"label": "复杂问题提示内容", "section": "security/routing"},
+    "injection_reject_message": {"label": "注入拦截回复", "section": "security/routing"},
+    "enable_context_security_scan": {"label": "上下文安全扫描", "section": "security/context_scan"},
+    "context_security_scan_interval": {"label": "扫描间隔(轮)", "section": "security/context_scan"},
+    "context_security_scan_message_count": {"label": "扫描消息数", "section": "security/context_scan"},
+    "context_security_scan_model": {"label": "扫描模型", "section": "security/context_scan"},
+    "context_security_action": {"label": "安全动作", "section": "security/context_scan"},
+    "context_security_reject_message": {"label": "安全拦截回复", "section": "security/context_scan"},
+    "context_security_scan_prompt": {"label": "扫描提示词", "section": "security/context_scan"},
+    "enable_auto_blacklist": {"label": "自动黑名单", "section": "security/auto_blacklist"},
+    "auto_blacklist_threshold": {"label": "自动黑名单阈值", "section": "security/auto_blacklist"},
+    "auto_blacklist_notify_message": {"label": "自动黑名单通知消息", "section": "security/auto_blacklist"},
+}

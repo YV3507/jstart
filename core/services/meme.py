@@ -86,9 +86,10 @@ class MemeService:
         from core.config_view import MemoryServiceConfig
         _cfg = MemoryServiceConfig.from_global()
         conn = sqlite3.connect(self.db_path)
-        conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
-        conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
         try:
+            # PRAGMA 与建表共用 try 块：任一语句异常都统一由 finally 关闭连接
+            conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
+            conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
             cursor = conn.cursor()
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS memes (

@@ -16,14 +16,14 @@ __init__.py 在构建 CONFIG_PRESETS 时自动将最小化预设的 overrides �
   preset = CONFIG_PRESETS["balanced"]
   # preset["suggested_overrides"] 已包含 minimal 基底 + balanced 差异
 
-在 .env 中设置 CONFIG_PRESET=balanced 可在启动时输出预设信息。
+在 .env 中设置 CONFIG_PRESET=balanced 会在启动时自动应用该预设
+（作为最低优先级默认值层：系统环境变量 > .env > settings.json > 预设 > 字段默认值），
+并输出预设信息。未设置时默认使用 full 预设。
 """
 
 from . import balanced as _balanced
-from . import debug as _debug
 from . import full as _full
 from . import minimal as _minimal
-from . import performance as _performance
 
 # 最小化预设作为基底
 _BASE_PRESET = _minimal.PRESET
@@ -43,8 +43,6 @@ CONFIG_PRESETS = {
     "minimal": _BASE_PRESET,
     "balanced": _merge_preset(_balanced.PRESET),
     "full": _merge_preset(_full.PRESET),
-    "performance": _merge_preset(_performance.PRESET),
-    "debug": _merge_preset(_debug.PRESET),
 }
 
 

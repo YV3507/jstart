@@ -29,12 +29,14 @@ class _CacheUsageTracker:
 
     @property
     def hit_rate(self) -> float:
+        """当前缓存命中率（百分比 0~100）。"""
         total = self.cache_read_tokens + self.cache_miss_tokens
         if total == 0:
             return 0.0
         return self.cache_read_tokens / total * 100
 
     def reset(self) -> dict[str, int]:
+        """清零全部统计（热重载时调用）。返回重置前的请求数与 token 数。"""
         sizes = {
             "total_requests": self.total_requests,
             "cache_read_tokens": self.cache_read_tokens,

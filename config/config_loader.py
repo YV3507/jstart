@@ -17,14 +17,17 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import config as default_config
-from config.constants import (
+from config.field_registry import (
+    DEFAULT_FIELD_NAMES,
     FIELD_VISIBILITY,  # noqa: F401 — 重导出给 webui/api/config.py
+    HIDDEN_FIELDS,
     NUMERIC_LIST_FIELDS,
+    READ_ONLY_FIELDS,
     READ_WRITE_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
     RESTART_REQUIRED_FIELDS,
     WRITABLE_FIELDS,
     WRITE_ONLY_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
-    get_numeric_type_sets,
+    sync_webui_editable_fields,
 )
 from utils.infra.logger import logger
 
@@ -34,6 +37,33 @@ SETTINGS_JSON_PATH = Path(__file__).parent / "settings.json"
 # 热重载/环境变量注入互斥锁：reload_settings 会临时改写进程级 os.environ，
 # 且内部执行 importlib.reload(default_config)，必须串行化避免并发污染。
 _reload_lock = threading.Lock()
+
+# INT/FLOAT 字段名集合缓存：字段名集合在热重载时不变（仅值变化），可安全缓存。
+_INT_FLOAT_CACHE: tuple[set[str], set[str]] | None = None
+
+
+def get_numeric_type_sets() -> tuple[set[str], set[str]]:
+    """从 Settings.model_fields 注解派生 (INT_FIELDS, FLOAT_FIELDS)。
+
+    注解类型即 Pydantic 字段目标类型，是类型转换的唯一权威。
+    字段名集合在热重载时不变（仅值变化），故结果可安全缓存。
+    """
+    global _INT_FLOAT_CACHE
+    if _INT_FLOAT_CACHE is not None:
+        return _INT_FLOAT_CACHE
+    int_fields: set[str] = set()
+    float_fields: set[str] = set()
+    try:
+        for name, field in Settings.model_fields.items():
+            ann = field.annotation
+            if ann is int:
+                int_fields.add(name)
+            elif ann is float:
+                float_fields.add(name)
+    except Exception:
+        pass
+    _INT_FLOAT_CACHE = (int_fields, float_fields)
+    return _INT_FLOAT_CACHE
 
 
 def _convert_value_type(key: str, value: Any, *, strict: bool = False) -> Any:
@@ -163,31 +193,26 @@ def _make_lazy_config_value(name: str):
 
 
 class _SettingsMeta(type(BaseSettings)):
-    """元类：自动从 config.py 发现 UPPER_CASE 常量并生成对应字段。
+    """元类：自动从字段模块发现配置常量并生成对应字段。
 
     这样就不用手动为每个字段写一遍 Field(default_factory=lambda: default_config.XXX)。
     仅保留那些有 @field_validator 的字段显式声明即可。
 
     设计原则：
-    - config.py 是默认值的唯一真实来源（Single Source of Truth）
-    - 所有 UPPER_CASE 常量自动映射为同名的 lower_case 字段
-    - 除 CONFIG_PRESETS 外，所有纯 UPPER_CASE + 下划线命名的常量都是配置字段
+    - config/fields/*.py 是默认值的唯一真实来源（Single Source of Truth）
+    - 配置字段全集由 field_registry.DEFAULT_FIELD_NAMES 提供（遍历字段模块
+      命名空间收集，含 UPPER_CASE 常量与 OneBot 小写令牌名），元类不再
+      启发式扫描 config 包命名空间，也无需黑名单
     """
-    _SKIP_NAMES = frozenset({"CONFIG_PRESETS"})
 
     def __new__(mcs, name, bases, namespace, **kwargs):
         existing_fields = set(namespace.get("__annotations__", {}))
         annotations = namespace.setdefault("__annotations__", {})
 
-        # 迭代模块 __dict__ 的键（即 UPPER_CASE 常量名，sorted 保持与 dir() 相同的顺序），
-        # 相比 dir()，__dict__ 迭代元素的类型基于pyright 可明确推断为 str
-        for const_name in sorted(default_config.__dict__):
-            if const_name.startswith("_") or const_name in mcs._SKIP_NAMES:
-                continue
+        # 迭代字段全集（sorted 保证与旧的 config.__dict__ 扫描相同的确定性顺序）
+        for const_name in sorted(DEFAULT_FIELD_NAMES):
             field_name = const_name.lower()
             if field_name in existing_fields:
-                continue
-            if not const_name.isupper() and const_name not in ("onebot_access_token", "onebot_secret"):
                 continue
 
             # 运行时从 sys.modules 获取当前 config 模块（支持热重载）
@@ -210,20 +235,20 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
 
     # ==================== 字段验证器 ====================
     # 以下字段有 @field_validator，需要显式声明以配合验证器逻辑。
-    # 要保持 Any 类型（防止 EnvSettingsSource 做 JSON 解析），
-    # 但默认值来自 config.py（单一真实来源）。
+    # 默认值一律来自 config/fields/*.py（单一真实来源），
+    # 保持 Any 类型（防止 EnvSettingsSource 做 JSON 解析）。
     admin_ids: Any = Field(default_factory=lambda: default_config.ADMIN_IDS)
     allowed_group_ids: Any = Field(default_factory=lambda: default_config.ALLOWED_GROUP_IDS)
     allowed_friend_ids: Any = Field(default_factory=lambda: default_config.ALLOWED_FRIEND_IDS)
-    command_sep: Any = None
+    command_sep: Any = Field(default_factory=lambda: default_config.COMMAND_SEP)
     command_start: Any = Field(default_factory=lambda: default_config.COMMAND_START)
-    blacklist_user_ids: Any = None
+    blacklist_user_ids: Any = Field(default_factory=lambda: default_config.BLACKLIST_USER_IDS)
     rag_multi_recall_topk_list: Any = Field(default_factory=lambda: default_config.RAG_MULTI_RECALL_TOPK_LIST)
     content_blacklist: Any = Field(default_factory=lambda: default_config.CONTENT_BLACKLIST)
-    pii_custom_patterns: Any = None
-    private_chat_list_mode: str = "whitelist"
-    onebot_access_token: str = ""
-    onebot_secret: str = ""
+    pii_custom_patterns: Any = Field(default_factory=lambda: default_config.PII_CUSTOM_PATTERNS)
+    private_chat_list_mode: str = Field(default_factory=lambda: default_config.PRIVATE_CHAT_LIST_MODE)
+    onebot_access_token: str = Field(default_factory=lambda: default_config.onebot_access_token)
+    onebot_secret: str = Field(default_factory=lambda: default_config.onebot_secret)
 
     # ==================== 字段验证器 ====================
     @field_validator("admin_ids", mode="before")
@@ -303,7 +328,8 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
                 pass
             logger.warning("PII_CUSTOM_PATTERNS 环境变量格式错误，应为 JSON 数组")
             return []
-        return None
+        # 非 None 且非 str（如 settings.json / 默认常量提供的 list）：原样返回
+        return v
 
     @field_validator("private_chat_list_mode", mode="before")
     @classmethod
@@ -328,6 +354,9 @@ def _create_settings() -> Settings:
     因此将 .env 与 settings.json 的值注入 os.environ；
     但注入时不覆盖真实系统环境变量，保证系统 env 始终优先。
     """
+    # 派生可见性/可写字段集合（幂等）——必须先于 _load_json_overrides()，
+    # 否则 settings.json 中的值会被空白的 WRITABLE_FIELDS 静默过滤。
+    sync_webui_editable_fields()
     env_vars = dotenv_values(".env")
     json_overrides = _load_json_overrides()
 
@@ -377,6 +406,7 @@ def _create_settings() -> Settings:
     return settings
 
 def get_settings() -> Settings:
+    """获取全局 Settings 单例（懒加载）。"""
     global _current_settings
     if _current_settings is None:
         _current_settings = _create_settings()
@@ -384,6 +414,15 @@ def get_settings() -> Settings:
 
 # ==================== 热重载 ====================
 def get_config_diff_summary(old_settings: Settings | None, new_settings: Settings) -> dict:
+    """对比新旧 Settings，汇总变更字段并区分"需重启"与"可热重载"。
+
+    Args:
+        old_settings: 变更前的 Settings；None 表示首次加载（无差异可比）
+        new_settings: 变更后的 Settings
+
+    Returns:
+        形如 {"changed": {字段: (旧值, 新值)}, "restart_needed": [...], "hot_reloaded": [...]} 的摘要字典
+    """
     if old_settings is None:
         return {"changed": {}, "restart_needed": [], "hot_reloaded": []}
     changed = {}
@@ -405,6 +444,8 @@ def get_config_diff_summary(old_settings: Settings | None, new_settings: Setting
     }
 
 class ConfigIssue:
+    """单条配置校验问题（错误/警告/提示），供日志输出与 WebUI 展示。"""
+
     def __init__(self, level: str, field: str, message: str, suggestion: str = ""):
         self.level = level
         self.field = field
@@ -454,8 +495,13 @@ _VALIDATION_RULES: tuple[_ValidationRule, ...] = (
     _ValidationRule(
         field="DASHSCOPE_API_KEY",
         level="error",
-        condition=lambda c: c.enable_long_term_memory and c.dashscope_api_key in ("sk-XXXXXX", ""),
-        message="启用了长期记忆但未设置有效的 DASHSCOPE_API_KEY",
+        condition=lambda c: (
+            c.enable_long_term_memory
+            and c.memory_backend == "chromadb"
+            and c.dashscope_api_key in ("sk-XXXXXX", "")
+        ),
+        message="启用了 ChromaDB 记忆后端但未设置有效的 DASHSCOPE_API_KEY",
+        suggestion="MEMORY_BACKEND=chromadb 时必须配置 DASHSCOPE_API_KEY（文件后端无需嵌入密钥）",
     ),
     _ValidationRule(
         field="ALLOWED_GROUP_IDS / ALLOWED_FRIEND_IDS",
@@ -581,12 +627,13 @@ _VALIDATION_RULES: tuple[_ValidationRule, ...] = (
 def validate_config(config_obj) -> list[ConfigIssue]:
     """校验配置并返回问题列表（数据驱动：规则集中在 _VALIDATION_RULES）。
 
-    CONFIG_PRESET 依赖环境变量且分支互斥（info/warning），非字段校验，保留内联。
+    CONFIG_PRESET 通知（info）与硬件感知检查（warning）依赖环境变量/系统资源，
+    非字段校验，保留内联。
     """
     issues = []
 
-    # CONFIG_PRESET 通知
-    preset_name = os.environ.get("CONFIG_PRESET", "").strip().lower()
+    # CONFIG_PRESET 通知（默认预设 full，与 config/__init__.py 的默认值保持一致）
+    preset_name = os.environ.get("CONFIG_PRESET", "full").strip().lower()
     if preset_name:
         import config as default_config_module
         presets = getattr(default_config_module, "CONFIG_PRESETS", {})
@@ -605,6 +652,22 @@ def validate_config(config_obj) -> list[ConfigIssue]:
         issue = _evaluate_rule(rule, config_obj)
         if issue is not None:
             issues.append(issue)
+
+    # 硬件感知（调参稳定性）：full 预设 + 物理内存明显不足 → 提示切换更省档位。
+    # 低配机器误用满配置是最常见的"启动即卡 / 静默降级"诱因，属系统级检查，保留内联。
+    if preset_name == "full":
+        try:
+            import psutil
+            total_mb = psutil.virtual_memory().total / (1024 * 1024)
+            if total_mb < 2000:
+                issues.append(ConfigIssue(
+                    "warning", "CONFIG_PRESET / 系统资源",
+                    f"预设 full 需要较高资源，检测到物理内存约 {total_mb:.0f} MB",
+                    "低配机器建议设置 CONFIG_PRESET=balanced 或 minimal（修改后需重启生效）",
+                ))
+        except Exception:
+            pass  # 内存检测失败不影响其余校验
+
     return issues
 
 def print_validation_result(issues: list[ConfigIssue]):
@@ -627,6 +690,36 @@ def print_validation_result(issues: list[ConfigIssue]):
             logger.info(msg)
     if error_count > 0:
         logger.warning("存在致命配置错误，部分功能可能无法正常工作")
+
+
+def validate_field_visibility() -> list[tuple[str, str]]:
+    """校验所有 Settings 字段的可见性分类。返回 [(level, message), ...]。
+
+    缺失字段（不在 FIELD_VISIBILITY 中）视为隐式 read_write。
+    """
+    results = []
+    try:
+        settings_fields = set(Settings.model_fields.keys())
+        settings_fields.discard("model_config")
+        classified = set(FIELD_VISIBILITY.keys())
+
+        extra = classified - settings_fields
+
+        if extra:
+            results.append(("error",
+                f"FIELD_VISIBILITY 包含 {len(extra)} 个不在 Settings 中的字段: "
+                + ", ".join(sorted(extra))
+            ))
+        rw_count = len(READ_WRITE_FIELDS)
+        if not extra:
+            results.append(("success",
+                f"字段分类校验通过: {len(settings_fields)} 字段 "
+                f"(rw={rw_count} wo={len(WRITE_ONLY_FIELDS)} "
+                f"ro={len(READ_ONLY_FIELDS)} h={len(HIDDEN_FIELDS)})"
+            ))
+    except Exception:
+        pass
+    return results
 
 def validate_current_config():
     try:
@@ -657,6 +750,11 @@ def reload_settings() -> list[ConfigIssue]:
     return validate_current_config()
 
 class _ConfigProxy:
+    """只读配置代理：config.xxx 等价于 get_settings().xxx。
+
+    每次属性访问实时委托给全局 Settings 单例，热重载后自动指向新实例；
+    禁止写入，写入时抛 AttributeError。
+    """
     def __getattr__(self, name: str) -> Any:
         return getattr(get_settings(), name)
     def __setattr__(self, name: str, value: Any) -> None:

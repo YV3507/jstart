@@ -25,7 +25,7 @@ from loguru import logger as loguru_logger
 from nonebot.adapters.onebot.v11 import Adapter as ONEBOT_V11_ADAPTER
 
 from base.runtime import RuntimeProtocol
-from config.logging_config import setup_nonebot_log_level
+from config.logging_config import notice_event_log_filter, setup_nonebot_log_level
 from utils.infra.logger import logger
 
 if TYPE_CHECKING:
@@ -95,6 +95,7 @@ class NoneBotRuntime(RuntimeProtocol):
             retention=5,
             level=cfg.log_level,
             format="{time:MM-DD HH:mm:ss} [{level}] {name} | {message}",
+            filter=notice_event_log_filter,  # type: ignore[arg-type] — loguru filter 运行期支持返回 str 级别名
         )
 
         self.driver = driver
@@ -146,6 +147,21 @@ class NoneBotRuntime(RuntimeProtocol):
             raise RuntimeError("Driver not initialized — call init() first")
         @self.driver.on_bot_connect
         async def _on_bot_connect(bot):
+            await callback(bot)
+
+    def on_bot_disconnect(self, callback: Callable[[Any], Coroutine[Any, Any, None]]) -> None:
+        """注册 bot 断开连接回调。
+
+        Args:
+            callback: 接收 bot 参数的异步函数
+
+        Raises:
+            RuntimeError: init() 尚未调用时抛出
+        """
+        if self.driver is None:
+            raise RuntimeError("Driver not initialized — call init() first")
+        @self.driver.on_bot_disconnect
+        async def _on_bot_disconnect(bot):
             await callback(bot)
 
     # ── ASGI ─────────────────────────────────────────────────────

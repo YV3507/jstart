@@ -37,6 +37,8 @@ from utils.throttle import common_retry_with_5xx
 
 
 class BaiduImageCaptionService(ImageCaptionService):
+    """百度图像理解 API 图像描述服务（异步任务提交 + 轮询结果模式）。"""
+
     def __init__(self, api_key: str, secret_key: str, timeout: float = 15, poll_interval: float = 0.5):
         self.api_key = api_key
         self.secret_key = secret_key
@@ -52,6 +54,7 @@ class BaiduImageCaptionService(ImageCaptionService):
 
     @common_retry_with_5xx
     async def caption_image(self, image_data: bytes, question: str = "这张图片里有什么？请用中文描述") -> str | None:
+        """生成图片描述（提交任务后轮询结果），失败时返回 None。"""
         try:
             access_token = await self._get_access_token()
             if not access_token:

@@ -1,6 +1,7 @@
 # config/fields/memory.py
 from pathlib import Path
 
+# 项目根目录（config/fields/ 的上一级两级），用于推导数据存储路径
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -190,7 +191,7 @@ FILE_MEMORY_FTS_FETCH_CANDIDATES = 20
 """文件后端 FTS 检索候选集大小。全文搜索先召回 N 条候选结果，再通过排序精选。"""
 
 FILE_MEMORY_QUERY_REWRITE_ENABLE = True
-"""⚠️ 默认启用 — 由 effort 系统在路由层过滤（effort=low 时跳过 rewrite）。"""
+"""是否启用文件记忆查询重写。⚠️ 默认启用 — 由 effort 系统在路由层过滤（effort=low 时跳过 rewrite）。"""
 
 FILE_MEMORY_QUERY_REWRITE_MODEL = "deepseek-v4-flash"
 """查询重写所用模型名称。"""
@@ -265,3 +266,79 @@ MEMORY_ITERATIVE_RETRIEVAL_ENABLE = True
 
 MEMORY_ITERATIVE_RETRIEVAL_MAX_ROUNDS = 2
 """迭代检索最大轮数（不含首次检索）。超过此轮数不再补充检索。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "enable_long_term_memory": {"label": "长期记忆", "section": "memory/general"},
+    "memory_backend": {"label": "记忆存储后端", "section": "memory/general"},
+    "long_term_memory_top_k": {"label": "默认检索条数", "section": "memory/general"},
+    "memory_summary_enable": {"label": "记忆摘要", "section": "memory/general"},
+    "memory_summary_interval": {"label": "摘要间隔(秒)", "section": "memory/general"},
+    "memory_summary_batch_size": {"label": "摘要批次大小", "section": "memory/general"},
+    "memory_summary_max_age": {"label": "摘要触发时间(秒)", "section": "memory/general"},
+    "memory_summary_model": {"label": "摘要模型", "section": "memory/general"},
+    "memory_summary_temperature": {"label": "摘要温度", "section": "memory/general"},
+    "memory_summary_prompt": {"label": "记忆摘要提示词", "section": "memory/general"},
+    "memory_summary_task_pause": {"label": "摘要任务暂停(秒)", "section": "memory/general"},
+    "memory_narrative_summary_enable": {"label": "叙事摘要", "section": "memory/general"},
+    "memory_narrative_summary_prompt": {"label": "叙事摘要提示词", "section": "memory/general"},
+    "memory_entity_extraction_enable": {"label": "实体提取", "section": "memory/general"},
+    "memory_entity_extraction_prompt": {"label": "实体提取提示词", "section": "memory/general"},
+    "memory_search_recent_exclude_seconds": {"label": "检索排除最近(秒)", "section": "memory/general"},
+    "dashscope_api_key": {"visibility": "write_only",
+                          "label": "DashScope API 密钥", "section": "memory/embedding"},
+    "dashscope_embedding_model": {"label": "嵌入模型名称", "section": "memory/embedding"},
+    "dashscope_embedding_dimensions": {"label": "嵌入维度", "section": "memory/embedding"},
+    "dashscope_embedding_base_url": {"label": "嵌入模型API地址", "section": "memory/embedding"},
+    "embedding_cache_size": {"label": "嵌入缓存容量", "section": "memory/embedding"},
+    "embedding_cache_ttl": {"label": "嵌入缓存TTL(秒)", "section": "memory/embedding"},
+    "chromadb_host": {"label": "ChromaDB主机地址", "section": "memory/chromadb"},
+    "chromadb_port": {"label": "ChromaDB服务端口", "section": "memory/chromadb"},
+    "long_term_memory_path": {"visibility": "read_only",
+                              "label": "长期记忆存储路径", "section": "memory/chromadb"},
+    "file_memory_log_dir": {"label": "文件记忆日志目录", "section": "memory/file_memory"},
+    "file_memory_db_path": {"label": "文件记忆索引路径", "section": "memory/file_memory"},
+    "file_memory_personality_dir": {"label": "人格事实目录", "section": "memory/file_memory"},
+    "file_memory_personality_retention_days": {"label": "人格保留天数", "section": "memory/file_memory"},
+    "file_memory_enhanced_search": {"label": "增强搜索", "section": "memory/file_memory"},
+    "file_memory_fts_fetch_candidates": {"label": "FTS5候选条数", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_enable": {"label": "查询改写", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_model": {"label": "改写模型", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_variants": {"label": "改写变体数", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_temperature": {"label": "改写温度", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_max_tokens": {"label": "改写最大Token", "section": "memory/file_memory"},
+    "file_memory_query_rewrite_prompt": {"label": "查询改写提示词", "section": "memory/file_memory"},
+    "file_memory_auto_backup": {"label": "自动备份", "section": "memory/file_memory"},
+    "file_memory_backup_count": {"label": "备份保留数", "section": "memory/file_memory"},
+    "file_memory_backup_interval": {"label": "备份间隔(秒)", "section": "memory/file_memory"},
+    "file_memory_reconciliation_interval": {"section": "memory/file_memory"},
+    "file_memory_reconciliation_max_scan": {"section": "memory/file_memory"},
+    "file_memory_sqlite_maintenance_enable": {"label": "SQLite定期维护", "section": "memory/file_memory"},
+    "file_memory_log_retention_weeks": {"label": "日志保留周数", "section": "memory/file_memory"},
+    "sqlite_cache_size_kb": {"label": "SQLite缓存(KB)", "section": "memory/file_memory"},
+    "sqlite_temp_store": {"label": "SQLite临时存储", "section": "memory/file_memory"},
+    "rag_enable_multi_recall": {"label": "多路召回", "section": "memory/rag_search"},
+    "rag_multi_recall_topk_list": {"numeric_list": True,
+                                   "label": "多路召回额外top_k", "section": "memory/rag_search"},
+    "rag_enable_rerank": {"label": "重排序", "section": "memory/rag_search"},
+    "rerank_api_url": {"visibility": "read_only",
+                       "label": "重排序接口地址", "section": "memory/rag_search"},
+    "rerank_api_key": {"visibility": "write_only",
+                       "label": "重排序 API 密钥", "section": "memory/rag_search"},
+    "rerank_model": {"label": "重排序模型", "section": "memory/rag_search"},
+    "rerank_top_k": {"label": "重排序返回数", "section": "memory/rag_search"},
+    "memory_rank_weight_sim": {"label": "记忆排序权重"},
+    "memory_rank_weight_time": {"label": "记忆排序权重"},
+    "memory_rank_weight_importance": {"label": "记忆排序权重"},
+    "memory_rank_weight_access": {"label": "记忆排序权重"},
+    "memory_rank_role_bonus": {"label": "助手回复额外加分"},
+}

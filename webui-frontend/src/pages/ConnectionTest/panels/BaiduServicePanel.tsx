@@ -6,7 +6,7 @@
  * 返回专用类型 'baidu' 的结果数据。
  */
 
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import {
   Form,
   Input,
@@ -30,9 +30,9 @@ import {
   LoadingOutlined,
 } from '@ant-design/icons';
 import { proxyTest } from '@shared/services/connectionTest';
-import { useBaiduToken } from '../hooks/useBaiduToken';
-import { BAIDU_TEMPLATES } from '../templates';
-import { formatJsonField, parseRequestBody, fileToBase64 } from '../utils';
+import { useBaiduToken } from '@shared/hooks/useBaiduToken';
+import { BAIDU_TEMPLATES } from '@shared/utils/connectionTestTemplates';
+import { formatJsonField, parseRequestBody, fileToBase64 } from '@shared/utils/connectionTestUtils';
 import TestPanelLayout from '../../../components/TestPanelLayout';
 import TestResultView from '../components/TestResultView';
 import type { TestResult } from '@shared/types';
@@ -49,8 +49,16 @@ interface Props {
 
 const BaiduServicePanel: React.FC<Props> = ({ testing, result, onTestStart, onTestEnd }) => {
   const [form] = Form.useForm();
-  const { baiduToken, loading: tokenLoading, fetchToken } = useBaiduToken();
   const { message } = App.useApp();
+  const tokenFeedback = useMemo(
+    () => ({
+      success: (m: string) => message.success(m),
+      error: (m: string) => message.error(m),
+      warning: (m: string) => message.warning(m),
+    }),
+    [message],
+  );
+  const { baiduToken, loading: tokenLoading, fetchToken } = useBaiduToken(tokenFeedback);
 
   const [imageBase64, setImageBase64] = useState<string>('');
   const [imageLoading, setImageLoading] = useState(false);
@@ -281,7 +289,7 @@ const BaiduServicePanel: React.FC<Props> = ({ testing, result, onTestStart, onTe
                       size="small"
                       type="link"
                       icon={<FormatPainterOutlined />}
-                      onClick={() => formatJsonField(form, 'body')}
+                      onClick={() => formatJsonField(form, 'body', (m) => message.error(m))}
                     >
                       格式化
                     </Button>

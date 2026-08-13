@@ -143,7 +143,8 @@ _WHITELIST_FUNCTIONS: set[str] = {
     # 逻辑/聚合
     "any", "all",
     # 数学
-    "pow", "divmod", # 反射（纯查询）
+    "pow", "divmod",
+    # 反射（纯查询）
     "isinstance", "type", "hasattr",
     # 序列操作
     "slice", "next", "iter",

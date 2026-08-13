@@ -398,6 +398,14 @@ HOOK_TESTS = {
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
+    """解析命令行参数。
+
+    Args:
+        argv: 命令行参数列表（不含程序名）
+
+    Returns:
+        解析后的参数命名空间
+    """
     parser = argparse.ArgumentParser(
         description="Agent 插件行为验证工具",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -463,6 +471,7 @@ async def main_async(args: argparse.Namespace) -> int:
 
 
 def main():
+    """命令行入口：解析参数、运行钩子测试，并按测试结果设置退出码。"""
     args = parse_args(sys.argv)
     try:
         exit_code = asyncio.run(main_async(args))

@@ -27,11 +27,11 @@ import time
 
 from base.runtime import RuntimeProtocol
 from config.config_loader import config as _raw_config
-from config.config_loader import validate_current_config
-from config.constants import sync_webui_editable_fields, validate_field_visibility
+from config.config_loader import validate_current_config, validate_field_visibility
 from config.logging_config import setup_root_logger
 from core.config_view import EntryConfig
 from core.init_modules import init_all
+from core.services.resource_monitor import ResourceMonitor
 from utils.infra.logger import logger
 from utils.text.text_utils import mask_qq
 
@@ -49,12 +49,18 @@ class Application:
     """
 
     def __init__(self, rt: RuntimeProtocol | None = None):
+        """初始化应用。
+
+        Args:
+            rt: 可选的 RuntimeProtocol 实现（便于测试注入），默认使用 NoneBotRuntime。
+        """
         if rt is not None:
             self.runtime = rt
         else:
             from core.runtime import NoneBotRuntime
             self.runtime = NoneBotRuntime()
         self._bot_connect_last_time: dict = {}
+        self._resource_monitor: ResourceMonitor = ResourceMonitor()
 
     # ════════════════════════════════════════════════════════════
     # 阶段 0: 前置初始化
@@ -62,8 +68,6 @@ class Application:
 
     def bootstrap(self) -> EntryConfig:
         """前置初始化：配置同步、日志、入口配置校验。"""
-        sync_webui_editable_fields()
-
         cfg = EntryConfig.from_global()
         os.environ["LOG_LEVEL"] = cfg.log_level
 
@@ -78,7 +82,7 @@ class Application:
         if not cfg.content_blacklist:
             logger.warning("内容黑名单为空，本地敏感词过滤功能已禁用")
 
-        # 字段可见性校验（sync_webui_editable_fields 已在开头调用）
+        # 字段可见性校验（可写字段集合已由 _create_settings 自动派生）
         results = validate_field_visibility()
         for level, msg in results:
             if level == "success":
@@ -104,16 +108,23 @@ class Application:
 
         set_adapter(OneBotProtocolAdapter())
 
-        # Bot 连接事件回调（应用层逻辑：去重 + 日志）
+        # Bot 连接事件回调（应用层逻辑：去重 + 日志 + 断线告警状态维护）
         self.runtime.on_bot_connect(self._on_bot_connect)
+        self.runtime.on_bot_disconnect(self._on_bot_disconnect)
 
     async def _on_bot_connect(self, bot) -> None:
-        """Bot 连接回调：去重日志记录。"""
+        """Bot 连接回调：去重日志记录 + 解除断线告警。"""
         now = time.time()
         last = self._bot_connect_last_time.get(bot.self_id, 0)
         if now - last > 5:  # 5秒内去重
             self._bot_connect_last_time[bot.self_id] = now
             logger.success(f"机器人 {mask_qq(bot.self_id)} 已连接")
+        # 重连成功时解除断线告警状态
+        self._resource_monitor.clear_disconnect(str(bot.self_id))
+
+    async def _on_bot_disconnect(self, bot) -> None:
+        """Bot 断开回调：记录断线时间，供资源监控告警。"""
+        self._resource_monitor.register_disconnect(str(bot.self_id))
 
     # ════════════════════════════════════════════════════════════
     # 阶段 2: 服务初始化
@@ -219,6 +230,9 @@ class Application:
 
             self.runtime.on_startup(_setup_exception_handler)
 
+            # 启动资源监控（内存/断线告警）
+            self.runtime.on_startup(self._resource_monitor.start)
+
             # 将关闭流程注册到框架自身的事件循环（on_shutdown 钩子），
             # 避免 run() 返回（旧事件循环已关闭）后在新循环中跨循环执行 shutdown
             # （绑定旧循环的句柄/Task 在跨循环操作时可能产生未预期行为）
@@ -237,12 +251,16 @@ class Application:
         """优雅关闭：释放资源、关闭后台任务。
 
         顺序：
+          0. 停止资源监控
           1. 关闭 Skill 进程池（Worker 子进程）
           2. 关闭所有注册服务（记忆服务会持久化 recent_facts，LLM 等如有 close 方法）
 
         幂等：可多次调用，重复关闭不报错。
         """
         from base.service_registry import registry
+
+        # 0. 停止资源监控（幂等）
+        await self._resource_monitor.stop()
 
         # 1. Skill 进程池（全局单例，由 core/tools/skill_execution.py 维护）
         try:

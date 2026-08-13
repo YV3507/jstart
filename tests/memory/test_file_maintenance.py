@@ -143,6 +143,24 @@ class TestCleanupLogs(unittest.IsolatedAsyncioTestCase):
 
 class TestMemorySummaryLoop(unittest.IsolatedAsyncioTestCase):
 
+    def _make_host(self, rows=None):
+        """构造带可配置过期消息行的 mock host。"""
+        cfg = MagicMock()
+        cfg.memory_summary_interval = 3600
+        cfg.memory_summary_max_age = 604800
+        cfg.memory_summary_batch_size = 50
+        cfg.file_memory_personality_retention_days = 90
+        cfg.file_memory_sqlite_maintenance_enable = False
+        host = MagicMock()
+        host._get_cfg.return_value = cfg
+        host._load_all_records = AsyncMock(return_value=[])
+        host._update_personality_file = AsyncMock()
+        host._maintain_database = AsyncMock()
+        conn = AsyncMock()
+        conn.execute.return_value.fetchall.return_value = rows if rows is not None else []
+        host._get_conn = AsyncMock(return_value=conn)
+        return host
+
     async def test_loop_cancelled_gracefully(self):
         from memory.file_maintenance import FileMaintenanceMixin
 
@@ -167,6 +185,59 @@ class TestMemorySummaryLoop(unittest.IsolatedAsyncioTestCase):
             contextlib.suppress(asyncio.CancelledError),
         ):
             await FileMaintenanceMixin._memory_summary_loop(host)
+
+    async def test_consecutive_failures_early_exit_and_backoff(self):
+        """连续 3 会话摘要失败 → 提前退出跳过人格更新，并按 4 倍基准退避。"""
+        from memory.file_maintenance import FileMaintenanceMixin
+        rows = [
+            (1, "c1", "user", "text1", 1000.0),
+            (2, "c2", "user", "text2", 1000.0),
+            (3, "c3", "user", "text3", 1000.0),
+        ]
+        host = self._make_host(rows)
+        sleep_calls: list[float] = []
+
+        async def fake_sleep(interval):
+            sleep_calls.append(interval)
+            if len(sleep_calls) >= 2:
+                raise asyncio.CancelledError()
+
+        with (
+            patch("memory.file_maintenance.asyncio.sleep", fake_sleep),
+            patch("memory.file_maintenance.generate_summary", new=AsyncMock(return_value="")),
+        ):
+            await FileMaintenanceMixin._memory_summary_loop(host)
+
+        # LLM 不可用 → 提前退出，跳过人格更新/数据库维护
+        host._update_personality_file.assert_not_called()
+        # 退避：第一次 sleep 为基准间隔，第二次为 2^3 倍（上限 4 倍）
+        self.assertEqual(sleep_calls[0], 3600)
+        self.assertEqual(sleep_calls[1], 3600 * 4)
+
+    async def test_success_resets_backoff_interval(self):
+        """失败轮退避后，下一轮无消息（正常）应恢复到基准间隔。"""
+        from memory.file_maintenance import FileMaintenanceMixin
+        rows_seq = [
+            [(1, "c1", "user", "t", 1000.0), (2, "c2", "user", "t", 1000.0), (3, "c3", "user", "t", 1000.0)],
+            [],  # 第二轮无过期消息 → 正常周期
+        ]
+        host = self._make_host()
+        host._get_conn.return_value.execute.return_value.fetchall.side_effect = rows_seq
+        sleep_calls: list[float] = []
+
+        async def fake_sleep(interval):
+            sleep_calls.append(interval)
+            if len(sleep_calls) >= 3:
+                raise asyncio.CancelledError()
+
+        with (
+            patch("memory.file_maintenance.asyncio.sleep", fake_sleep),
+            patch("memory.file_maintenance.generate_summary", new=AsyncMock(return_value="")),
+        ):
+            await FileMaintenanceMixin._memory_summary_loop(host)
+
+        # 第一轮失败 → 退避 4 倍；第二轮正常 → 恢复基准间隔
+        self.assertEqual(sleep_calls, [3600, 3600 * 4, 3600])
 
     async def test_backup_loop_cancelled_gracefully(self):
         from memory.file_maintenance import FileMaintenanceMixin

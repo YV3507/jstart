@@ -72,7 +72,7 @@ class ASTSanitizer(ast.NodeTransformer):
 
     与 registry.py 中的 AST 分析共享同一套白名单常量，
     但职责不同：
-    - 分析（registry.perform_ast_analysis）：检查代码是否安全，返回布尔值
+    - 分析（ast_analysis.perform_ast_analysis）：检查代码是否安全，返回布尔值
     - 变换（ASTSanitizer）：修改 AST，移除/替换不安全节点，返回安全 AST
 
     对已标记 ast_verified 的 Skill 可跳过变换（由调用方判断）。

@@ -26,3 +26,25 @@ ENABLE_MEME_DECISION = True
 
 MEME_LIST_PAGE_SIZE = 10
 """表情包列表每页显示数量。供 WebUI 或命令分页展示表情包使用。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "poke_response_enable": {"label": "响应戳一戳", "section": "interaction/poke"},
+    "poke_response_mode": {"label": "响应模式", "section": "interaction/poke"},
+    "poke_response_message": {"label": "响应内容", "section": "interaction/poke"},
+    "enable_auto_collect_meme": {"label": "自动收集表情包", "section": "interaction/meme"},
+    "enable_auto_learn_mface": {"label": "自动学习商城表情", "section": "interaction/meme"},
+    "meme_storage_path": {"visibility": "read_only",
+                          "label": "表情包存储路径", "section": "interaction/meme"},
+    "enable_meme_decision": {"label": "LLM表情决策", "section": "interaction/meme"},
+    "meme_list_page_size": {"label": "表情列表分页大小", "section": "interaction/meme"},
+}

@@ -77,6 +77,7 @@ def _maybe_sweep_user_records(user_id: int, now: float, window: float) -> None:
 
 
 async def check_global_rate_limit() -> bool:
+    """全局 API 限流检查：窗口/配额取自运行时配置，超限返回 False。"""
     cfg = _get_cfg()
     if not cfg.global_ratelimit_enable:
         return True
@@ -100,6 +101,11 @@ register_cache_cleaner(_clear_global_requests)
 
 
 async def is_rate_limited(user_id: int) -> bool:
+    """用户级限流检查：超限返回 True；未启用/管理员豁免时返回 False。
+
+    Args:
+        user_id: 用户 ID
+    """
     cfg = _get_cfg()
     if not cfg.enable_ratelimit:
         return False
@@ -173,10 +179,12 @@ register_cache_cleaner(_clear_send_requests)
 
 
 def get_global_requests() -> deque:
+    """返回全局限流窗口时间戳队列（供状态域/测试访问）。"""
     return _global_limiter.records
 
 
 def get_user_limits() -> defaultdict:
+    """返回用户限流器表（uid → SlidingWindowRateLimiter）。"""
     return _user_limiters
 
 
@@ -192,6 +200,7 @@ def get_user_locks() -> defaultdict:
 
 
 def get_global_lock() -> asyncio.Lock:
+    """返回全局限流器内部锁（供外部持锁操作时使用）。"""
     return _global_limiter.lock
 
 
@@ -272,4 +281,6 @@ def _make_retry(retry_condition):
     )
 
 common_retry = _make_retry(retry_if_exception_type(RETRYABLE_EXCEPTIONS))
+"""仅重试网络/超时类异常的通用重试装饰器。"""
 common_retry_with_5xx = _make_retry(_retry_if_allowed)
+"""智能重试装饰器：5xx 可重试，确定性错误（审核/权限/参数）不重试。"""

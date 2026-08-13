@@ -41,12 +41,15 @@ class OneBotProtocolAdapter(ProtocolAdapter):
     """OneBot V11 协议适配器 — 实现 ProtocolAdapter 接口。"""
 
     def create_bot_adapter(self, bot: Any) -> BotProtocol:
+        """将 OneBot Bot 对象包装为 BotProtocol 适配器。"""
         return OneBotBotAdapter(bot)
 
     def convert_message_event(self, event: Any, self_id: str) -> MessageEvent:
+        """将 OneBot 原生消息事件转换为协议无关 MessageEvent。"""
         return message_event_from_onebot(event, self_id)
 
     def convert_notice_event(self, event: Any, self_id: str) -> NoticeEvent:
+        """将 OneBot 原生通知事件转换为协议无关 NoticeEvent。"""
         return notice_event_from_onebot(event, self_id)
 
 

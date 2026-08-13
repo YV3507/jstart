@@ -29,6 +29,7 @@ from adapters.onebot_v11.event import (
 from adapters.onebot_v11.message import outgoing_to_onebot
 from base.message import OutgoingMessage
 from commands.actions import handle_poke
+from core.services.kick_storm import record_kick as _record_kick
 
 # ══════════════════════════════════════════════════════════════════
 # 导入 handler 函数（纯函数模块，无 nonebot 副作用）
@@ -178,6 +179,19 @@ def _bind_message_handler(defn: Any) -> None:
         await _safe_dispatch(matcher, "消息处理器", defn.handler(base_event, adapter, send_func, finish_func))
 
 
+def _track_kick_if_decrease(event: Any) -> None:
+    """对群踢人（group_decrease.kick）通知做风暴计数，其余通知忽略。
+
+    OneBot 侧 kick 通知远少于实际踢人数（非管理员权限限制），
+    但收到 kick 说明批量踢人正在发生，可作为上游 QQNT 资源失控的提前预警。
+    """
+    if getattr(event, "notice_type", "") != "group_decrease":
+        return
+    if getattr(event, "sub_type", "") != "kick":
+        return
+    _record_kick(int(getattr(event, "group_id", 0) or 0))
+
+
 def _bind_notice_handler(defn: Any) -> None:
     """将单个通知处理器绑定到 NoneBot on_notice。
 
@@ -193,6 +207,7 @@ def _bind_notice_handler(defn: Any) -> None:
         if expected_type == "poke":
             # 戳一戳在 OneBot 协议中为 PokeNotifyEvent；非 poke 通知一律忽略
             if not isinstance(event, PokeNotifyEvent):
+                _track_kick_if_decrease(event)
                 return
             base_event = notice_event_from_onebot(event, str(bot.self_id))
         else:

@@ -1,22 +1,27 @@
-// webui-mobile/src/pages/ConnectionTest/utils.ts
+// webui-shared/src/utils/connectionTestUtils.ts
 /**
- * 连接测试页面的工具函数（移动端版，Toast 使用 antd-mobile）
+ * 连接测试页面的工具函数（与 UI 库无关的纯逻辑部分）。
+ *
+ * 桌面端（webui-frontend）与移动端（webui-mobile）共用；
+ * 需要用户提示的函数（formatJsonField）通过 onError 回调注入，
+ * 由各端传入 antd message / antd-mobile Toast。
  */
-import { Toast } from 'antd-mobile';
 
 /**
- * 格式化 JSON 字段（用于请求头 / 请求体输入框）
+ * 格式化 JSON 字段（用于请求头 / 请求体输入框）。
+ * 解析失败时调用 onError 提示，由调用方决定展示方式。
  */
-export const formatJsonField = (form: any, fieldName: string) => {
+export const formatJsonField = (
+  form: any,
+  fieldName: string,
+  onError: (msg: string) => void,
+) => {
   const raw = form.getFieldValue(fieldName) || '';
   try {
     const obj = JSON.parse(raw);
     form.setFieldsValue({ [fieldName]: JSON.stringify(obj, null, 2) });
   } catch {
-    Toast.show({
-      icon: 'fail',
-      content: `${fieldName === 'headers' ? '请求头' : '请求体'} JSON 格式无效`,
-    });
+    onError(`${fieldName === 'headers' ? '请求头' : '请求体'} JSON 格式无效`);
   }
 };
 
@@ -57,7 +62,7 @@ export const fileToBase64 = (file: File): Promise<string> => {
 };
 
 /**
- * 将 File 对象转换为 data URL（用于 ImageUploader 预览）
+ * 将 File 对象转换为 data URL（用于图片预览）
  */
 export const fileToDataUrl = (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {

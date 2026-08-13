@@ -2,10 +2,28 @@
 
 > Jstart 的移动端管理前端，最终形态为 **Android APK**。当前以 React Web 形式开发，经 Capacitor 壳打包分发。
 
+## 目录
+
+- [一、概述与目标](#一概述与目标)
+- [二、关键技术决策](#二关键技术决策)
+  - [2.1 壳技术：Capacitor（零重写）](#21-壳技术capacitor零重写)
+  - [2.2 OTA 方案已废弃（关键约束）](#22-ota-方案已废弃关键约束)
+  - [2.3 运行时服务器地址](#23-运行时服务器地址)
+  - [2.4 登录与连接体验](#24-登录与连接体验)
+  - [2.5 健壮性](#25-健壮性)
+- [三、目录结构](#三目录结构)
+- [四、构建与发布流程](#四构建与发布流程)
+  - [4.1 环境要求](#41-环境要求)
+  - [4.2 构建命令](#42-构建命令)
+  - [4.3 版本与分发](#43-版本与分发)
+  - [4.4 应用图标与启动屏](#44-应用图标与启动屏)
+- [五、已知限制与注意事项](#五已知限制与注意事项)
+
+---
+
 ## 一、概述与目标
 
-`webui-mobile/` 与桌面端 `webui-frontend/` 共享同一套后端 API（FastAPI + JWT），页面集合一致，
-但使用 antd-mobile 组件适配窄屏，并针对 APK 场景做了差异化设计：
+`webui-mobile/` 与桌面端 `webui-frontend/` 共享同一套后端 API（FastAPI + JWT），页面集合一致，但使用 antd-mobile 组件适配窄屏，并针对 APK 场景做了差异化设计：
 
 | 维度 | 桌面端 webui-frontend | 移动端 webui-mobile |
 |------|----------------------|--------------------|
@@ -14,8 +32,7 @@
 | 服务器地址 | 同源相对路径 `/webui/api` | **运行时用户配置**（localStorage，登录页输入） |
 | 分发 | 随服务器部署 | APK 分发，用户指向自己的 Jstart 实例 |
 
-核心目标：**与 Jstart 本体完全同步**——后端 `/api/config/` 数据驱动配置渲染（后端加配置项前端零改动），
-APK 作为分发制品面向其他 Jstart 使用者，用户自主配置服务器地址并在 app 内管理本体配置项。
+核心目标：**与 Jstart 本体完全同步**——后端 `/api/config/` 数据驱动配置渲染（后端加配置项前端零改动），APK 作为分发制品面向其他 Jstart 使用者，用户自主配置服务器地址并在 app 内管理本体配置项。
 
 ## 二、关键技术决策
 
@@ -32,9 +49,7 @@ React 代码原样打包进 Android WebView，无重写成本。替代方案对�
 
 ### 2.2 OTA 方案已废弃（关键约束）
 
-远程加载服务器托管资源会使低配服务器存在 **OOM 风险**（每次启动拉取整套构建产物 + 常驻解析），
-故采用**纯离线 APK**：前端资源构建期内联，运行时仅 API JSON 往返（服务器开销可忽略）；
-更新靠新版本 APK 重装 + 轻量版本检查（单 JSON 接口，见 §4.3）。
+远程加载服务器托管资源会使低配服务器存在 **OOM 风险**（每次启动拉取整套构建产物 + 常驻解析），故采用**纯离线 APK**：前端资源构建期内联，运行时仅 API JSON 往返（服务器开销可忽略）；更新靠新版本 APK 重装 + 轻量版本检查（单 JSON 接口，见 [4.3 版本与分发](#43-版本与分发)）。
 
 ### 2.3 运行时服务器地址
 
@@ -69,7 +84,7 @@ request.ts 每次请求动态计算 baseURL：
 
 ## 三、目录结构
 
-```
+```text
 webui-mobile/
 ├── src/                      # React 前端（与 webui-frontend 同构）
 │   ├── main.tsx              # 入口：全局错误边界 + 原生平台 CapacitorHttp adapter 注入
@@ -83,7 +98,7 @@ webui-mobile/
 └── vite.config.ts            # dev 代理 + pxtorem rem 适配 + 图片压缩 + @shared 别名
 ```
 
-> 注：`services/` 与 `utils/request.ts` 已迁至 `webui-shared/`（共享层），双端经 `@shared` 别名引用单一代码源。
+> 注：`services/`、`utils/request.ts` 及 ConnectionTest 的 `templates` / `utils` / `hooks/useBaiduToken` 已迁至 `webui-shared/`（共享层），双端经 `@shared` 别名引用单一代码源。
 
 ## 四、构建与发布流程
 
@@ -106,53 +121,30 @@ cd android
 .\gradlew.bat assembleRelease # release APK（R8 代码裁剪 + 资源收缩，体积更小）
 ```
 
-> 构建优化（与桌面端一致）：`vite-plugin-image-optimizer`（PNG/JPEG/WebP 质量 80，图标/启动图
-> 总体积缩减约 2/3）。APK 为纯离线资源内联，图片优化直接反映为 APK 体积下降。
+> 构建优化（与桌面端一致）：`vite-plugin-image-optimizer`（PNG/JPEG/WebP 质量 80，图标/启动图总体积缩减约 2/3）。APK 为纯离线资源内联，图片优化直接反映为 APK 体积下降。
 >
-> 注意：**移动端不启用 vite-plugin-compression**——Android 的 AAPT 打包时会故意剥掉 assets
-> 中 `.gz` 扩展名并解压还原（[Capacitor issue #5844](https://github.com/ionic-team/capacitor/issues/5844)），
-> gzip 预压缩对 APK 体积无效，APK 自身的 deflate 已对 web 资源压缩。
+> 注意：**移动端不启用 vite-plugin-compression**——Android 的 AAPT 打包时会故意剥掉 assets 中 `.gz` 扩展名并解压还原（[Capacitor issue #5844](https://github.com/ionic-team/capacitor/issues/5844)），gzip 预压缩对 APK 体积无效，APK 自身的 deflate 已对 web 资源压缩。
 >
-> APK 体积优化：`build.gradle` 的 release 构建已启用 `minifyEnabled true`（R8 代码裁剪，
-> dex 从 ~8.6MB 降至 ~0.8MB）+ `shrinkResources true`（资源收缩）；Capacitor 桥 keep 规则由
-> capacitor-android 的 consumerProguardFiles 自动合并，无需手写。
+> APK 体积优化：`build.gradle` 的 release 构建已启用 `minifyEnabled true`（R8 代码裁剪，dex 从 ~8.6MB 降至 ~0.8MB）+ `shrinkResources true`（资源收缩）；Capacitor 桥 keep 规则由 capacitor-android 的 consumerProguardFiles 自动合并，无需手写。
 
 ### 4.3 版本与分发
 
-**版本同步**：`android/app/build.gradle` 构建时从 Jstart 根目录 `pyproject.toml`
-动态解析版本号——`versionName` 与后端一致（如 `0.1.0`），`versionCode` 数字编码
-（`0.1.0 → 100`）；前端 `__APP_VERSION__` 由 `vite.config.ts` 构建时从同一文件注入。
-三处（gradle / vite / pyproject）同源，改版本号不漂移。
+**版本同步**：`android/app/build.gradle` 构建时从 Jstart 根目录 `pyproject.toml` 动态解析版本号——`versionName` 与后端一致（如 `0.1.0`），`versionCode` 数字编码（`0.1.0 → 100`）；前端 `__APP_VERSION__` 由 `vite.config.ts` 构建时从同一文件注入。三处（gradle / vite / pyproject）同源，改版本号不漂移。
 
-**版本检查**：后端公开接口 `GET /api/app/version`（无需认证，单 JSON，不构成
-OOM 风险），返回 `{name, version, download_url, check_enabled}`；`download_url` 可经
-环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项
-`WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck`
-组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
+**版本检查**：后端公开接口 `GET /api/app/version`（无需认证，单 JSON，不构成 OOM 风险），返回 `{name, version, download_url, check_enabled}`；`download_url` 可经环境变量 `WEBUI_APP_DOWNLOAD_URL` 配置，`check_enabled` 由配置项 `WEBUI_APP_VERSION_CHECK`（默认开）控制。App 内 Dashboard 顶部 `VersionCheck` 组件比对本地 APK 版本与服务器版本，服务器关闭检查时不渲染。
 
-**release 签名**：`python scripts/generate_release_keystore.py`（跨平台）一键生成
-keystore（RSA 2048 + 随机密码）与 `keystore.properties`；`android/app/build.gradle`
-读取该文件配置 `signingConfigs.release`，缺失时 release 构建退化为 debug 签名
-（开发/CI 验证），正式分发前执行脚本并妥善备份私钥。私钥不入库
-（`*.jks` / `keystore.properties` 均被 `.gitignore` 忽略）。
+**release 签名**：`python scripts/generate_release_keystore.py`（跨平台）一键生成 keystore（RSA 2048 + 随机密码）与 `keystore.properties`；`android/app/build.gradle` 读取该文件配置 `signingConfigs.release`，缺失时 release 构建退化为 debug 签名（开发/CI 验证），正式分发前执行脚本并妥善备份私钥。私钥不入库（`*.jks` / `keystore.properties` 均被 `.gitignore` 忽略）。
 
-**分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。
-发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`
-（App 内 `VersionCheck` 组件在检测到新版本时直接展示下载链接）。
+**分发渠道**：GitHub Releases / 直链，服务器零参与（避免 OOM 风险）。发布时将 APK 上传 Releases，并把直链填入 `WEBUI_APP_DOWNLOAD_URL`（App 内 `VersionCheck` 组件在检测到新版本时直接展示下载链接）。
 
 ### 4.4 应用图标与启动屏
 
-`scripts/generate_icons.ps1` 从 `public/For_Login.png` 生成各密度启动图标
-（方形/圆形/自适应前景）与启动屏（logo + 品牌渐变），变更资源后本机执行
-`powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1` 重新生成。
+`scripts/generate_icons.ps1` 从 `public/For_Login.png` 生成各密度启动图标（方形/圆形/自适应前景）与启动屏（logo + 品牌渐变），变更资源后本机执行 `powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1` 重新生成。
 
 ## 五、已知限制与注意事项
 
-- **BrowserRouter 深链**：Capacitor 内刷新/深链无特殊处理；硬件返回键已由 `useBackButton`
-  （`src/hooks/useBackButton.ts`）处理（可回退退栈，否则最小化 App——登录页/根路径退出），
-  深链直达（deep link 拉起指定页面）未实现，影响低
+- **BrowserRouter 深链**：Capacitor 内刷新/深链无特殊处理；硬件返回键已由 `useBackButton`（`src/hooks/useBackButton.ts`）处理（可回退退栈，否则最小化 App——登录页/根路径退出），深链直达（deep link 拉起指定页面）未实现，影响低
 - **Token 存储**：localStorage 在 WebView 中可持久（origin 稳定为 `https://localhost`），暂不迁移
 - **WebView 兼容**：antd-mobile 需要较新 WebView；老设备（Android 5-7）体验降级，自用/分发场景可接受
-- **cleartext 全局放行**：`usesCleartextTraffic="true"` 为全局策略，如后续仅需局域网 HTTP 可改用
-  network security config 按域名放行（更安全）
-- **桌面/移动端双端分叉**：fieldConfig/fieldRenderer 等当前为独立拷贝，改动需双端同步——共享层收敛见 §三 注
+- **cleartext 全局放行**：`usesCleartextTraffic="true"` 为全局策略，如后续仅需局域网 HTTP 可改用 network security config 按域名放行（更安全）
+- **桌面/移动端双端分叉**：fieldConfig/fieldRenderer 等当前为独立拷贝，改动需双端同步——共享层收敛见 [三、目录结构](#三目录结构) 注

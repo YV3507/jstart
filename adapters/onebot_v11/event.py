@@ -40,6 +40,19 @@ def message_event_from_onebot(
     event: OneBotMessageEvent,
     self_id: str,
 ) -> MessageEvent:
+    """将 OneBot 原生消息事件转换为协议无关的 MessageEvent。
+
+    群聊/私聊统一转换：群聊时提取 group_id 与群名片（card），
+    消息内容委托 incoming_from_onebot() 转换，
+    原始事件与发送者信息存入 extra 供下游按需使用。
+
+    Args:
+        event: OneBot 原生消息事件（群聊或私聊）
+        self_id: 机器人自身 ID
+
+    Returns:
+        协议无关的消息事件
+    """
     is_group = isinstance(event, OneBotGroupMessageEvent)
     group_id = str(event.group_id) if is_group else None
     user_name = _get_user_name(event)

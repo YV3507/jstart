@@ -18,6 +18,7 @@ def pytest_configure(config):
         "markers",
         "needs_network: 需要真实网络连接的测试，默认跳过"
     )
+    _isolate_settings_json()
 
 
 def _clean_nonebot_cache(aggressive: bool = True):
@@ -98,6 +99,47 @@ def _clean_nonebot_cache(aggressive: bool = True):
     ]
     for _k in _FALLBACK_MODULES:
         sys.modules.pop(_k, None)
+
+
+def _isolate_settings_json():
+    """隔离真实 config/settings.json，避免测试进程读取生产配置。
+
+    配置系统重构后（2026-08），_create_settings() 会自动化派生 WRITABLE_FIELDS
+    （历史遗留的"WRITABLE_FIELDS 默认空集"时序隔离已移除），因此 settings.json
+    一旦存在便会真实生效。测试须显式隔离：将 SETTINGS_JSON_PATH 重定向到
+    不存在的测试专用路径（读取时返回空）。
+
+    在 pytest_configure（测试收集前）执行而非 session fixture：部分模块在
+    import 期（收集阶段）就会触发 Settings 创建，若隔离太晚，真实 settings.json
+    的值会污染 _current_settings 缓存。
+    需要验证 settings.json 读写逻辑的测试（如 test_hot_reload、test_webui_api）
+    自行 patch 该路径指向临时文件。
+    """
+    from config import config_loader as _loader
+
+    _loader.SETTINGS_JSON_PATH = Path(__file__).parent / ".test_settings.json"
+
+
+@pytest.fixture(autouse=True)
+def _reset_config_isolation():
+    """每个测试前恢复配置隔离状态。
+
+    部分测试对 config 模块执行 importlib.reload（如 test_presets_structure 重载
+    config.config_loader），会重置 SETTINGS_JSON_PATH 为真实路径，并在重载期间
+    创建缓存带真实 settings.json 值的 Settings 实例。此处统一复位：
+    重定向 JSON 路径 + 清空全局 Settings 缓存，避免生产配置泄漏到后续测试。
+
+    复位后立即预创建隔离 Settings：部分测试会在函数体内 patch pathlib.Path.stat
+    （如 test_file_memory_backend），若此时才首次创建 Settings，pydantic-settings
+    读取 .env 时会命中被 patch 的 stat 而崩溃。fixture setup 阶段 patch 尚未生效，
+    在此预创建并缓存可避免测试体内触发新建。
+    """
+    from config import config_loader as _loader
+
+    _loader.SETTINGS_JSON_PATH = Path(__file__).parent / ".test_settings.json"
+    _loader._current_settings = None
+    _loader.get_settings()  # 预创建隔离 Settings（setup 阶段 pathlib 未被 patch）
+    yield
 
 
 @pytest.fixture(autouse=True)

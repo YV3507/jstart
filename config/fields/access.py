@@ -37,3 +37,32 @@ KEYWORD_MATCH_MODE = "contain"
 
 KEYWORD_AT_PRIORITY = True
 """@优先于关键词。启用后，@机器人的消息即使不含关键词也触发；禁用后，必须同时满足 @ 和关键词条件。"""
+
+
+# =============================================================================
+# 字段元数据（FIELD_META）
+#
+# 见 config/field_meta.py。仅登记非默认元数据：
+#   visibility（默认 read_write）/ label（默认自动生成）/ restart_required /
+#   numeric_list / section（WebUI 展示位置，格式 "section/card"）。
+# 新增配置项时在此补一条记录即可，无需再改 constants / config_sections。
+# =============================================================================
+
+FIELD_META = {
+    "admin_ids": {"numeric_list": True,
+                  "label": "管理员QQ号",
+                  "section": ["access/admin", "ratelimit/user_ratelimit"]},
+    "admin_ratelimit_exemption": {"label": "管理员豁免限流",
+                                  "section": ["access/admin", "ratelimit/user_ratelimit"]},
+    "allowed_group_ids": {"numeric_list": True,
+                          "label": "允许群号", "section": "access/group"},
+    "allowed_friend_ids": {"numeric_list": True,
+                           "label": "聊天对象", "section": "access/whitelist"},
+    "private_chat_list_mode": {"label": "私聊列表模式", "section": "access/whitelist"},
+    "blacklist_user_ids": {"numeric_list": True,
+                           "label": "用户黑名单", "section": "access/whitelist"},
+    "enable_keyword_trigger": {"label": "关键词触发", "section": "access/keyword"},
+    "keyword_list": {"label": "关键词列表", "section": "access/keyword"},
+    "keyword_match_mode": {"label": "匹配模式", "section": "access/keyword"},
+    "keyword_at_priority": {"label": "@优先于关键词", "section": "access/keyword"},
+}

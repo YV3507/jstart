@@ -131,17 +131,21 @@ class EventDispatcher:
 
     @property
     def commands(self) -> dict[str, CommandDef]:
+        """当前注册的命令定义（返回副本，外部修改不影响内部注册表）。"""
         return dict(self._commands)
 
     @property
     def message_handlers(self) -> list[MessageHandlerDef]:
+        """当前注册的消息处理器定义（返回副本）。"""
         return list(self._message_handlers)
 
     @property
     def notice_handlers(self) -> list[NoticeHandlerDef]:
+        """当前注册的通知处理器定义（返回副本）。"""
         return list(self._notice_handlers)
 
     def get_command(self, name: str) -> CommandDef | None:
+        """根据命令名获取命令定义，未注册时返回 None。"""
         return self._commands.get(name)
 
     def clear(self) -> None:

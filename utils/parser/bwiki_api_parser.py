@@ -18,6 +18,7 @@ from utils.network.http_client import (
 
 
 class BWikiAPIError(Exception):
+    """bwiki MediaWiki API 请求/解析失败时抛出的异常。"""
     pass
 
 

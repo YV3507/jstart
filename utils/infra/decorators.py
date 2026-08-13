@@ -20,13 +20,12 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
-from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
-from nonebot.exception import FinishedException
-
 from utils.infra.logger import logger
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageEvent
 
 # ══════════════════════════════════════════════════════════════════
 # 纯函数权限检查（可直接测试，无 NoneBot matcher 依赖）
@@ -106,6 +105,9 @@ def command_error_handler(cmd, tag: str = "命令"):
     def decorator(func):
         @functools.wraps(func)
         async def wrapper(bot: Bot, event: MessageEvent):
+            # 惰性导入：本模块被 commands/* 纯函数路径导入时不需要 nonebot，
+            # 仅在 NoneBot 绑定装饰器实际执行时依赖（延迟到调用点）。
+            from nonebot.exception import FinishedException
             try:
                 await func(bot, event)
             except FinishedException:
@@ -161,6 +163,9 @@ def require_whitelist(cmd, require_group: bool = True, require_friend: bool = Tr
     def decorator(func):
         @functools.wraps(func)
         async def wrapper(bot: Bot, event: MessageEvent):
+            # 惰性导入 GroupMessageEvent（isinstance 运行时使用），
+            # 保持模块导入路径不依赖 nonebot（见 command_error_handler 注释）
+            from nonebot.adapters.onebot.v11 import GroupMessageEvent
             is_group = isinstance(event, GroupMessageEvent)
             # 按参数决定是否对该场景做白名单校验
             if (is_group and not require_group) or (not is_group and not require_friend):

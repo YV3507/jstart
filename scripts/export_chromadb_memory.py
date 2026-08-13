@@ -21,9 +21,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.config_view import EntryConfig
 from memory.chroma_backend import ChromaMemoryBackend as ChromaMemoryService
+from memory.file_utils import build_export_lines
 
 
 def export_memory(output_file: str = "memory_export.jsonl", dry_run: bool = False) -> None:
+    """从 ChromaDB 后端导出记忆为 JSONL。
+
+    Args:
+        output_file: 输出 JSONL 文件路径
+        dry_run: 仅预览统计，不写入文件
+    """
     try:
         memory_service = ChromaMemoryService("")
     except RuntimeError as e:
@@ -61,31 +68,8 @@ def export_memory(output_file: str = "memory_export.jsonl", dry_run: bool = Fals
     total_messages = sum(len(v) for v in sessions.values())
     print(f"共找到 {total_sessions} 个会话，{total_messages} 条消息。")
 
-    output_lines = []
-    for _conv_id, messages in sessions.items():
-        messages.sort(key=lambda x: x["timestamp"])
-        msgs = [{"role": "system", "content": EntryConfig.from_global().system_prompt.strip()}]
-
-        for msg in messages:
-            role = msg["role"]
-            content = msg["content"]
-            if msg["type"] == "summary":
-                role = "assistant"
-            if role not in ("user", "assistant"):
-                continue
-
-            if role == "user" and msg.get("user_name"):
-                msgs.append({
-                    "role": "user",
-                    "name": msg["user_name"],
-                    "content": content,
-                })
-            else:
-                msgs.append({"role": role, "content": content})
-
-        if len(msgs) <= 1:
-            continue
-        output_lines.append(json.dumps({"messages": msgs}, ensure_ascii=False))
+    system_prompt = EntryConfig.from_global().system_prompt.strip()
+    output_lines = build_export_lines(sessions, system_prompt)
 
     print(f"构建完成：{len(output_lines)} 个有效会话")
 

@@ -40,7 +40,7 @@ PRESET = {
         "ENABLE_INPUT_AUDIT": True,        # minimal 中为 False
         "ENABLE_ADAPTIVE_ROUTING": True,   # minimal 中为 False
         "ENABLE_LONG_TERM_MEMORY": True,   # minimal 中为 False
-        "RAG_SIMPLE_TOP_K": 3,
+        "RAG_MULTI_RECALL_TOPK_LIST": [5, 8, 15],
         # 没有出现的项（如 ENABLE_AGENT）继承 minimal 的值
     },
 }
@@ -68,12 +68,13 @@ PRESET = {
 
 ## Related
 
-- `config/presets/__init__.py` — Delta 合并实现
+- `config/presets/__init__.py` — Delta 合并实现 + 预设自动应用
 - `config/presets/minimal.py` — 唯一完整基底
-- `config/presets/balanced.py`、`full.py`、`performance.py`、`debug.py` — 差异预设
+- `config/presets/balanced.py`、`full.py` — 差异预设（2026-08-12 起 `performance.py`、`debug.py` 已随预设精简移除）
 
 ## Updates
 
 | Date | Change |
 |------|--------|
 | 2026-06-22 | 初始采纳 |
+| 2026-08-12 | 预设精简为三类（minimal/balanced/full），移除 performance/debug；预设由"仅供参考"改为启动时自动应用（`config/__init__.py` 末尾，作为最低优先级默认值层，默认 full）；优先级链更新为 环境变量 > .env > settings.json > 预设 > 字段默认值 |
