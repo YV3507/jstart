@@ -29,7 +29,6 @@ from adapters.onebot_v11.event import (
 from adapters.onebot_v11.message import outgoing_to_onebot
 from base.message import OutgoingMessage
 from commands.actions import handle_poke
-from core.services.kick_storm import record_kick as _record_kick
 
 # ══════════════════════════════════════════════════════════════════
 # 导入 handler 函数（纯函数模块，无 nonebot 副作用）
@@ -56,6 +55,7 @@ from commands.others_admin import (
     handle_test,
 )
 from core.dispatcher import dispatcher
+from core.services.kick_storm import record_kick as _record_kick
 
 # handlers
 from handlers.collector import handle_collect_meme

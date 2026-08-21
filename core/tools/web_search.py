@@ -1,4 +1,4 @@
-# core/tools/web_search.py
+﻿# core/tools/web_search.py
 """
 联网搜索工具，支持阿里云 IQS、DuckDuckGo、Brave、Tavily 等引擎。
 默认配置使用阿里云 IQS 以提供国内稳定的搜索结果；配置为空时回退 DuckDuckGo。
@@ -7,8 +7,8 @@
 import re
 
 from base.config_view_base import get_config_view
+from base.tool_base import BaseTool
 from core.config_view import ToolConfig
-from core.tools.base import BaseTool
 from utils.infra.logger import logger
 from utils.network.aliyun_iqs import search_aliyun_iqs
 from utils.network.http_client import build_async_client

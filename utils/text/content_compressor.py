@@ -1,4 +1,4 @@
-# core/tools/content_compressor.py
+﻿# utils/text/content_compressor.py
 """
 Pipeline 内容类型感知压缩——将现有的 RTK 简单模式匹配升级为内容类型驱动的压缩管线。
 

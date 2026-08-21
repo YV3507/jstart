@@ -1,15 +1,18 @@
-# core/tools/base.py
+# base/tool_base.py
 """
-Agent 工具系统基类。
+Agent 工具框架（BaseTool + ToolRegistry）。
 
-提供 Agent 工具的标准接口定义和注册机制。
+提供 Agent 工具的标准接口定义和注册机制。**本模块不是工具本身**：
+工具框架层位于 base/（与 config_view_base 等同级），
+具体工具实现位于 core/tools/（每文件对应一个 agent 可调用工具）。
+
 每个工具继承 BaseTool 并实现 execute() 方法，
 通过 ToolRegistry 注册后供 Agent 服务调用。
 
 设计原则：
   - 单一职责：每个工具只做一件事（搜素/查询/抓取等）
   - 可组合：Agent 根据问题复杂度动态选择工具组合
-  - RTK 内置：所有工具默认启用实时冗余裁剪（RTK）
+  - RTK 内置：所有工具默认启用实时冗余裁剪（RTK，见 utils/text/rtk_filter.py）
   - OpenAI 兼容：to_openai_function() 输出与 OpenAI 函数调用格式一致
 
 使用方式：
@@ -32,13 +35,13 @@ Agent 工具系统基类。
 关联文档：
   - Agent 服务：core/services/agent.py
   - 工具实现：core/tools/ 下各文件
-  - RTK 过滤：core/tools/rtk_filter.py
+  - RTK 过滤：utils/text/rtk_filter.py
 """
 
 from abc import ABC, abstractmethod
 from typing import Any
 
-from core.tools.rtk_filter import rtk_filter
+from utils.text.rtk_filter import rtk_filter
 
 
 class BaseTool(ABC):

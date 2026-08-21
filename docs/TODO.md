@@ -31,3 +31,24 @@
 | QQ 扫码登录全流程 | NapCat 扫腾讯 QQ 码（机器人账号体系），本项目是"扫桌面端 WebUI 二维码"，仅参考其轮询状态机 / 二维码过期刷新 |
 | typebox / zod 双轨校验 | 本项目后端 pydantic 已承担运行时校验 |
 | @dnd-kit 拖拽排序 | 无强需求场景（表情包排序当前用普通列表即可） |
+
+---
+
+## 三、data/tool-results/ 清理机制（P3 — 暂不排期）
+
+> **背景**（2026-08 审查结论）：`agent_compaction._micro_compact` 会把过期工具结果
+> 落盘到 `data/tool-results/{conversation_id}/call_*.json`，占位符
+> `[tool_result expired, ref: path]` 仅作上下文标记，**当前无任何代码回读或删除这些文件**。
+> 现状：写后永不清理 → 磁盘随对话量线性增长（单文件 5–60KB），且工具结果（联网搜索/
+> Wiki/群聊记录）明文长期滞留。当前使用量尚不构成紧急问题，列入待办。
+
+可选方案（按实施成本排序）：
+1. **TTL 清扫（推荐，最小改动）**：注册 cache cleaner（纳入既有 `utils/infra/cache_registry.py`），
+   启动 / 热重载时按文件 mtime 清扫超过 N 天（如 7 天）的 `data/tool-results/` 文件。
+2. **联动删除**：会话上下文被 LRU 淘汰 / 热重载清理时，一并删除该会话的 tool-results 目录。
+3. **补回读能力**：若设计意图是"占位符可回读"，需实现文件加载器并把占位符改为可解析格式
+   （如 `[tool_result expired, ref: {path}]` → 检索时按需载入）。
+
+实施时同步清理：
+- 生产目录中残留的测试垃圾 `data/tool-results/conv_test/`；
+- 旧版 JSON 缓存遗留 `data/oni_wiki_cache.json`（markdown 数据库重构已移除该机制，文件无读者，可删）。

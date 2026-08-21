@@ -1,4 +1,4 @@
-# core/tools/system_time.py
+﻿# core/tools/system_time.py
 """
 系统时间查询工具 — SystemTimeTool。
 
@@ -13,7 +13,7 @@
 
 import time
 
-from core.tools.base import BaseTool
+from base.tool_base import BaseTool
 from utils.infra.logger import logger
 
 

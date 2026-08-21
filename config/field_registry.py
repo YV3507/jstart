@@ -25,12 +25,18 @@
 
 import importlib
 
-from config.field_meta import (  # noqa: E402
+from config.field_meta import (
     FIELD_LABELS,
     FIELD_MODULES,
     FIELD_VISIBILITY,
-    NUMERIC_LIST_FIELDS,
-    RESTART_REQUIRED_FIELDS,
+)
+from config.field_meta import (
+    # 以下两项为本模块的**重导出**（config_loader / webui 经本模块消费），
+    # 冗余别名写法满足 F401（明确声明"此处即再导出点"）
+    NUMERIC_LIST_FIELDS as NUMERIC_LIST_FIELDS,
+)
+from config.field_meta import (
+    RESTART_REQUIRED_FIELDS as RESTART_REQUIRED_FIELDS,
 )
 
 # =============================================================================

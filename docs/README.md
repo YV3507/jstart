@@ -1,4 +1,4 @@
-# 文档中心
+﻿# 文档中心
 
 > **原则**：源码是 SSOT（Single Source of Truth），文档以引用代码位置为主，不重复罗列代码细节。
 
@@ -53,7 +53,7 @@
 | **协议抽象层** | [`base/`](../base/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) |
 | **OneBot V11 适配器** | [`adapters/onebot_v11/`](../adapters/onebot_v11/) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **NapCat 兼容层** | [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
-| **微信适配器** | [`adapters/wechat/`](../adapters/wechat/) | [quick-start.md#11-微信适配器配置](quick-start.md#11-微信适配器配置) |
+| **微信适配器** | [`adapters/wechat/`](../adapters/wechat/) | [quick-start.md#10-微信适配器配置可选](quick-start.md#10-微信适配器配置可选) |
 | **应用生命周期** | [`core/application.py`](../core/application.py) | [architecture.md#二后端架构](architecture.md#二后端架构) |
 | **NoneBot 绑定薄层** | [`core/event_bindings.py`](../core/event_bindings.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
 | **事件注册中心** | [`core/dispatcher.py`](../core/dispatcher.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
@@ -63,14 +63,15 @@
 | **Agent 服务** | [`core/services/agent.py`](../core/services/agent.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **Agent 插件框架** | [`core/plugins/`](../core/plugins/) | [plugin-development.md](plugin-development.md) |
 | **Agent 钩子混入** | [`core/services/agent_hook_mixin.py`](../core/services/agent_hook_mixin.py) | [plugin-development.md#八架构说明](plugin-development.md#八架构说明) |
-| **记忆服务** | [`core/services/memory.py`](../core/services/memory.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
+| **记忆服务** | [`core/services/memory.py`](../core/services/memory.py) | [architecture.md#41-长期记忆门面模式--双后端](architecture.md#41-长期记忆门面模式--双后端) |
 | **内容审核服务** | [`core/services/audit.py`](../core/services/audit.py) | [architecture.md#25-安全体系](architecture.md#25-安全体系) |
 | **OCR 服务** | [`core/services/ocr.py`](../core/services/ocr.py) | [dev-guide.md#消息管线步骤速查](dev-guide.md#消息管线步骤速查) |
 | **表情包服务** | [`core/services/meme.py`](../core/services/meme.py) | [architecture.md#42-表情包-sqlite](architecture.md#42-表情包-sqlite) |
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **自定义图像描述** | [`utils/media/image_caption/custom.py`](../utils/media/image_caption/custom.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
-| **Skills 执行子系统** | [`skills/`](../skills/)（registry / meta / ast_analysis / sandbox / executor，`core/tools/skill_execution.py` 为唯一桥接点） | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
+| **缺氧知识库** | [`data/oni_rag/`](../data/oni_rag/)（明文 Markdown 即数据库，SSOT）+ [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)（写入：就地更新 / 追加 `17_wiki_auto.md`）+ [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)（索引生成） | [dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库](dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库) |
+| **Skills 执行子系统** | [`skills/`](../skills/)（registry / meta / ast_analysis / sandbox / executor）+ [`core/services/skill_runner.py`](../core/services/skill_runner.py)（注册表/子进程池单例）+ [`core/tools/skill_execution.py`](../core/tools/skill_execution.py)（Agent 工具桥接点） | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **消息管线编排** | [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排器，handlers 两入口仅提供回调差异） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线步骤容器** | [`pipeline/message_context.py`](../pipeline/message_context.py)（12 步步骤方法，由 runner.py 编排） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线数据容器** | [`pipeline/message_context_data.py`](../pipeline/message_context_data.py) | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
@@ -84,8 +85,8 @@
 | **事件处理器** | [`handlers/`](../handlers/) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **消息去重** | [`utils/state/message_dedup.py`](../utils/state/message_dedup.py) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **后台任务追踪** | [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py)（`track()` 统一追踪 fire-and-forget 任务，热重载自动取消） | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
-| **记忆后端** | [`memory/`](../memory/) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
-| **记忆摘要工具** | [`memory/summary_utils.py`](../memory/summary_utils.py) | [architecture.md#41-长期记忆门面模式-双后端](architecture.md#41-长期记忆门面模式-双后端) |
+| **记忆后端** | [`memory/`](../memory/) | [architecture.md#41-长期记忆门面模式--双后端](architecture.md#41-长期记忆门面模式--双后端) |
+| **记忆摘要工具** | [`memory/summary_utils.py`](../memory/summary_utils.py) | [architecture.md#41-长期记忆门面模式--双后端](architecture.md#41-长期记忆门面模式--双后端) |
 | **基础设施** | [`utils/infra/`](../utils/infra/) | [architecture.md#21-分层设计](architecture.md#21-分层设计) / [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **状态管理** | [`utils/state/`](../utils/state/) | [architecture.md#七全局状态管理](architecture.md#七全局状态管理) |
 | **网络工具** | [`utils/network/`](../utils/network/) | [dev-guide.md#九外部服务集成](dev-guide.md#九外部服务集成) |
@@ -96,8 +97,8 @@
 | **资源监控** | [`core/services/resource_monitor.py`](../core/services/resource_monitor.py)（内存/CPU/磁盘 IO/断线告警） | [architecture.md#53-进程守护与运维](architecture.md#53-进程守护与运维) |
 | **踢人风暴检测** | [`core/services/kick_storm.py`](../core/services/kick_storm.py) | [architecture.md#53-进程守护与运维](architecture.md#53-进程守护与运维) |
 | **Prometheus 指标** | [`utils/infra/metrics.py`](../utils/infra/metrics.py) + [`webui/api/metrics.py`](../webui/api/metrics.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
-| **Agent 工具基类** | [`core/tools/base.py`](../core/tools/base.py) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
-| **微信消息降级** | [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py) | [quick-start.md#114-降级模式](quick-start.md#114-降级模式) |
+| **Agent 工具基类** | [`base/tool_base.py`](../base/tool_base.py) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
+| **微信消息降级** | [`adapters/wechat/degrade.py`](../adapters/wechat/degrade.py) | [quick-start.md#104-降级模式](quick-start.md#104-降级模式) |
 | **微信限流器** | [`utils/throttle/sliding_window.py`](../utils/throttle/sliding_window.py)（`SlidingWindowRateLimiter`，微信/全局/用户/发送统一复用） | [architecture.md#27-限流与重试](architecture.md#27-限流与重试) |
 | **配置字段定义** | [`config/fields/`](../config/fields/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |
 | **配置预设** | [`config/presets/`](../config/presets/) | [architecture.md#24-配置管理与热重载](architecture.md#24-配置管理与热重载) |

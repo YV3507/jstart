@@ -1,4 +1,4 @@
-# ADR-0016: LLM 交互架构
+﻿# ADR-0016: LLM 交互架构
 
 - **Date**: 2026-07-14
 - **Last reviewed**: 2026-07-28（§一工具计数更新）
@@ -245,7 +245,7 @@ flowchart TD
 - `core/services/agent.py` — AgentService 实现（`_run_loop`、`_tool_registry`）
 - `pipeline/steps/routing.py` — 自适应路由步骤
 - `pipeline/steps/reply_generation.py` — 回复生成模式选择
-- `pipeline/steps/effort_utils.py` — effort 级别配置读取（模型、token、温度、记忆 TopK）
+- `utils/effort_utils.py` — effort 级别配置读取（模型、token、温度、记忆 TopK）
 - `handlers/message.py` — handler 层模式选择逻辑（`use_agent = cfg.enable_agent and cfg.enable_agent_routing`）及 Hijack 路径
 - `core/init_modules.py` — MockLLMService 降级
 - `utils/throttle/throttle.py` — 限流与智能重试

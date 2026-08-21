@@ -15,20 +15,6 @@ Jstart 全局默认配置文件
   config/config_loader.py    — Settings 元类与加载/校验/热重载
 """
 
-from config.fields.access import *
-from config.fields.agent import *
-from config.fields.core import *
-from config.fields.interaction import *
-from config.fields.llm import *
-from config.fields.memory import *
-from config.fields.message import *
-from config.fields.ratelimit import *
-from config.fields.security import *
-from config.fields.vision import *
-from config.fields.webui import *
-from config.fields.wechat import *
-from config.presets import CONFIG_PRESETS  # noqa: F401 — 配置预设，供 WebUI 和测试使用
-
 # =============================================================================
 # CONFIG_PRESET 预设应用（最低优先级默认值层）
 # -----------------------------------------------------------------------------
@@ -41,8 +27,21 @@ from config.presets import CONFIG_PRESETS  # noqa: F401 — 配置预设，供 W
 # 更低配可设 CONFIG_PRESET=balanced（阉割联网搜索/图像描述/知识库/重排序），
 # 仅验证核心对话可设 CONFIG_PRESET=minimal。
 # =============================================================================
-
 import os as _os
+
+from config.fields.access import *
+from config.fields.agent import *
+from config.fields.core import *
+from config.fields.interaction import *
+from config.fields.llm import *
+from config.fields.memory import *
+from config.fields.message import *
+from config.fields.ratelimit import *
+from config.fields.security import *
+from config.fields.vision import *
+from config.fields.webui import *
+from config.fields.wechat import *
+from config.presets import CONFIG_PRESETS
 
 _CURRENT_PRESET = _os.environ.get("CONFIG_PRESET", "full").strip().lower()
 _ACTIVE_PRESET = CONFIG_PRESETS.get(_CURRENT_PRESET)
@@ -56,10 +55,10 @@ if _ACTIVE_PRESET is not None:
 # -----------------------------------------------------------------------------
 # 汇总各 config/fields/*.py 模块的 FIELD_META（见 config/field_meta.py），
 # 覆盖上面 star-import 带入的各模块同名属性，使 config.FIELD_META 为全量
-# 元数据；constants / config_sections 均由此派生。
+# 元数据；field_registry / config_sections 均由此派生。
 # 元类会跳过该名称，不会映射为配置字段。
 # =============================================================================
 from config import field_meta as _field_meta
 
-FIELD_META = _field_meta.FIELD_META  # noqa: F811 — 覆盖 star-import 带入的属性
+FIELD_META = _field_meta.FIELD_META
 

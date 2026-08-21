@@ -1230,7 +1230,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
 
     def test_decode_text_utf8(self):
         from webui.api.files import _decode_text
-        result = _decode_text("你好 Jstart".encode("utf-8"))
+        result = _decode_text("你好 Jstart".encode())
         assert result is not None, "应能解码 UTF-8"
         text, enc = result
         self.assertEqual(text, "你好 Jstart")
@@ -1250,6 +1250,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
 
     def test_is_editable_whitelist(self):
         from pathlib import Path
+
         from webui.api.files import _is_editable
         self.assertTrue(_is_editable(Path("a.json")))
         self.assertTrue(_is_editable(Path("config.py")))
@@ -1265,6 +1266,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _read_editable, _safe_path
 
         with tempfile.TemporaryDirectory() as d:
@@ -1280,6 +1282,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _read_editable, _safe_path
 
         with tempfile.TemporaryDirectory() as d:
@@ -1295,6 +1298,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _read_editable, _safe_path
 
         with tempfile.TemporaryDirectory() as d:
@@ -1310,6 +1314,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _safe_path, _write_editable
 
         with tempfile.TemporaryDirectory() as d:
@@ -1326,6 +1331,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _safe_path, _write_editable
 
         with tempfile.TemporaryDirectory() as d:
@@ -1344,6 +1350,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _safe_path, _write_editable
 
         with tempfile.TemporaryDirectory() as d:
@@ -1359,6 +1366,7 @@ class TestFilesAPI(_WebUIMockMixin, unittest.TestCase):
         import asyncio
         import tempfile
         from pathlib import Path
+
         from webui.api.files import _safe_path, _write_editable
 
         with tempfile.TemporaryDirectory() as d:

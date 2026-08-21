@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/core/test_rtk_filter.py
 """
 测试 RTK (Real-Time Tokenization Filter)
@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.tools.rtk_filter import estimate_tokens_saved, rtk_filter
+from utils.text.rtk_filter import estimate_tokens_saved, rtk_filter
 
 
 class TestRTKFilterBasic(unittest.TestCase):

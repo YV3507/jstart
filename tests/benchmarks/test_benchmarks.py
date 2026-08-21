@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/utils/test_benchmarks.py
 """
 压力测试 / 基准测试
@@ -283,7 +283,7 @@ class TestRTKFilterBenchmark(unittest.TestCase):
         return "\n".join(lines)
 
     def test_rtk_filter_100_items_latency(self):
-        from core.tools.rtk_filter import rtk_filter
+        from utils.text.rtk_filter import rtk_filter
 
         text = self._generate_tool_output(100)
 
@@ -302,7 +302,7 @@ class TestRTKFilterBenchmark(unittest.TestCase):
         self.assertLess(avg_ms, 5, f"RTK 过滤平均 {avg_ms:.4f}ms 超过 5ms 阈值")
 
     def test_rtk_filter_1000_items_latency(self):
-        from core.tools.rtk_filter import rtk_filter
+        from utils.text.rtk_filter import rtk_filter
 
         text = self._generate_tool_output(1000)
 
@@ -321,7 +321,7 @@ class TestRTKFilterBenchmark(unittest.TestCase):
         self.assertLess(avg_ms, 20, f"RTK 过滤 1000 项平均 {avg_ms:.4f}ms 超过 20ms 阈值")
 
     def test_rtk_filter_empty_text(self):
-        from core.tools.rtk_filter import rtk_filter
+        from utils.text.rtk_filter import rtk_filter
 
         t0 = time.perf_counter()
         for _ in range(1000):

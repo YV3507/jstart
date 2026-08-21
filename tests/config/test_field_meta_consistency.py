@@ -81,7 +81,7 @@ class TestFieldMetaContract:
             for name, meta in FIELD_META.items()
             if meta.get("visibility") not in (None, "read_write")
         }
-        assert FIELD_VISIBILITY == declared
+        assert declared == FIELD_VISIBILITY
         for vis in FIELD_VISIBILITY.values():
             assert vis in _VALID_VISIBILITY
 
@@ -90,21 +90,21 @@ class TestFieldMetaContract:
         declared = {
             name for name, meta in FIELD_META.items() if meta.get("restart_required")
         }
-        assert RESTART_REQUIRED_FIELDS == declared
+        assert declared == RESTART_REQUIRED_FIELDS
 
     def test_numeric_list_derived_from_meta(self):
         """NUMERIC_LIST_FIELDS 与元数据声明一致"""
         declared = {
             name for name, meta in FIELD_META.items() if meta.get("numeric_list")
         }
-        assert NUMERIC_LIST_FIELDS == declared
+        assert declared == NUMERIC_LIST_FIELDS
 
     def test_labels_derived_from_meta(self):
         """标签覆盖表与元数据声明一致"""
         declared = {
             name: meta["label"] for name, meta in FIELD_META.items() if meta.get("label")
         }
-        assert FIELD_LABELS == declared
+        assert declared == FIELD_LABELS
 
     def test_every_sectioned_field_appears_in_cards(self):
         """声明了 section 的字段必须出现在对应卡片中"""

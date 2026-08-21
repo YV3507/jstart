@@ -1,4 +1,4 @@
-# core/services/agent.py
+﻿# core/services/agent.py
 """
 Agent 服务 — 工具调用循环与多步推理引擎。
 
@@ -19,10 +19,10 @@ Agent 服务 — 工具调用循环与多步推理引擎。
   - 并发安全：Agent 历史采用延迟提交（本地副本 + per-conversation 锁 append）
 
 关联文档：
-  - 工具系统基类：core/tools/base.py
+  - 工具系统基类：base/tool_base.py
   - Agent 压缩逻辑：core/services/agent_compaction.py
   - Agent 配置：config/fields/agent.py（AGENT_* 系列）
-  - RTK 裁剪：core/tools/rtk_filter.py
+  - RTK 裁剪：utils/text/rtk_filter.py
 """
 
 from __future__ import annotations
@@ -40,9 +40,9 @@ from openai._exceptions import OpenAIError
 
 from base.configurable import Configurable
 from base.service_registry import Services
+from base.tool_base import BaseTool, ToolRegistry
 from core.config_view import AgentServiceConfig, ToolConfig
 from core.tools import (
-    BaseTool,
     FetchUrlTool,
     GetFriendMsgHistoryTool,
     GetGroupMsgHistoryTool,
@@ -50,7 +50,6 @@ from core.tools import (
     OniWikiTool,
     SearchMemoryTool,
     SystemTimeTool,
-    ToolRegistry,
     WebSearchTool,
 )
 from core.tools.adjust_effort import AdjustEffortTool
@@ -81,8 +80,9 @@ if TYPE_CHECKING:
 # 当前注册的工具列表：
 #   SearchMemoryTool       — 语义检索长期记忆（需 conversation_id）
 #   WebSearchTool          — 联网搜索（阿里云 IQS / DuckDuckGo / Brave / Tavily 多引擎）
-#   OniWikiTool            — 缺氧 Wiki 知识库查询（通过 MediaWiki API）
-#   OniRagSearchTool       — 缺氧 RAG 检索增强查询（结合向量库）
+#   OniWikiTool            — 缺氧 Wiki 查询：本地 Markdown 数据库（data/oni_rag）
+#                            优先，后台刷新写回 Markdown（就地更新/追加 17_wiki_auto.md）
+#   OniRagSearchTool       — 缺氧本地 RAG 检索（运行时解析 data/oni_rag 明文 Markdown）
 #   FetchUrlTool           — 通用 URL 内容获取
 #   SystemTimeTool         — 获取当前系统时间（零外部依赖）
 #   GetGroupMsgHistoryTool — 查询指定群的近期聊天记录

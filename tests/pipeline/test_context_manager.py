@@ -692,7 +692,11 @@ class TestCommitAgentHistorySafety(unittest.IsolatedAsyncioTestCase):
 
     async def test_commit_non_existent_conv_creates_entry(self):
         """不存在的会话 → 惰性重建条目并写入 Agent 历史，不再丢弃消息。"""
-        from pipeline.manager import commit_agent_history, conversation_context, get_agent_history
+        from pipeline.manager import (
+            commit_agent_history,
+            conversation_context,
+            get_agent_history,
+        )
         conv_id = "group_missing_ctx_test"
         pending = [
             {"role": "user", "content": "测试"},
@@ -714,7 +718,11 @@ class TestCommitAgentHistorySafety(unittest.IsolatedAsyncioTestCase):
 
     async def test_commit_created_entry_coexists_with_update_context(self):
         """commit 惰性重建的条目随后可被 update_context 正常追加消息（无冲突）。"""
-        from pipeline.manager import commit_agent_history, get_context_messages, update_context
+        from pipeline.manager import (
+            commit_agent_history,
+            get_context_messages,
+            update_context,
+        )
         conv_id = "group_mixed_test"
 
         await commit_agent_history(conv_id, [

@@ -1,4 +1,4 @@
-# 二次开发指南
+﻿# 二次开发指南
 
 > **相关 ADR**：[ADR-0009: 协议前置架构](archive/adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](archive/adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](archive/adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](archive/adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](archive/adr/0016-llm-architecture.md)
 
@@ -28,7 +28,7 @@
 - [ ] 在 `config/fields/*.py` 中添加了新的配置常量及其注释（类型、默认值、作用描述）
 - [ ] 在同一个 `config/fields/*.py` 文件的 `FIELD_META` 中补充一条元数据记录（`label`/`visibility`/`restart_required`/`numeric_list`/`section`），`field_registry.py` 为纯派生层无需手工修改；`config_sections.py` 的分节/卡片骨架（key/label/icon）需手工维护，卡片内字段归属由 `FIELD_META.section` 自动填充
 - [ ] 在 `base/config_views/` 中添加了对应的 ConfigView（`_FIELD_NAMES` 引用新字段）
-- [ ] 如果新配置项影响 WebUI 展示，在 `FIELD_META` 的 `section` 中填写展示位置（格式 `section/card`，可多个），并检查 `webui-frontend/src/pages/Settings/fieldConfig.ts` 是否需要添加对应渲染配置
+- [ ] 如果新配置项影响 WebUI 展示，在 `FIELD_META` 的 `section` 中填写展示位置（格式 `section/card`，可多个），并检查 `webui-shared/src/config/fieldConfig.ts` 是否需要添加对应渲染配置
 - [ ] 如果新配置项是敏感字段（API Key 等），在 `FIELD_META` 中为其声明 `visibility: "write_only"`（ConfigView 不处理可见性，WebUI 按派生自 FIELD_META 的 `FIELD_VISIBILITY` 过滤）
 
 ---
@@ -125,30 +125,40 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ## 二、添加新 Agent 工具
 
-继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`core/tools/base.py`](../core/tools/base.py)。
+继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`base/tool_base.py`](../base/tool_base.py)。
 
-内置 9 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `core/tools/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 9 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
 | `SearchMemoryTool` | [`core/tools/search_memory.py`](../core/tools/search_memory.py) | 检索长期记忆，支持按会话限定/跨会话全局检索/精确实体检索 |
 | `WebSearchTool` | [`core/tools/web_search.py`](../core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
-| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》Wiki 查询（持久缓存 >> RAG 知识库 >> MediaWiki API 兜底） |
-| `OniRagSearchTool` | [`core/tools/oni_rag.py`](../core/tools/oni_rag.py) | 《缺氧》本地 RAG 知识库关键词匹配检索 |
+| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》Wiki 查询：**明文 Markdown 数据库（data/oni_rag）优先**，后台刷新写回 Markdown（就地更新 / 追加 `17_wiki_auto.md`），MediaWiki API 仅兜底 |
+| `OniRagSearchTool` | [`core/tools/oni_rag_search.py`](../core/tools/oni_rag_search.py) | 《缺氧》本地 RAG 关键词匹配检索（运行时解析 `data/oni_rag/**/*.md`，无二进制索引，文件修改自动热加载） |
 | `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403；多语言路径变体 `/zh/wiki/标题` 自动映射到 `/zh/api.php`；API 被 Cloudflare 交互式挑战硬拦时短路常规链路并提示改用 oni_wiki；连接不可达时跳过剩余 TLS 指纹快速降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
-| `GetGroupMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取指定群聊的最近消息记录 |
-| `GetFriendMsgHistoryTool` | [`core/tools/msg_history.py`](../core/tools/msg_history.py) | 获取与指定好友的最近私聊记录 |
-| `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；开关见 `SkillConfig`） |
+| `GetGroupMsgHistoryTool` | [`core/tools/get_group_msg_history.py`](../core/tools/get_group_msg_history.py) | 获取指定群聊的最近消息记录 |
+| `GetFriendMsgHistoryTool` | [`core/tools/get_friend_msg_history.py`](../core/tools/get_friend_msg_history.py) | 获取与指定好友的最近私聊记录 |
+| `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；技能注册表 / 子进程池单例见 [`core/services/skill_runner.py`](../core/services/skill_runner.py)；开关见 `SkillConfig`） |
 | `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 9 个注册工具 |
 
-> 另有 [`core/tools/content_compressor.py`](../core/tools/content_compressor.py)：内容类型感知的工具输出压缩器（`PipelineCompressor`，按 JSON / 日志 / 代码 / HTML 等类型选择压缩策略，`compress()` 为便捷入口）。与 RTK 过滤互补（先 `rtk_filter` 再压缩效果最佳）。**非注册工具**，当前为独立模块（仅带单测），尚未接入 Agent 主流程。
+> 另有 [`utils/text/content_compressor.py`](../utils/text/content_compressor.py)：内容类型感知的工具输出压缩器（`PipelineCompressor`，按 JSON / 日志 / 代码 / HTML 等类型选择压缩策略，`compress()` 为便捷入口）。与 RTK 过滤互补（先 `rtk_filter` 再压缩效果最佳）。**非注册工具**，当前为独立模块（仅带单测），尚未接入 Agent 主流程。
 
-工具基类规范见 [`core/tools/base.py`](../core/tools/base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
+### 缺氧知识库（data/oni_rag）— 明文 Markdown 即数据库
+
+《缺氧》知识库以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT）：无二进制索引、无 JSON 缓存，运行时由 [`utils/oni_rag.py`](../utils/oni_rag.py) 的 `OniRagLoader` 解析为文档块（每个 `---\n\n---` 分隔的 front-matter 块一个条目）。
+
+- **读取**：`oni_rag_search`（关键词打分检索）与 `query_oni_wiki`（按标题精确/模糊匹配）都只读 Markdown。
+- **更新**：`query_oni_wiki` 的后台刷新拉取 bwiki API 后**直接写回 Markdown**（见 [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）——已有条目就地更新正文（保留其余 front-matter 字段），新条目追加到 `data/oni_rag/17_wiki_auto.md`。数据库随工具使用持续演进，人工可直接编辑任一 Markdown 文件，改动即时生效（loader 按文件 (mtime_ns, size) 签名自动重载，同一 mtime 刻度内的连续写入由 size 变化兜底识别）。
+- **写入防线**：① 结果校验——API 故障 / 错误码 / 空或过短正文在 `oni_wiki` 层被阻断，不落盘；② 写前校验——写入器用与 loader 相同的切分规则回读验证（块数不变 + 标题存在），序列化缺陷（如正文误含 `---\n\n---` 块分隔符）在落盘前被拦截，原文件保持不动；③ 原子写（tmp + `os.replace`），失败清理残留 tmp。
+- **索引**：`data/oni_rag/INDEX.md` 由 [`scripts/build_oni_index.py`](../scripts/build_oni_index.py) 重新生成（与运行期解析结果完全一致），知识库内容变化后需重跑。
+- **测试纪律**：写入器与工具测试一律使用工作区临时目录（`tests/.tmp/`，见 `tests/tmp_utils.py`），**绝不触碰真实数据目录**；`tests/core/tools/test_oni_wiki.py` 内置真实数据只读校验（执行后文件 mtime 快照必须不变）。
+
+工具基类规范见 [`base/tool_base.py`](../base/tool_base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
 
 ### 关联配置（添加新工具时必填）
 
-如果新工具依赖外部 API 或服务，需在 `config/fields/` 中添加对应配置常量，并在 `base/config_views/` 的 `AgentConfig` 中添加 `_FIELD_NAMES` 引用。工具启用开关在 `core/services/agent.py` 中检查。
+如果新工具依赖外部 API 或服务，需在 `config/fields/` 中添加对应配置常量，并在 `base/config_views/` 的 `AgentServiceConfig` 中添加 `_FIELD_NAMES` 引用。工具启用开关在 `core/services/agent.py` 中检查。
 
 ---
 
@@ -309,12 +319,14 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 模块 | 实现文件 | 用途 |
 |------|---------|------|
 | 缺氧 Wiki API 解析器 | [`utils/parser/bwiki_api_parser.py`](../utils/parser/bwiki_api_parser.py) | 通过 MediaWiki API 获取 Wikitext，解析 HTML 信息框，供 oni_wiki Agent 工具使用 |
+| 缺氧知识库读取层 | [`utils/oni_rag.py`](../utils/oni_rag.py) | `RagChunk` + `OniRagLoader`：扫描 `data/oni_rag/**/*.md`、解析 front-matter、切分文档块、(mtime_ns, size) 签名热加载；供 oni_rag_search / oni_wiki / 索引脚本共用 |
+| 缺氧知识库写入器 | [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py) | 知识库 Markdown 写入：front-matter 序列化、按标题就地更新（保留未知键）、追加新块、API 文本→Markdown 转换、写前校验回退；由 oni_wiki 后台刷新调用 |
 | Token 估算 | [`utils/infra/token_counter.py`](../utils/infra/token_counter.py) | 使用 tiktoken 本地估算消息列表 token 数，用于 Agent 水位检测 |
 | 自动黑名单 | [`utils/text/auto_blacklist.py`](../utils/text/auto_blacklist.py) | 跟踪注入检测/安全扫描触发次数，超过阈值自动加入黑名单并热重载生效 |
 
 ## 十、核心模块速查
 
-> 核心模块的综合索引表统一维护在 [`README.md`](README.md#模块速查源码位置文档) 的"模块速查"一节。本节仅列出 dev-guide 各章节涉及的关键源码路径，完整的模块→文件映射请以 README.md 为准。
+> 核心模块的综合索引表统一维护在 [`README.md`](README.md#模块速览源码位置--对应文档) 的"模块速览"一节。本节仅列出 dev-guide 各章节涉及的关键源码路径，完整的模块→文件映射请以 README.md 为准。
 
 ### 10.1 历史修订的模块要点
 
@@ -326,7 +338,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 上下文安全扫描 | [`pipeline/security.py`](../pipeline/security.py) | 多轮渐进式攻击检测（`is_context_safe()`） |
 | 事件处理器入口 | [`handlers/message.py`](../handlers/message.py) | 唯一直接使用 NoneBot `on_message` **装饰器**的文件（`core/event_bindings.py` 亦调用 `on_message` 做命令/通知绑定） |
 | 配置注入 | [`base/configurable.py`](../base/configurable.py) | `Configurable` 混入类，提供统一 `_get_cfg()` |
-| ConfigView 基类 | [`base/config_view_base.py`](../base/config_view_base.py) | `ConfigViewBase`；字段映射元类 `_SettingsMeta` 在 [`config/config_loader.py`](../config/config_loader.py#L118)
+| ConfigView 基类 | [`base/config_view_base.py`](../base/config_view_base.py) | `ConfigViewBase`；字段映射元类 `_SettingsMeta` 在 [`config/config_loader.py`](../config/config_loader.py#L195)
 
 ### 10.2 事件处理器（handlers/）
 
@@ -357,4 +369,5 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | [`migrate_chromadb_to_file.py`](../scripts/migrate_chromadb_to_file.py) | ChromaDB → 文件记忆后端迁移 |
 | [`migrate_file_to_chromadb.py`](../scripts/migrate_file_to_chromadb.py) | 文件记忆后端 → ChromaDB 迁移 |
 | [`gen_tree.py`](../scripts/gen_tree.py) | 生成项目目录结构树，自动读取 `.gitignore` 排除规则 |
+| [`build_oni_index.py`](../scripts/build_oni_index.py) | 重新生成 `data/oni_rag/INDEX.md` 知识库索引（经 `OniRagLoader` 解析，统计数与运行期完全一致；知识库内容变化后需重跑） |
 | [`inspect_oni_message.py`](../scripts/inspect_oni_message.py) | OniChat 消息格式分析工具，dump 后分析 JSON 结构 |

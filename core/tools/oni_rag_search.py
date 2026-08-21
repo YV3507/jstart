@@ -1,183 +1,19 @@
-# core/tools/oni_rag.py
+# core/tools/oni_rag_search.py
 """
-《缺氧》本地 RAG 知识库查询工具。
-扫描 data/oni_rag 目录下的 Markdown 文件，基于关键词匹配检索相关游戏知识。
+《缺氧》本地 RAG 知识库搜索工具（Agent 可调用）。
+
+以 data/oni_rag/**/*.md 明文 Markdown 为唯一事实来源（SSOT）：
+运行时经 utils/oni_rag.OniRagLoader 解析为文档块，基于关键词打分检索，
+无二进制索引、无 JSON 缓存；文件修改后 loader 按 mtime 签名自动热加载。
+
+本文件仅包含工具本体（OniRagSearchTool）；读取层（RagChunk / OniRagLoader）
+见 utils/oni_rag.py，写入层（就地更新 / 追加 / API→Markdown）见
+utils/oni_rag_writer.py。
 """
 
-import re
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
-
-from core.tools.base import BaseTool
+from base.tool_base import BaseTool
 from utils.infra.logger import logger
-
-
-@dataclass
-class RagChunk:
-    """RAG 文档块"""
-    title: str
-    category: str
-    tags: list[str]
-    source_url: str
-    section: str
-    content: str
-    file_path: str
-
-
-class OniRagLoader:
-    """
-    RAG 文档加载器。
-    负责扫描目录、解析 Markdown 文件、分割文档块。
-    """
-
-    def __init__(self, data_dir: str = "data/oni_rag"):
-        self.data_dir = Path(data_dir).resolve()
-        self._chunks: list[RagChunk] = []
-        self._last_mtime: float = 0
-        self._loaded = False
-
-    def _get_latest_mtime(self) -> float:
-        """获取目录下最新的文件修改时间"""
-        if not self.data_dir.exists():
-            return 0
-        latest = 0
-        for f in self.data_dir.rglob("*.md"):
-            if f.is_file():
-                latest = max(latest, f.stat().st_mtime)
-        return latest
-
-    def _parse_yaml_header(self, header_text: str) -> dict[str, Any]:
-        """解析 YAML 头部（简化实现，只提取关键字段）"""
-        result = {
-            "title": "",
-            "category": "",
-            "tags": [],
-            "source_url": "",
-            "section": "",
-        }
-        in_tags_list = False
-        for line in header_text.strip().split("\n"):
-            line = line.strip()
-            if line.startswith("title:"):
-                result["title"] = line[len("title:"):].strip().strip('"').strip("'")
-                in_tags_list = False
-            elif line.startswith("category:"):
-                result["category"] = line[len("category:"):].strip().strip('"').strip("'")
-                in_tags_list = False
-            elif line.startswith("source:"):
-                result["source_url"] = line[len("source:"):].strip().strip('"').strip("'")
-                in_tags_list = False
-            elif line.startswith("section:"):
-                result["section"] = line[len("section:"):].strip().strip('"').strip("'")
-                in_tags_list = False
-            elif line.startswith("tags:"):
-                # tags 支持三种格式：
-                #   1. 内联数组: tags: ["tag1", "tag2"]
-                #   2. 内联逗号: tags: tag1, tag2
-                #   3. 列表格式: tags: 后接多行 "- tagN"
-                tag_part = line[len("tags:"):].strip()
-                in_tags_list = True
-                result["tags"] = []
-                if tag_part.startswith("["):
-                    inner = tag_part.strip("[]")
-                    result["tags"] = [
-                        t.strip().strip('"').strip("'")
-                        for t in inner.split(",") if t.strip()
-                    ]
-                elif tag_part:
-                    result["tags"] = [
-                        t.strip().strip('"').strip("'")
-                        for t in tag_part.split(",") if t.strip()
-                    ]
-            elif line.startswith("- "):
-                # YAML 列表项：仅当处于 tags 列表上下文时收集
-                if in_tags_list:
-                    result["tags"].append(
-                        line[2:].strip().strip('"').strip("'")
-                    )
-            else:
-                # 其他键出现则退出 tags 列表上下文
-                in_tags_list = False
-        return result
-
-    def _split_chunks(self, text: str, file_path: str) -> list[RagChunk]:
-        """将 Markdown 文本按 YAML front-matter 边界切分为文档块"""
-        chunks = []
-
-        # 预处理：将连续的两个 --- 之间的空白归一化
-        # 块之间分隔模式：...\n---\n\n---\ntitle:...
-        # 先按 \n---\n\n---\n 切分，得到完整的 YAML+内容块
-        raw_blocks = re.split(r"\n---\n(?=\n---\n)", text)
-
-        for block in raw_blocks:
-            block = block.strip()
-            if not block:
-                continue
-            if not block.startswith("---"):
-                continue
-
-            # 移除开头的 ---\n
-            header_end = block.find("---", 3)
-            if header_end == -1:
-                continue
-
-            header = block[3:header_end].strip()
-            body = block[header_end + 3:].strip()
-
-            meta = self._parse_yaml_header(header)
-            if not meta["title"] and not body:
-                continue
-
-            chunks.append(RagChunk(
-                title=meta["title"] or Path(file_path).stem,
-                category=meta["category"] or "",
-                tags=meta["tags"] or [],
-                source_url=meta["source_url"] or "",
-                section=meta["section"] or "",
-                content=body,
-                file_path=str(file_path),
-            ))
-
-        return chunks
-
-    def load(self, force: bool = False) -> list[RagChunk]:
-        """
-        加载 RAG 文档。如果文件未变更则使用缓存。
-
-        Args:
-            force: 是否强制重新加载
-
-        Returns:
-            文档块列表
-        """
-        if not self.data_dir.exists():
-            logger.warning(f"RAG 数据目录不存在: {self.data_dir}")
-            return []
-
-        current_mtime = self._get_latest_mtime()
-
-        if self._loaded and not force and current_mtime <= self._last_mtime:
-            return self._chunks
-
-        self._chunks = []
-        md_files = sorted(self.data_dir.rglob("*.md"))
-
-        for md_file in md_files:
-            # 跳过 INDEX.md
-            if md_file.name.upper() == "INDEX.md" or md_file.name.upper() == "INDEX.MD":
-                continue
-            try:
-                text = md_file.read_text(encoding="utf-8")
-                file_chunks = self._split_chunks(text, str(md_file))
-                self._chunks.extend(file_chunks)
-            except Exception as e:
-                logger.warning(f"解析 RAG 文件失败: {md_file} - {e}")
-
-        self._last_mtime = current_mtime
-        self._loaded = True
-        logger.info(f"RAG 知识库已加载: {len(self._chunks)} 个文档块，来自 {len(md_files)} 个文件")
-        return self._chunks
+from utils.oni_rag import OniRagLoader, RagChunk
 
 
 class OniRagSearchTool(BaseTool):
@@ -214,7 +50,7 @@ class OniRagSearchTool(BaseTool):
         "required": ["query"],
     }
 
-    # 共享加载器（类级别缓存）
+    # 共享加载器（类级别缓存，mtime 签名自动热加载）
     _loader: OniRagLoader = OniRagLoader()
 
     def _score_chunk(self, chunk: RagChunk, query: str) -> float:

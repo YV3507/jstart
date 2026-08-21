@@ -4,9 +4,8 @@ SkillExecutionTool — Agent 工具，用于执行用户自定义 Skills。
 Skill 是用户自定义的可执行代码片段，通过 SkillRegistry 发现和注册，
 在隔离的 Worker 进程中执行以实现安全隔离。
 
-依赖：
-  - SkillRegistry（全局单例）：管理 Skill 元数据和源码
-  - SkillProcessPool（全局单例，lazy start）：提供子进程执行能力
+本文件仅包含工具本体；Skill 注册表 / 子进程池等全局基础设施见
+core/services/skill_runner.py。
 
 使用方式（Agent 自动调用）：
   LLM 生成工具调用请求 → Agent 执行 execute_skill → 返回结果
@@ -15,43 +14,14 @@ Skill 是用户自定义的可执行代码片段，通过 SkillRegistry 发现�
 import json
 from typing import Any
 
-from base.config_view_base import get_config_view
-from core.config_view import SkillConfig
-from core.tools.base import BaseTool
-from skills.executor import SkillProcessPool
-from skills.registry import SkillRegistry
+from base.tool_base import BaseTool
+from core.services.skill_runner import (
+    ensure_registry_dir,
+    get_skill_config,
+    skill_process_pool,
+    skill_registry,
+)
 from utils.infra.logger import logger
-
-# ── 全局单例 ──────────────────────────────────────────────────────────
-
-skill_registry: SkillRegistry = SkillRegistry()
-"""SkillRegistry 全局单例。首次导入时自动执行一次初始发现。"""
-
-skill_process_pool: SkillProcessPool = SkillProcessPool()
-"""SkillProcessPool 全局单例（lazy start）。首次 async_execute 时自动派生 Worker。"""
-
-
-def _get_cfg() -> SkillConfig:
-    """Skills 沙箱配置视图（热重载感知，禁止在模块级调用）。"""
-    return get_config_view(SkillConfig)
-
-
-def _ensure_registry_dir() -> None:
-    """按配置应用 Skill 目录（SKILL_DIR 为需重启字段）。
-
-    仅在首次执行时重建一次注册表：配置目录与当前注册表目录不一致时
-    重建。非 SkillRegistry 实例（如测试注入的 Mock）直接跳过。
-    """
-    global skill_registry
-    if not isinstance(skill_registry, SkillRegistry):
-        return
-    cfg_dir = str(_get_cfg().skill_dir or "").strip()
-    if cfg_dir and str(skill_registry.skills_dir) != cfg_dir:
-        logger.info(
-            f"SkillExecutionTool: Skill 目录配置为 '{cfg_dir}'，"
-            f"重建注册表（原 '{skill_registry.skills_dir}'）"
-        )
-        skill_registry = SkillRegistry(skills_dir=cfg_dir)
 
 
 class SkillExecutionTool(BaseTool):
@@ -100,7 +70,7 @@ class SkillExecutionTool(BaseTool):
             执行结果文本或错误信息
         """
         # ── 0. 全局开关（SKILL_ENABLED，热重载生效）─────────────
-        cfg = _get_cfg()
+        cfg = get_skill_config()
         if not cfg.skill_enabled:
             logger.warning(
                 f"SkillExecutionTool: 拒绝执行技能 '{skill_name}' — "
@@ -132,9 +102,8 @@ class SkillExecutionTool(BaseTool):
             )
 
         # ── 2. 查询 SkillRegistry ──────────────────────────────
-        global skill_registry
-        # SKILL_DIR 为需重启字段：首次执行时按配置重建注册表
-        _ensure_registry_dir()
+        # SKILL_DIR 为需重启字段：首次执行时按配置重建注册表（skill_runner 内）
+        ensure_registry_dir()
         meta = skill_registry.get_skill(skill_name)
         if meta is None:
             # 尝试重新发现（应对首次调用时尚未扫描的场景）
@@ -190,7 +159,6 @@ class SkillExecutionTool(BaseTool):
         )
 
         # ── 6. 执行 ──────────────────────────────────────────────
-        global skill_process_pool
         # SKILL_MAX_WORKERS 为需重启字段：池未启动时应用配置，启动后需重启
         skill_process_pool.apply_config(max_workers=cfg.skill_max_workers)
         result = await skill_process_pool.async_execute(

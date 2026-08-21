@@ -103,7 +103,7 @@ python bot.py
 MM-DD HH:mm:ss [SUCCESS] jstart | 机器人 123****789 已连接
 ```
 
-在白名单群 **@机器人 发送"测试"**，机器人回复即核心功能正常；管理员可发送 `/测试` 验证。
+在白名单群 **@机器人 发送"测试"**，机器人回复即核心功能正常；管理员可发送 `#测试` 验证（命令前缀默认为 `#`，由 `COMMAND_START` 配置）。
 
 ---
 
@@ -141,7 +141,7 @@ python scripts/build_webui.py
 - 登录的 QQ 号须在 `ADMIN_IDS` 列表中；设置了 `WEBUI_PASSWORD` 则必须输入正确密码。
 
 ### 修改配置后未生效
-- 大部分字段在 WebUI 保存或 `/重载服务` 后即热重载；`HOST`、`PORT`、`LOG_LEVEL` 及 `CONFIG_PRESET` 需**重启进程**。
+- 大部分字段在 WebUI 保存或 `#重载服务` 后即热重载；`HOST`、`PORT`、`LOG_LEVEL` 及 `CONFIG_PRESET` 需**重启进程**。
 
 ---
 
@@ -162,11 +162,11 @@ systemd 守护、日志轮转与脱敏、`botctl` 快速操作、Nginx 反向代
 
 ---
 
-## 11. 微信适配器配置（可选）
+## 10. 微信适配器配置（可选）
 
 Jstart 内置 `adapters/wechat/` 适配器（基于 iLink SDK），可将微信消息接入与 QQ 相同的处理管线。
 
-### 11.1 架构
+### 10.1 架构
 
 ```
 微信用户 → iLink SDK → WeChatBotAdapter (BotProtocol) → base.events.MessageEvent → MessageContext 处理管线
@@ -174,7 +174,7 @@ Jstart 内置 `adapters/wechat/` 适配器（基于 iLink SDK），可将微信�
 
 微信适配器与 OneBot V11 适配器平级，共享 `base/` 中定义的协议抽象。
 
-### 11.2 启用
+### 10.2 启用
 
 在 `.env` 中设置：
 
@@ -186,11 +186,11 @@ WECHAT_ALLOW_USERS=user_abc123,user_def456
 
 **注意**：映射后的伪 QQ 号需加入 `ALLOWED_FRIEND_IDS` 才能被机器人响应。伪 QQ 号由 `wechat_fake_qq_base + MD5(wx_user_id)[:8] % 100000`（MD5 十六进制摘要前 8 位）计算得出，确定性映射。
 
-### 11.3 完整配置项
+### 10.3 完整配置项
 
 完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/wechat.py`](../config/fields/wechat.py) 中的常量及其注释。
 
-### 11.4 降级模式
+### 10.4 降级模式
 
 微信仅支持纯文本消息，发送链路（`adapters/wechat/bot.py` → `onebot_message_to_text()` + `degrade_reply()`）将非文本消息段降级为文字描述，并按 `WECHAT_DEGRADE_MODE` 分支：
 

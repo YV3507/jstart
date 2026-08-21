@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/core/test_content_compressor.py
 """
 测试 Pipeline 内容类型感知压缩。
@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.tools.content_compressor import (
+from utils.text.content_compressor import (
     CompressResult,
     PipelineCompressor,
     compress,

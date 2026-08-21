@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/core/test_skill_execution_tool.py
 """
 测试 core/tools/skill_execution.py 中的 SkillExecutionTool。
@@ -352,7 +352,7 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             skill_worker_timeout=60,
             skill_worker_memory_mb=64,
         )
-        with patch("core.tools.skill_execution._get_cfg", return_value=cfg):
+        with patch("core.tools.skill_execution.get_skill_config", return_value=cfg):
             result = await tool.execute(skill_name="any_skill")
         self.assertIn("禁用", result)
 
@@ -379,7 +379,7 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             skill_worker_timeout=10,
             skill_worker_memory_mb=64,
         )
-        with patch("core.tools.skill_execution._get_cfg", return_value=cfg):
+        with patch("core.tools.skill_execution.get_skill_config", return_value=cfg):
             await tool.execute(skill_name="cap_timeout")
         mock_pool.async_execute.assert_called_once()
         self.assertEqual(mock_pool.async_execute.call_args[1]["timeout"], 10)
@@ -408,7 +408,7 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             skill_worker_memory_mb=16,
         )
         with (
-            patch("core.tools.skill_execution._get_cfg", return_value=cfg),
+            patch("core.tools.skill_execution.get_skill_config", return_value=cfg),
             patch(
                 "skills.sandbox.apply_sandbox", return_value="safe"
             ) as m_sandbox,
@@ -439,7 +439,7 @@ class TestSkillExecutionToolExecute(unittest.IsolatedAsyncioTestCase):
             skill_worker_timeout=60,
             skill_worker_memory_mb=64,
         )
-        with patch("core.tools.skill_execution._get_cfg", return_value=cfg):
+        with patch("core.tools.skill_execution.get_skill_config", return_value=cfg):
             await tool.execute(skill_name="pool_cfg")
         mock_pool.apply_config.assert_called_once_with(max_workers=4)
 
@@ -461,7 +461,7 @@ class TestSkillExecutionToolSingleton(unittest.TestCase):
 
     def test_global_skill_process_pool_exists(self):
         """模块级 skill_process_pool 单例存在"""
-        from core.tools.skill_execution import skill_process_pool
+        from core.services.skill_runner import skill_process_pool
 
         self.assertIsNotNone(skill_process_pool)
 

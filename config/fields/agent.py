@@ -116,10 +116,17 @@ ENABLE_SEARCH_MEMORY = True
 """是否启用长期记忆检索工具。启用后 Agent 可检索用户的长期记忆信息。"""
 
 ENABLE_QUERY_ONI_WIKI = True
-"""是否启用《缺氧》Wiki 查询工具。启用后 Agent 可查询缺氧游戏 Wiki 攻略。"""
+"""是否启用《缺氧》Wiki 查询工具。启用后 Agent 可查询缺氧游戏 Wiki 攻略。
+
+数据源为 data/oni_rag 明文 Markdown 数据库（SSOT）；未命中时经 bwiki
+MediaWiki API 拉取并写回 Markdown（就地更新或追加到 17_wiki_auto.md），
+数据库随工具使用持续演进。"""
 
 ENABLE_ONI_RAG_SEARCH = True
-"""是否启用《缺氧》本地 RAG 知识库工具。启用后 Agent 可检索本地缺氧知识库。"""
+"""是否启用《缺氧》本地 RAG 知识库工具。启用后 Agent 可检索本地缺氧知识库。
+
+运行时解析 data/oni_rag/**/*.md 明文 Markdown（无二进制索引），
+文件修改后自动热加载。"""
 
 ENABLE_GET_SYSTEM_TIME = True
 """是否启用系统时间查询工具。启用后 Agent 可获取服务器当前时间。"""

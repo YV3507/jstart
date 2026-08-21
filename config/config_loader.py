@@ -19,14 +19,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 import config as default_config
 from config.field_registry import (
     DEFAULT_FIELD_NAMES,
-    FIELD_VISIBILITY,  # noqa: F401 — 重导出给 webui/api/config.py
+    FIELD_VISIBILITY,  # 亦被 webui/api/config.py 经本模块重导出
     HIDDEN_FIELDS,
     NUMERIC_LIST_FIELDS,
     READ_ONLY_FIELDS,
-    READ_WRITE_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
+    READ_WRITE_FIELDS,  # 亦被 webui/api/config.py 经本模块重导出
     RESTART_REQUIRED_FIELDS,
     WRITABLE_FIELDS,
-    WRITE_ONLY_FIELDS,  # noqa: F401 — 重导出给 webui/api/config.py
+    WRITE_ONLY_FIELDS,  # 亦被 webui/api/config.py 经本模块重导出
     sync_webui_editable_fields,
 )
 from utils.infra.logger import logger

@@ -1,4 +1,4 @@
-# core/application.py
+﻿# core/application.py
 """
 应用生命周期管理（Application）
 
@@ -262,9 +262,9 @@ class Application:
         # 0. 停止资源监控（幂等）
         await self._resource_monitor.stop()
 
-        # 1. Skill 进程池（全局单例，由 core/tools/skill_execution.py 维护）
+        # 1. Skill 进程池（全局单例，由 core/services/skill_runner.py 维护）
         try:
-            from core.tools.skill_execution import skill_process_pool
+            from core.services.skill_runner import skill_process_pool
             if skill_process_pool._workers:
                 await skill_process_pool.shutdown()
         except Exception as e:

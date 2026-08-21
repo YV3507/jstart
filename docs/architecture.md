@@ -1,4 +1,4 @@
-# 架构设计文档
+﻿# 架构设计文档
 
 > 本文档是 Jstart 整体架构、核心组件、数据流与关键设计决策的权威说明，面向二次开发与维护。
 > 阅读建议：新读者从 [一、概述](#一概述) 开始，按目录顺序阅读；已熟悉系统的开发者可直接跳到感兴趣的小节。
@@ -22,7 +22,7 @@
   - [2.10 熔断器](#210-熔断器)
 - [三、前端架构](#三前端架构)
 - [四、数据持久化](#四数据持久化)
-  - [4.1 长期记忆（门面模式 + 双后端）](#41-长期记忆门面模式-双后端)
+  - [4.1 长期记忆（门面模式 + 双后端）](#41-长期记忆门面模式--双后端)
   - [4.2 表情包 (SQLite)](#42-表情包-sqlite)
   - [4.3 配置持久化 (JSON)](#43-配置持久化-json)
 - [五、部署架构](#五部署架构)
@@ -125,7 +125,7 @@ graph LR
 | **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
 | **应用层** | `core/services/`, `pipeline/runner.py`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具（runner.py 编排 12 步管线，MessageContext 提供步骤方法） |
 | **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：21 个导出 ConfigView + 1 个未导出共享基类（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
-| **工具层** | `core/tools/`, `utils/prompts.py`, `utils/infra/decorators.py` | Agent 工具注册表 + PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
+| **工具层** | `core/tools/`（每文件一个 agent 可调用工具）、`base/tool_base.py`（框架：`BaseTool`/`ToolRegistry`）、`utils/prompts.py`、`utils/infra/decorators.py` | Agent 工具（工具框架在 base/，纯工具在 core/tools/）+ PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
 ### 2.2 服务定位器模式
@@ -305,7 +305,7 @@ sequenceDiagram
 2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`。此外，handler 早期返回路径（权限/限流）中通过 `ctx._cancel_enhance_task()` 显式取消引用/转发解析后台任务。
 3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位。
 
-管线步骤中的使用示例见源码 [`pipeline/message_context.py`](../pipeline/message_context.py#L282-L288) 中的 `track_resource()` 方法签名及调用处。
+管线步骤中的使用示例见源码 [`pipeline/message_context.py`](../pipeline/message_context.py#L280-L286) 中的 `track_resource()` 方法签名及调用处。
 
 设计保证：
 
@@ -370,33 +370,33 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     subgraph SRC["① 配置定义（SSOT）"]
-        A["config/fields/*.py<br/>UPPER_CASE 常量 · 12 文件 · ~290 项<br/>默认值 + FIELD_META 元数据（唯一真实来源）"]
+        A["config/fields/*.py<br/>默认值常量 + FIELD_META 元数据<br/>（唯一真实来源）"]
     end
 
     subgraph LOAD["② 加载与模型化"]
-        B["config/config_loader.py<br/>_SettingsMeta 元类<br/>按 field_registry.DEFAULT_FIELD_NAMES 显式收集<br/>（292 个字段名）→ 生成 Pydantic 字段<br/>default_factory 按常量名惰性读取 config（热重载读最新值）"]
+        B["config/config_loader.py<br/>_SettingsMeta 元类<br/>按 DEFAULT_FIELD_NAMES 显式收集<br/>→ 生成 Pydantic 字段<br/>default_factory 惰性读取（热重载）"]
     end
 
     subgraph VIEW["③ ConfigView 层"]
-        C["base/config_view_base.py<br/>ConfigViewBase.from_global()<br/>按 _FIELD_NAMES 提取字段"]
-        D["core/config_view.py<br/>21 个导出 ConfigView + 1 共享基类"]
+        C["base/config_view_base.py<br/>from_global()<br/>按 _FIELD_NAMES 提取字段"]
+        D["core/config_view.py<br/>导出 ConfigView 集合"]
     end
 
     subgraph USE["④ 业务消费层"]
-        E1["服务类 ×5（LLM/Memory/Agent/OCR/Audit）<br/>Configurable 混入 → _get_cfg()"]
+        E1["服务类<br/>Configurable 混入 → _get_cfg()"]
         E2["工具模块<br/>模块级 _get_cfg() 函数"]
     end
 
-    A -->|"field_registry 收集字段全集 → 元类生成字段"| B
+    A -->|"field_registry 收集字段名"| B
     B -->|"生成 Settings 模型"| C
-    C -->|"_FIELD_NAMES 自动映射<br/>（仅 config_view.py 内部引用）"| D
+    C -->|"_FIELD_NAMES 自动映射"| D
     D -->|"依赖注入"| E1
     D -->|"依赖注入"| E2
-    E1 -->|"每次调用读取最新值，热重载 100% 兼容"| F["配置生效"]
-    E2 -->|"每次调用读取最新值，热重载 100% 兼容"| F
+    E1 -->|"每次调用读最新值"| F["配置生效"]
+    E2 -->|"每次调用读最新值"| F
 ```
 
-这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量（常量名需符合 `UPPER_CASE` 约定，或属 OneBot 小写令牌名白名单），Pydantic 字段和 ConfigView 自动映射无需任何额外代码。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部 292 个字段。
+这种设计确保 **config 包（`config/fields/*.py`）是默认值的唯一真实来源（Single Source of Truth）**。新增配置只需在 `config/fields/` 添加一个常量（常量名需符合 `UPPER_CASE` 约定，或属 OneBot 小写令牌名白名单），Pydantic 字段和 ConfigView 自动映射无需任何额外代码。**注意**：每个模块的 ConfigView 只需声明自己需要的字段（接口隔离原则），而非全部字段。
 
 详见三个关键基类的源码实现：
 
@@ -428,7 +428,7 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 | `WeChatConfig` | `handlers/wechat_bridge.py` |
 | `OneBotConfig` | `adapters/onebot_v11/`（OneBot V11 适配器专属配置） |
 | `PluginConfig` | `core/plugins/`（插件系统配置） |
-| `SkillConfig` | `core/tools/skill_execution.py`（Skills 执行工具开关 + 沙箱执行参数） |
+| `SkillConfig` | `core/tools/skill_execution.py` + `core/services/skill_runner.py`（Skills 执行工具开关 + 沙箱执行参数） |
 | `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_file_memory.py`, `scripts/export_chromadb_memory.py` | `log_level`, `log_format`（支持 `text` / `json`） |
 
 关键设计原则：
@@ -439,7 +439,7 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 - 5 个核心服务类（LLM / Memory / Agent / OCR / Audit）通过 `Configurable` 混入类获得统一 `_get_cfg()` 并支持测试注入。
 - 新增 ConfigView 时仅需声明字段列表，无需编写任何映射代码。
 
-> **Pydantic 版本升级风险**：项目强制依赖 `pydantic>=2.12.0`（见 [`pyproject.toml`](../pyproject.toml#L12-L13)）。`_SettingsMeta` 元类（[`config/config_loader.py`](../config/config_loader.py#L113-L132)）使用了 Pydantic V2 独有的 `model_fields` 属性和 `default_factory` lambda 热重载捕获机制；`ConfigViewBase`（[`base/config_view_base.py#L75-L80`](../base/config_view_base.py#L75-L80)）通过 `__getattr__` 惰性代理到 `_values` 字典。升级 Pydantic 主版本时需重点审查以上三处对 V2 特有 API 的依赖。
+> **Pydantic 版本升级风险**：项目强制依赖 `pydantic>=2.12.0`（见 [`pyproject.toml`](../pyproject.toml#L12-L13)）。`_SettingsMeta` 元类（[`config/config_loader.py`](../config/config_loader.py#L195-L227)）使用了 Pydantic V2 独有的 `model_fields` 属性和 `default_factory` lambda 热重载捕获机制；`ConfigViewBase`（[`base/config_view_base.py#L81-L90`](../base/config_view_base.py#L81-L90)）通过 `__getattr__` 惰性代理到 `_values` 字典。升级 Pydantic 主版本时需重点审查以上三处对 V2 特有 API 的依赖。
 >
 > **依赖版本锁定概况**（详见 [`pyproject.toml`](../pyproject.toml#L1-L70)）：全部 23 个主依赖均仅声明 `>=` 下界约束，**无一设置上界**。唯一例外是 `onnxruntime<1.24`（`test`/`chromadb` 可选组）。关键依赖 openai、httpx、fastapi、nonebot2 均无上界。[`uv.lock`](../uv.lock) 存在提供实际锁定能力，但宽松约束意味着 `uv sync --upgrade` 可能一次拉入多个大版本变更。项目未配置 Dependabot 或 Renovate 自动化依赖更新。
 
@@ -496,7 +496,9 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 
 Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](../core/services/agent.py)。工具结果去重由 [`core/services/read_gate.py`](../core/services/read_gate.py) 的 `ReadGate` 处理（per-conversation SHA256 哈希去重，TTL 300s），避免重复工具结果浪费 token。
 
-所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`core/tools/base.py`](../core/tools/base.py)。`ToolRegistry` 类定义于 [`core/tools/base.py`](../core/tools/base.py#L114)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
+所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`base/tool_base.py`](../base/tool_base.py)。`ToolRegistry` 类定义于 [`base/tool_base.py`](../base/tool_base.py#L117)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
+
+**《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 与 `oni_rag_search` 两个工具以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无二进制索引 / JSON 缓存）。`query_oni_wiki` 的后台刷新拉取 bwiki API 后**写回 Markdown**（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)：已有条目就地更新、新条目追加到 `17_wiki_auto.md`），数据库随工具使用持续演进；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
 
 ### 2.6.1 插件系统（运行时钩子）
 
@@ -772,7 +774,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接 |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |
@@ -840,6 +842,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | [ADR-0015](archive/adr/0015-test-isolation-strategy.md) | 测试隔离策略 | Accepted |
 | [ADR-0016](archive/adr/0016-llm-architecture.md) | LLM 交互架构 | Accepted |
 | [ADR-0017](archive/adr/0017-webui-shared-shared-layer.md) | 双端共享代码层（webui-shared） | Accepted |
+| [ADR-0018](archive/adr/0018-config-field-meta-colocation.md) | 配置字段元数据内聚（FIELD_META co-location + 派生层正名） | Accepted |
 
 > **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 

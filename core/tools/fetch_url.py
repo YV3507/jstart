@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from core.tools.base import BaseTool
+from base.tool_base import BaseTool
 from utils.infra.logger import logger
 from utils.network.http_client import build_async_client
 from utils.network.ssrf import assert_public_url
@@ -120,12 +120,14 @@ def _is_unreachable_error(e: Exception) -> bool:
     """
     try:
         from curl_cffi.requests.exceptions import (
-            ConnectionError,
+            ConnectionError as CurlConnectionError,  # 别名避免遮蔽内置 ConnectionError
+        )
+        from curl_cffi.requests.exceptions import (
             DNSError,
             Timeout,
         )
 
-        if isinstance(e, (ConnectionError, DNSError, Timeout)):
+        if isinstance(e, (CurlConnectionError, DNSError, Timeout)):
             return True
     except ImportError:
         pass

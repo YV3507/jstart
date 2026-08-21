@@ -1,4 +1,4 @@
-# 生产部署与运维
+﻿# 生产部署与运维
 
 针对生产环境的加固与日常运维：systemd 守护、日志轮转与脱敏、快速操作脚本、Nginx 反向代理、可选 ChromaDB 后端、硬件建议与故障排查。
 
@@ -78,7 +78,7 @@ sudo cp /home/ecs-user/jstart/scripts/mask_log.py /usr/local/bin/jstart-mask-log
 
 ## 4. 数据目录结构
 
-使用默认文件记忆方案（JSONL + SQLite FTS5）时，`data/` 目录的结构详见[架构设计 - 长期记忆系统](architecture.md#41-长期记忆门面模式-双后端)。使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
+使用默认文件记忆方案（JSONL + SQLite FTS5）时，`data/` 目录的结构详见[架构设计 - 长期记忆系统](architecture.md#41-长期记忆门面模式--双后端)。使用 ChromaDB 后端时，持久化目录为 `data/long_term_memory/`，与文件方案互斥。
 
 ## 5. Nginx 反向代理（前端）
 
@@ -107,6 +107,8 @@ sudo nginx -t && sudo systemctl reload nginx
 1. 在 `.env` 中设置 `MEMORY_BACKEND=chromadb`，并配置 `DASHSCOPE_API_KEY`（用于生成嵌入向量）。
 2. 部署 ChromaDB 容器，模板见 `bot.py` 末尾注释的 `jstart-chromadb.service`（docker compose up -d）。
 3. 使用 `botctl chroma-start` 管理容器。
+
+> **查看 ChromaDB 日志**：`botctl chroma-logs` 读取 `logs/chromadb.log`，但默认 `jstart-chromadb.service` 使用 `docker compose up -d` 运行，不会向该文件输出——此时请用 `journalctl -u jstart-chromadb.service -f`（systemd 捕获）或 `docker compose logs -f`（在 compose 目录下）。
 
 ## 7. 硬件建议
 

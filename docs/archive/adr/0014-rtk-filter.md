@@ -1,4 +1,4 @@
-# ADR-0014: RTK 实时冗余裁剪（Real-Time Tokenization Filter）
+﻿# ADR-0014: RTK 实时冗余裁剪（Real-Time Tokenization Filter）
 
 - **Date**: 2026-06-22
 - **Last reviewed**: 2026-07-14
@@ -86,8 +86,8 @@ class CustomTool(BaseTool):
 
 ## Related
 
-- `core/tools/rtk_filter.py` — RTK 核心实现
-- `core/tools/base.py` — `BaseTool.output_filter()` 和 `enable_rtk`
+- `utils/text/rtk_filter.py` — RTK 核心实现
+- `base/tool_base.py` — `BaseTool.output_filter()` 和 `enable_rtk`
 - `core/services/agent.py` — Agent 执行管线的 RTK 调用点
 
 ## Updates

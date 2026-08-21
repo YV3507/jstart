@@ -39,7 +39,7 @@ python -m pytest tests/benchmarks/test_benchmarks.py -v
 | **消息聚集** | `MessageAggregator` 超时/最大片段/跨会话隔离（`tests/pipeline/test_message_aggregator.py` — 25 个测试） |
 | **AI 检索** | `AIRetrievalGateway` 检索计划/相关性评分/缺失检测/截断 JSON 修复/降级（`tests/memory/test_ai_retrieval.py` — 27 个测试） |
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
-| **Agent 工具** | 本地 RAG、URL 获取（含 MediaWiki API 直取）、工具注册表 |
+| **Agent 工具** | 本地 RAG、URL 获取（含 MediaWiki API 直取）、工具注册表、**知识库 Markdown 写入器**（front-matter 序列化 / 就地更新 / 追加 round-trip / 块分隔符注入拒绝 / 写前校验回退）与 `oni_wiki` 工具（本地命中 / API 写回 / 后台刷新 / 跳过窗口 / 故障错误码阻断写入；写测试全部走 `tests/.tmp/` 临时目录，内置真实数据只读校验） |
 | **记忆系统** | FTS5 全文检索、CJK 相关性评分、多路召回策略、实体提取、叙事摘要、事实缓冲、备份维护 |
 | **协议适配** | OneBot 核心方法、消息编解码、协议前置通路 |
 | **插件框架** | 插件基类、注册表（注册/发现/过滤）、钩子混入（异常隔离/超时/链式传递） |
@@ -104,13 +104,13 @@ def test_isolated_registry():
 
 | 指标 | 数值 |
 |------|------|
-| 测试文件数 | 98 个（另有 1 个 `tests/conftest.py`） |
+| 测试文件数 | 98 个（另有 `tests/conftest.py`、`tests/run_all_tests.py`、`tests/__init__.py` 三个非测试 .py 文件） |
 | 测试用例数（`def test_` + subtests） | ~1896 个（以全量 pytest 运行输出为准，`-n 4` 实测 1893 passed + 3 subtests） |
-| 覆盖子目录 | 26 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
-| pytest 配置 | [`pyproject.toml`](../pyproject.toml#L104-L108)（testpaths + filterwarnings，**无 `--cov` 配置**） |
+| 覆盖子目录 | 25 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
+| pytest 配置 | [`pyproject.toml`](../pyproject.toml#L121-L125)（testpaths + filterwarnings，**无 `--cov` 配置**） |
 | 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
 | CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 运行 `ruff check .` 与 `pytest --benchmark-skip`，不收集覆盖率） |
-| 测试子目录 `__init__.py` | **仅顶层存在**，26 个子目录均缺失 |
+| 测试子目录 `__init__.py` | **仅顶层存在**，25 个子目录均缺失 |
 
 > 测试隔离策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)；`ServiceRegistry.isolate()` 与 `GlobalState.reset()` 的具体用法见上方 [三、编写新测试](#三编写新测试)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
 

@@ -1,52 +1,88 @@
 # core/tools/oni_wiki.py
 """
-《缺氧》Wiki 查询工具。
-优先使用本地持久化缓存与 RAG 知识库，
-MediaWiki API 仅用于后台异步更新，大幅降低请求频率避免 IP 封禁。
+《缺氧》Wiki 查询工具（明文 Markdown 数据库版）。
 
-架构: 持久缓存 >> RAG 本地知识库 >> MediaWiki API(兜底)
-更新策略: 懒更新 + hash 比对 + 跳过窗口
+数据模型：data/oni_rag/**/*.md 明文 Markdown 是《缺氧》数据库的唯一事实来源
+（SSOT，运行时由 OniRagLoader 解析，无 JSON 缓存、无二进制索引）。
+
+  - **读取**：本地 Markdown 知识库（按标题精确/模糊匹配）→ MediaWiki API
+    （bwiki，兜底）。
+  - **更新**：后台异步刷新拉取 API 后**直接写回 Markdown**（经
+    utils/oni_rag_writer.py）：
+      · 条目已存在（按标题匹配）→ 就地更新正文，保留其余 front-matter；
+      · 条目不存在 → 追加到自动更新文件 data/oni_rag/17_wiki_auto.md。
+    数据库随工具使用持续演进（生产预期行为，不做长期保护）；
+    测试一律通过构造函数注入临时目录，绝不触碰真实数据。
+
+原 JSON 持久缓存（data/oni_wiki_cache.json）已移除：Markdown 即缓存。
+API 请求频率由内存级跳过窗口（hash 未变/已更新后 6 小时内不重拉）控制，
+避免触发 bwiki 封禁。
+
+写入防线（防止把知识库写坏）：
+  - 结果校验：API 故障 / 错误码 / 空内容 / 过短正文 → 阻断写入；
+  - 写入器写前校验（utils/oni_rag_writer.py 的 _validate_markdown）：
+    序列化缺陷会在落盘前被拦截，原文件保持不动。
 """
 
 import asyncio
-import contextlib
 import hashlib
-import json
+import re
 import time
+import urllib.parse
+import weakref
 from pathlib import Path
-from typing import Any
 
-from core.tools.base import BaseTool
-from core.tools.oni_rag import OniRagLoader, RagChunk
+from base.tool_base import BaseTool
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
+from utils.oni_rag import OniRagLoader, RagChunk
+from utils.oni_rag_writer import (
+    append_chunk,
+    convert_api_text_to_markdown,
+    update_chunk_body,
+)
 from utils.parser.bwiki_api_parser import parse_bwiki_page_by_api, search_bwiki_page
 from utils.state import bg_tasks
 
 # ── 常量 ─────────────────────────────────────────────────────────────
 
-# RAG 模糊匹配的最低分数阈值，高于此值认为匹配可靠
+# RAG 模糊匹配的最低分数阈值，高于此值认为标题匹配可靠
 _RAG_SCORE_THRESHOLD = 3.0
 
-# 持久化缓存文件路径（data/ 已在 .gitignore 中）
-_CACHE_FILE = "data/oni_wiki_cache.json"
+# Markdown 数据库根目录（测试通过构造函数覆盖）
+_DATA_DIR = "data/oni_rag"
 
-# hash 一致后跳过更新的时长（秒）
+# 自动更新文件：新条目（知识库中不存在）追加到这里；既有条目就地更新不落此处
+_AUTO_FILE = "data/oni_rag/17_wiki_auto.md"
+
+# API 内容存储长度上限（写入数据库的正文长度；响应展示与存储一致）
+_API_STORAGE_MAX_LENGTH = 6000
+
+# 内容确认未变 / 已更新后，跳过再次拉取 API 的时长（秒）
 _SKIP_UPDATE_SECONDS = 6 * 3600  # 6 小时
 
-# 缓存条目的最大寿命（超过此时间即使 hash 未变也强制更新一次）
-_CACHE_MAX_AGE_SECONDS = 24 * 3600  # 24 小时
+# 从 API 拉取结果中识别"故障/错误"的标记（防御上游返回格式变化）
+#   - "页面「X」不存在"：bwiki 缺页消息（正常不会以 【 开头，双保险）
+#   - "Wiki API 查询失败 / 解析页面时发生未知错误"：解析器异常文案
+_ERROR_MARKERS = (
+    "Wiki API 查询失败",
+    "解析页面时发生未知错误",
+    "获取页面时发生未知错误",
+)
+_NOT_FOUND_RE = re.compile(r"页面「.+?」不存在")
 
 
 # ── 工具类 ──────────────────────────────────────────────────────────
 
 class OniWikiTool(BaseTool):
-    """《缺氧》Wiki 查询工具（持久缓存版）"""
+    """《缺氧》Wiki 查询工具（Markdown 数据库版）"""
 
     name = "query_oni_wiki"
     description = (
         "查询《缺氧》游戏 Wiki 信息。输入物品、建筑或生物名称，返回该条目的详细攻略内容，包括用途、生产配方、属性等。"
         "当用户询问缺氧相关攻略、物品属性、合成配方时使用。"
+        "查询结果来自本地明文 Markdown 知识库（data/oni_rag），未命中时自动从"
+        "bwiki MediaWiki API 拉取并写回知识库，后续查询命中本地即可。"
     )
     parameters = {
         "type": "object",
@@ -56,136 +92,93 @@ class OniWikiTool(BaseTool):
         "required": ["keyword"],
     }
 
-    # ── 类级状态 ──────────────────────────────────────────────────
+    # 所有实例（弱引用集合）：热重载时统一失效 loader 缓存
+    _instances: "weakref.WeakSet[OniWikiTool]" = weakref.WeakSet()
 
-    # 共享 RAG 加载器
-    _rag_loader: OniRagLoader = OniRagLoader()
-
-    # 持久化缓存（内存镜像 + JSON 文件落地）
-    _cache: dict[str, Any] = {}
-    _cache_loaded: bool = False
-
-    # 正在后台更新的标题集合（防止并发重复更新）
-    _pending_updates: set = set()
-
-    # ── 持久化缓存 IO ────────────────────────────────────────────
-
-    @classmethod
-    def _cache_path(cls) -> Path:
-        return Path(_CACHE_FILE).resolve()
-
-    @classmethod
-    def _ensure_cache_loaded(cls) -> None:
-        """延迟加载缓存文件到内存"""
-        if cls._cache_loaded:
-            return
-        cache_path = cls._cache_path()
-        if cache_path.exists():
-            try:
-                data = json.loads(cache_path.read_text(encoding="utf-8"))
-                cls._cache = data.get("entries", {})
-                logger.info(
-                    f"[OniWikiTool] 持久缓存已加载: {len(cls._cache)} 条记录"
-                )
-            except (json.JSONDecodeError, OSError) as e:
-                logger.warning(f"[OniWikiTool] 缓存文件损坏，将重建: {e}")
-                cls._cache = {}
-        else:
-            cls._cache = {}
-        cls._cache_loaded = True
-
-    @classmethod
-    def _save_cache(cls) -> None:
-        """将内存缓存写入磁盘"""
-        try:
-            cache_path = cls._cache_path()
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"entries": cls._cache}
-            cache_path.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except OSError as e:
-            logger.error(f"[OniWikiTool] 缓存写入失败: {e}")
-
-    @classmethod
-    def _get_cache_entry(cls, title: str) -> dict[str, Any] | None:
-        """按标题获取缓存条目"""
-        cls._ensure_cache_loaded()
-        key = hashlib.md5(title.encode()).hexdigest()
-        return cls._cache.get(key)
-
-    @classmethod
-    def _set_cache_entry(
-        cls,
-        title: str,
-        content: str,
-        content_hash: str,
-        *,
-        skip_update: bool = False,
+    def __init__(
+        self,
+        data_dir: str | None = None,
+        auto_file: str | None = None,
     ) -> None:
-        """写入缓存条目并持久化"""
-        cls._ensure_cache_loaded()
-        key = hashlib.md5(title.encode()).hexdigest()
-        now = time.time()
-        entry: dict[str, Any] = {
-            "title": title,
-            "content": content,
-            "hash": content_hash,
-            "updated_at": now,
-            "last_verified_at": now,
-            "skip_update_until": (now + _SKIP_UPDATE_SECONDS) if skip_update else 0,
-        }
-        cls._cache[key] = entry
-        cls._save_cache()
+        super().__init__()
+        # 每个实例独立的 loader（测试注入临时目录；生产为真实数据目录）
+        self._rag_loader = OniRagLoader(data_dir or _DATA_DIR)
+        self._auto_file = Path(auto_file or _AUTO_FILE).resolve()
+        # 跳过窗口：title -> 在此时间之前不再拉取 API（内存级，重启即失效）
+        self._skip_until: dict[str, float] = {}
+        # 正在后台更新的标题集合（防止并发重复更新）
+        self._pending_updates: set[str] = set()
+        self._instances.add(self)
 
-    @classmethod
-    def _mark_verified(cls, title: str, content_hash: str) -> None:
-        """hash 一致时的轻量更新：仅打时间戳和跳过标记"""
-        cls._ensure_cache_loaded()
-        key = hashlib.md5(title.encode()).hexdigest()
-        entry = cls._cache.get(key)
-        if entry is None:
-            return
-        now = time.time()
-        entry["last_verified_at"] = now
-        entry["skip_update_until"] = now + _SKIP_UPDATE_SECONDS
-        entry["hash"] = content_hash  # 确保 hash 一致
-        cls._save_cache()
+    # ── 工具入口 ─────────────────────────────────────────────────
 
-    @classmethod
-    def _clear_cache(cls) -> None:
-        """清理缓存（内存 + 磁盘）"""
-        old_count = len(cls._cache)
-        cls._cache = {}
-        cls._cache_loaded = False
-        # 删除磁盘文件
-        cache_path = cls._cache_path()
-        if cache_path.exists():
-            with contextlib.suppress(OSError):
-                cache_path.unlink()
-        logger.debug(f"[OniWikiTool] 持久缓存已清除: {old_count} 条记录")
+    async def execute(self, keyword: str, **kwargs) -> str:  # type: ignore[override]
+        """查询《缺氧》Wiki 条目内容。
 
-    # ── RAG 匹配 ─────────────────────────────────────────────────
+        按 本地 Markdown 知识库 → MediaWiki API（含 opensearch 兜底）的顺序取数；
+        API 拉取结果直接写回 Markdown 数据库（就地更新 / 追加），
+        数据库随使用持续演进。
 
-    def _rag_match(self, keyword: str, top_k: int = 3) -> list[tuple[float, RagChunk]]:
-        """使用 RAG 知识库进行模糊匹配"""
+        Args:
+            keyword: 要查询的关键词（物品/建筑/生物名称等）
+
+        Returns:
+            条目详细内容；全部来源均未命中时返回提示信息
+        """
+        logger.info(f"[OniWikiTool] 开始查询，关键词: {keyword}")
+
+        # ---- Step 1: 本地知识库标题匹配 ----
         chunks = self._rag_loader.load()
-        if not chunks:
-            return []
+        best_title, best_chunk, best_score = self._best_match(chunks, keyword)
 
-        scored: list[tuple[float, RagChunk]] = []
+        if best_chunk and best_score >= _RAG_SCORE_THRESHOLD:
+            # 本地命中 → 返回完整正文，并后台刷新（保持数据库时效）。
+            # 同标题可能有多个文档块（页面按小节拆分，如"水"12 块），
+            # 全部返回以保证覆盖完整页面。
+            same_title = self._find_chunks_by_title(best_title)
+            if not same_title:
+                same_title = [best_chunk]
+            self._trigger_refresh(best_title)
+            logger.info(
+                f"[OniWikiTool] 本地知识库命中: '{best_title}' "
+                f"(score={best_score:.1f}, 块数={len(same_title)})"
+            )
+            return "\n\n".join(self._format_chunk_reply(c) for c in same_title)
+
+        # ---- Step 2: 本地未命中，API 兜底（同步拉取 + 写回知识库） ----
+        logger.info(
+            f"[OniWikiTool] 本地未命中，尝试 API 查询: '{keyword}'"
+        )
+        title, source_url, result = await self._fetch_page(keyword)
+        if result:
+            return self._persist_and_return(title, source_url, result)
+
+        # ---- Step 3: 全部失败，返回提示 ----
+        return (
+            f"未找到与「{keyword}」相关的 Wiki 信息。"
+            f"可尝试使用 oni_rag_search 工具搜索本地知识库。"
+        )
+
+    # ── 本地知识库读取 ───────────────────────────────────────────
+
+    def _best_match(
+        self, chunks: list[RagChunk], keyword: str
+    ) -> tuple[str, RagChunk | None, float]:
+        """在知识库中模糊匹配最佳条目（标题/标签/内容加权评分）。"""
+        best_title = keyword
+        best_chunk: RagChunk | None = None
+        best_score = 0.0
         for chunk in chunks:
             score = self._score_chunk(chunk, keyword)
-            if score > 0:
-                scored.append((score, chunk))
-
-        scored.sort(key=lambda x: -x[0])
-        return scored[:top_k]
+            if score > best_score:
+                best_score = score
+                best_chunk = chunk
+                best_title = chunk.title
+        return best_title, best_chunk, best_score
 
     @staticmethod
     def _score_chunk(chunk: RagChunk, query: str) -> float:
-        """计算文档块与查询的相关性分数（与 oni_rag 评分逻辑一致）"""
+        """计算文档块与查询的相关性分数（与 oni_rag 评分逻辑一致）。"""
         query_lower = query.lower()
         score = 0.0
 
@@ -216,217 +209,270 @@ class OniWikiTool(BaseTool):
 
         return score
 
-    def _format_rag_fallback(self, chunk: RagChunk, keyword: str) -> str:
-        """将 RAG 文档块格式化为兜底回复"""
-        lines = [f"【{chunk.title}】（来自本地知识库，内容时效性有限）"]
+    def _find_chunks_by_title(self, title: str) -> list[RagChunk]:
+        """按标题精确查找知识库文档块（同标题多块全部返回，就地更新时取首个）。"""
+        return [c for c in self._rag_loader.load() if c.title == title]
+
+    @staticmethod
+    def _format_chunk_reply(chunk: RagChunk) -> str:
+        """将知识库文档块格式化为回复（返回完整正文，标注来源）。"""
+        lines = [f"【{chunk.title}】（来自本地知识库）"]
         if chunk.section:
             lines[0] += f" - {chunk.section}"
         if chunk.source_url:
-            lines.append(f"来源: {chunk.source_url}（请注意该 URL 可能不可靠）")
-        content = chunk.content[:1500].strip()
+            lines.append(f"来源: {chunk.source_url}")
+        content = chunk.content.strip()
         if content:
             lines.append("")
             lines.append(content)
         return "\n".join(lines)
 
-    # ── 后台异步更新 ─────────────────────────────────────────────
+    # ── API 拉取 ─────────────────────────────────────────────────
 
-    async def _async_update_cache(self, title: str) -> None:
-        """
-        后台异步更新指定标题的缓存。
-        通过 hash 对比决定是否真正更新内容。
-
-        流程：
-          1. 调 API 获取最新内容
-          2. 计算内容 hash
-          3. 如果与缓存 hash 一致 → _mark_verified（设 skip_update_until）
-          4. 如果不一致 → 更新缓存内容 + hash
-        """
-        # 防并发：同一条目正在更新则跳过
-        if title in self._pending_updates:
-            logger.debug(f"[OniWikiTool] 跳过并发更新: {title}")
-            return
-
-        self._pending_updates.add(title)
-        try:
-            # 尝试精确查询
-            result = await parse_bwiki_page_by_api(title)
-            if not result.startswith("【"):
-                # 精确查询失败，尝试 opensearch
-                search_results = await search_bwiki_page(title)
-                if search_results:
-                    search_title, _ = search_results[0]
-                    result = await parse_bwiki_page_by_api(search_title)
-                    if result.startswith("【"):
-                        title = search_title
-                    else:
-                        logger.warning(
-                            f"[OniWikiTool] 后台更新失败，API 不可用: {title}"
-                        )
-                        return
-                else:
-                    logger.warning(
-                        f"[OniWikiTool] 后台更新失败，条目不存在: {title}"
-                    )
-                    return
-
-            # 计算 hash 并与缓存比对
-            new_hash = hashlib.sha256(result.encode()).hexdigest()
-            cached = self._get_cache_entry(title)
-
-            if cached and cached.get("hash") == new_hash:
-                # 内容未变 → 仅打标记
-                self._mark_verified(title, new_hash)
-                logger.info(
-                    f"[OniWikiTool] 后台更新: '{title}' 内容无变化，"
-                    f"跳过 {_SKIP_UPDATE_SECONDS // 3600}h"
-                )
-            else:
-                # 内容有变或首次写入
-                self._set_cache_entry(title, result, new_hash, skip_update=True)
-                logger.info(
-                    f"[OniWikiTool] 后台更新: '{title}' 缓存已更新"
-                    f"（{'首次' if not cached else '内容变更'}）"
-                )
-
-        except Exception as e:
-            logger.error(
-                f"[OniWikiTool] 后台更新异常 '{title}': {e}", exc_info=True
-            )
-        finally:
-            self._pending_updates.discard(title)
-
-    def _trigger_async_update(self, title: str) -> None:
-        """
-        触发后台异步更新。
-        如果该条目被标记跳过更新，则不触发。
-        """
-        cached = self._get_cache_entry(title)
-        if cached:
-            skip_until = cached.get("skip_update_until", 0)
-            now = time.time()
-            if skip_until > now:
-                logger.debug(
-                    f"[OniWikiTool] 跳过后台更新: '{title}' "
-                    f"仍在跳过窗口内（剩余 {int(skip_until - now)}s）"
-                )
-                return
-
-        def _consume_bg_error(exc: BaseException) -> None:
-            logger.warning(f"[OniWikiTool] 后台更新异常: {exc}")
-
-        _bg_task = asyncio.create_task(self._async_update_cache(title))
-        # 持有强引用防 GC 回收；done 时自动清理
-        bg_tasks.track(_bg_task, on_error=_consume_bg_error)
-
-    # ── 主入口 ───────────────────────────────────────────────────
-
-    async def execute(self, keyword: str, **kwargs) -> str:  # type: ignore[override]
-        """查询《缺氧》Wiki 条目内容。
-
-        按 持久缓存 → RAG 本地知识库 → MediaWiki API（含 opensearch 兜底）
-        的顺序取数，并在后台异步刷新缓存。
-
-        Args:
-            keyword: 要查询的关键词（物品/建筑/生物名称等）
+    async def _fetch_page(
+        self, keyword: str
+    ) -> tuple[str, str, str]:
+        """从 bwiki 拉取页面内容：精确查询 → opensearch 兜底。
 
         Returns:
-            条目详细内容；全部来源均未命中时返回提示信息
+            (标题, 来源URL, 内容)；失败时内容为空串。
         """
-        logger.info(f"[OniWikiTool] 开始查询，关键词: {keyword}")
-
-        # ---- Step 1: RAG 模糊匹配，找到最佳条目名称 ----
-        rag_matches = self._rag_match(keyword)
-        best_title = keyword
-        best_chunk: RagChunk | None = None
-        best_score = 0.0
-
-        if rag_matches:
-            best_score, best_chunk = rag_matches[0]
-            if best_score >= _RAG_SCORE_THRESHOLD:
-                best_title = best_chunk.title
-                logger.info(
-                    f"[OniWikiTool] RAG 模糊匹配: '{keyword}' → '{best_title}' "
-                    f"(score={best_score:.1f})"
-                )
-            else:
-                logger.info(
-                    f"[OniWikiTool] RAG 匹配分数不足 (score={best_score:.1f})，"
-                    f"使用原词: '{keyword}'"
-                )
-
-        # ---- Step 2: 查持久缓存 ----
-        cached = self._get_cache_entry(best_title)
-        if cached:
-            skip_until = cached.get("skip_update_until", 0)
-            now = time.time()
-
-            if skip_until > now:
-                # 新鲜缓存 → 直接返回，不触发任何更新
-                logger.info(
-                    f"[OniWikiTool] 使用新鲜缓存: '{best_title}'"
-                )
-                return cached["content"]
-            # 有缓存但过期 → 返回缓存，触发后台更新
-            logger.info(
-                f"[OniWikiTool] 使用缓存（触发后台更新）: '{best_title}'"
-            )
-            self._trigger_async_update(best_title)
-            return cached["content"]
-
-        # ---- Step 3: 缓存未命中，降级到 RAG ----
-        if best_chunk and best_score >= _RAG_SCORE_THRESHOLD:
-            rag_content = self._format_rag_fallback(best_chunk, keyword)
-            # 将 RAG 内容暂存到缓存（hash 为空标记，后续 API 更新后会覆盖）
-            placeholder_hash = hashlib.sha256(rag_content.encode()).hexdigest()
-            self._set_cache_entry(best_title, rag_content, placeholder_hash)
-            # 触发后台 API 更新
-            self._trigger_async_update(best_title)
-            logger.info(
-                f"[OniWikiTool] 缓存未命中，返回 RAG 内容并触发后台更新: "
-                f"'{best_title}'"
-            )
-            return rag_content
-
-        # ---- Step 4: RAG 也无匹配，API 兜底（同步调用） ----
-        logger.info(
-            f"[OniWikiTool] 缓存和 RAG 均未命中，尝试 API 查询: '{best_title}'"
+        result = await parse_bwiki_page_by_api(
+            keyword, max_length=_API_STORAGE_MAX_LENGTH
         )
-        bwiki_result = await parse_bwiki_page_by_api(best_title)
+        if result.startswith("【"):
+            return self._extract_title(result, keyword), "", result
 
-        if bwiki_result.startswith("【"):
-            # API 成功 → 写入缓存并返回
-            content_hash = hashlib.sha256(bwiki_result.encode()).hexdigest()
-            self._set_cache_entry(best_title, bwiki_result, content_hash, skip_update=True)
-            logger.info(
-                f"[OniWikiTool] API 查询成功，内容长度 {len(bwiki_result)} 字符"
-            )
-            return bwiki_result
-
-        # ---- Step 5: 精确 API 失败，opensearch 再试 ----
         logger.warning(
-            f"[OniWikiTool] API 精确查询失败 ({bwiki_result[:80]}), "
+            f"[OniWikiTool] API 精确查询失败 ({result[:60]}), "
             f"尝试 opensearch 搜索"
         )
         search_results = await search_bwiki_page(keyword)
         if search_results:
-            search_title, _ = search_results[0]
-            logger.info(f"[OniWikiTool] opensearch 找到: '{search_title}'")
-            bwiki_result = await parse_bwiki_page_by_api(search_title)
-            if bwiki_result.startswith("【"):
-                content_hash = hashlib.sha256(bwiki_result.encode()).hexdigest()
-                self._set_cache_entry(search_title, bwiki_result, content_hash, skip_update=True)
-                logger.info(
-                    f"[OniWikiTool] opensearch 查询成功，内容长度 "
-                    f"{len(bwiki_result)} 字符"
-                )
-                return bwiki_result
+            search_title, url = search_results[0]
+            result = await parse_bwiki_page_by_api(
+                search_title, max_length=_API_STORAGE_MAX_LENGTH
+            )
+            if result.startswith("【"):
+                return self._extract_title(result, search_title), url, result
+        return keyword, "", ""
 
-        # ---- Step 6: 全部失败，返回提示 ----
-        return (
-            f"未找到与「{keyword}」相关的 Wiki 信息。"
-            f"可尝试使用 oni_rag_search 工具查询本地知识库。"
-        )
+    @staticmethod
+    def _extract_title(api_text: str, fallback: str) -> str:
+        """从 API 输出首行 【标题】 提取规范化标题。"""
+        m = re.match(r"^【(.+?)】", api_text)
+        return m.group(1).strip() if m else fallback
+
+    @staticmethod
+    def _build_source_url(title: str, url: str = "") -> str:
+        """条目来源 URL：有现成 URL（opensearch 返回）用之，否则按 bwiki 规则构造。"""
+        return url or f"https://wiki.biligame.com/oni/{urllib.parse.quote(title)}"
+
+    @staticmethod
+    def _is_valid_page_body(title: str, body: str) -> bool:
+        """校验转换后的页面内容是否**安全可写入知识库**。
+
+        返回 False 时调用方必须阻断落盘（wiki 故障 / 错误码内容的防线）：
+          - 标题为空或正文为空 / 过短（<10 字符）
+          - 正文仅剩标题行而无实质内容
+          - 命中错误标记（"查询失败 / 未知错误 / 页面…不存在" 等）
+        """
+        if not title or not body:
+            return False
+        stripped = body.strip()
+        if len(stripped) < 10:
+            return False
+        if stripped == f"## {title}":
+            return False
+        if any(marker in stripped for marker in _ERROR_MARKERS):
+            return False
+        return not _NOT_FOUND_RE.search(stripped)
+
+    # ── 写回 Markdown 数据库 ─────────────────────────────────────
+
+    def _persist_and_return(
+        self, title: str, source_url: str, api_text: str
+    ) -> str:
+        """将 API 结果转换为 Markdown 并写回知识库，返回可读内容。
+
+        就地更新（已有条目）或追加（新条目，写入 17_wiki_auto.md），
+        然后设跳过窗口避免近期重复拉取。
+
+        写入防线：
+          - API 结果校验不通过（故障/错误码/空内容）→ 阻断写入，返回提示；
+          - 写入器写前校验失败或磁盘异常 → 不落盘、原文件不变，
+            返回提示而非把知识库写坏。
+        """
+        meta, body = convert_api_text_to_markdown(api_text, default_title=title)
+        meta.setdefault("title", title)
+        final_title = meta["title"]
+
+        # 防线 1：结果校验（故障/错误码/空内容 → 阻断写入）
+        if not self._is_valid_page_body(final_title, body):
+            logger.warning(
+                f"[OniWikiTool] API 结果校验未通过，阻断写入: '{final_title}'"
+            )
+            return f"未能获取「{title}」的有效 Wiki 内容（上游返回异常），已停止写入知识库。"
+
+        meta["source"] = self._build_source_url(final_title, source_url)
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        extra = {"updated_at": now_str}
+
+        try:
+            existing_chunks = self._find_chunks_by_title(final_title)
+            if existing_chunks:
+                existing = existing_chunks[0]
+                # 已有条目：就地更新，保留全部既有 front-matter 字段
+                updated = update_chunk_body(
+                    existing.file_path, existing.title, body, extra_meta=extra
+                )
+                if updated:
+                    logger.info(
+                        f"[OniWikiTool] 知识库就地更新: '{final_title}' "
+                        f"({existing.file_path})"
+                    )
+                else:
+                    # 校验未通过 / 标题块消失 → 退化为追加
+                    logger.warning(
+                        f"[OniWikiTool] 就地更新未命中 '{final_title}'，改为追加"
+                    )
+                    append_chunk(self._auto_file, {**meta, **extra}, body)
+            else:
+                append_chunk(self._auto_file, {**meta, **extra}, body)
+                logger.info(
+                    f"[OniWikiTool] 新条目已写入知识库: '{final_title}' "
+                    f"→ {self._auto_file}"
+                )
+        except ValueError as e:
+            # 防线 2：写入器校验失败（序列化缺陷）→ 未落盘，原文件不变
+            logger.error(f"[OniWikiTool] 知识库写入被拦截（原文件未改动）: {e}")
+            return f"「{title}」内容获取成功，但知识库写入校验未通过，本次未落盘。"
+        except OSError as e:
+            logger.error(f"[OniWikiTool] 知识库写入失败（磁盘/IO）: {e}")
+            return f"「{title}」内容获取成功，但知识库写入失败: {e}"
+
+        # 已落盘 → 显式失效自身 loader（不依赖 mtime/size 签名时序，
+        # 保证本实例下一次查询立即读到最新内容）
+        self._rag_loader.invalidate()
+        self._skip_until[final_title] = time.time() + _SKIP_UPDATE_SECONDS
+        return body
+
+    # ── 后台异步刷新（数据库时效维护） ───────────────────────────
+
+    def _trigger_refresh(self, title: str) -> None:
+        """触发后台刷新：跳过窗口内不重复拉取 API。"""
+        if time.time() < self._skip_until.get(title, 0):
+            logger.debug(
+                f"[OniWikiTool] 跳过后台刷新: '{title}' 仍在跳过窗口内"
+            )
+            return
+
+        def _consume_bg_error(exc: BaseException) -> None:
+            logger.warning(f"[OniWikiTool] 后台刷新异常: {exc}")
+
+        _bg_task = asyncio.create_task(self._async_refresh(title))
+        # 持有强引用防 GC 回收；done 时自动清理
+        bg_tasks.track(_bg_task, on_error=_consume_bg_error)
+
+    async def _async_refresh(self, title: str) -> None:
+        """
+        后台刷新指定标题：拉取 API → 与知识库正文 hash 比对 → 写回 Markdown。
+
+        流程：
+          1. 调 API 获取最新内容（含 opensearch 兜底）
+          2. 转换为 Markdown 正文
+          3. 与知识库既有正文比对：
+             · 内容未变 → 仅设跳过窗口，不重写文件（避免无谓 mtime 抖动）
+             · 内容有变 → 就地更新（新条目则追加到自动更新文件）
+        """
+        if title in self._pending_updates:
+            logger.debug(f"[OniWikiTool] 跳过并发刷新: {title}")
+            return
+
+        self._pending_updates.add(title)
+        try:
+            fetch_title, source_url, result = await self._fetch_page(title)
+            if not result:
+                logger.warning(f"[OniWikiTool] 后台刷新失败，API 不可用: {title}")
+                return
+
+            meta, body = convert_api_text_to_markdown(result, default_title=fetch_title)
+            final_title = meta["title"]
+            now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+
+            # 防线：故障/错误码/空内容 → 阻断写入（不落盘）
+            if not self._is_valid_page_body(final_title, body):
+                logger.warning(
+                    f"[OniWikiTool] 后台刷新结果校验未通过，阻断写入: '{final_title}'"
+                )
+                return
+
+            existing_chunks = self._find_chunks_by_title(final_title)
+            written = False
+            if existing_chunks:
+                if self._body_hash(existing_chunks[0].content) == self._body_hash(body):
+                    logger.info(
+                        f"[OniWikiTool] 后台刷新: '{final_title}' 内容无变化，"
+                        f"跳过 {_SKIP_UPDATE_SECONDS // 3600}h"
+                    )
+                else:
+                    # 同标题多块时仅就地更新首个块（代表页面主体），
+                    # 其余小节块保持不动，避免重复内容
+                    updated = update_chunk_body(
+                        existing_chunks[0].file_path, existing_chunks[0].title, body,
+                        extra_meta={"updated_at": now_str},
+                    )
+                    logger.info(
+                        f"[OniWikiTool] 后台刷新: '{final_title}' "
+                        f"知识库已更新（{'就地' if updated else '追加'}）"
+                    )
+                    if not updated:
+                        append_chunk(
+                            self._auto_file,
+                            {"title": final_title, "updated_at": now_str},
+                            body,
+                        )
+                    written = True
+            else:
+                append_chunk(
+                    self._auto_file,
+                    {
+                        "title": final_title,
+                        "source": self._build_source_url(final_title, source_url),
+                        "updated_at": now_str,
+                    },
+                    body,
+                )
+                logger.info(
+                    f"[OniWikiTool] 后台刷新: '{final_title}' 新条目已写入知识库"
+                )
+                written = True
+
+            if written:
+                # 已落盘 → 显式失效自身 loader（不依赖 mtime/size 签名时序）
+                self._rag_loader.invalidate()
+            self._skip_until[final_title] = time.time() + _SKIP_UPDATE_SECONDS
+        except Exception as e:
+            logger.error(
+                f"[OniWikiTool] 后台刷新异常 '{title}': {e}", exc_info=True
+            )
+        finally:
+            self._pending_updates.discard(title)
+
+    @staticmethod
+    def _body_hash(body: str) -> str:
+        """计算正文哈希，用于内容变更检测。"""
+        return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
+
+    # ── 热重载清理 ───────────────────────────────────────────────
+
+    @classmethod
+    def _clear_cache(cls) -> None:
+        """清空所有实例的 loader 缓存与跳过窗口（热重载时调用）。"""
+        for inst in list(cls._instances):
+            inst._rag_loader.invalidate()
+            inst._skip_until.clear()
+        logger.debug(f"[OniWikiTool] 已失效 {len(cls._instances)} 个实例的知识库缓存")
 
 
 # 在模块加载时注册缓存清理函数

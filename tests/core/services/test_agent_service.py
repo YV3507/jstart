@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/core/test_agent_service.py
 """
 测试 Agent 服务核心功能（core/services/agent.py）。
@@ -42,11 +42,11 @@ _MOCK_AGENT_CFG = AgentServiceConfig(
 class TestToolRegistry(unittest.TestCase):
 
     def setUp(self):
-        from core.tools.base import ToolRegistry
+        from base.tool_base import ToolRegistry
         self.registry = ToolRegistry()
 
     def test_register_and_get_tool(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class SimpleTool(BaseTool):
             name = "test_tool"
@@ -63,13 +63,13 @@ class TestToolRegistry(unittest.TestCase):
         self.assertIs(registry.get("test_tool"), tool)
 
     def test_get_nonexistent_tool_returns_none(self):
-        from core.tools.base import ToolRegistry
+        from base.tool_base import ToolRegistry
         registry = ToolRegistry()
         result = registry.get("nonexistent")
         self.assertIsNone(result)
 
     def test_list_tools(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class ToolA(BaseTool):
             name = "tool_a"
@@ -96,7 +96,7 @@ class TestToolRegistry(unittest.TestCase):
         self.assertEqual(len(tools), 2)
 
     def test_to_openai_functions_format(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class SearchTool(BaseTool):
             name = "search"
@@ -119,7 +119,7 @@ class TestToolRegistry(unittest.TestCase):
 class TestBaseTool(unittest.TestCase):
 
     def test_to_openai_function_format(self):
-        from core.tools.base import BaseTool
+        from base.tool_base import BaseTool
 
         class QueryTool(BaseTool):
             name = "query"

@@ -19,11 +19,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from core.tools.oni_rag import (
-    OniRagLoader,
-    OniRagSearchTool,
-    RagChunk,
-)
+from core.tools.oni_rag_search import OniRagSearchTool
+from tests.tmp_utils import workspace_tmpdir
+from utils.oni_rag import OniRagLoader, RagChunk
 
 # ── 测试用样本数据 ─────────────────────────────────────────────
 
@@ -180,8 +178,7 @@ tags: ["tag1", "tag2"]
     # ── load ─────────────────────────────────────────────────
 
     def test_load_from_temp_directory(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with workspace_tmpdir() as tmpdir:
             # 创建两个 .md 文件
             file1 = Path(tmpdir) / "buildings.md"
             file1.write_text(SAMPLE_MD, encoding="utf-8")
@@ -199,8 +196,7 @@ tags: ["tag1", "tag2"]
             self.assertIn("水草", titles)
 
     def test_load_caching(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with workspace_tmpdir() as tmpdir:
             file1 = Path(tmpdir) / "test.md"
             file1.write_text(SAMPLE_SINGLE, encoding="utf-8")
 
@@ -222,8 +218,7 @@ tags: ["tag1", "tag2"]
         self.assertEqual(chunks, [])
 
     def test_load_skips_index_md(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with workspace_tmpdir() as tmpdir:
             Path(tmpdir, "INDEX.md").write_text("---\ntitle: Index\n---\nContent", encoding="utf-8")
             Path(tmpdir, "normal.md").write_text(SAMPLE_SINGLE, encoding="utf-8")
             loader = OniRagLoader(data_dir=tmpdir)
@@ -231,6 +226,104 @@ tags: ["tag1", "tag2"]
             titles = {c.title for c in chunks}
             self.assertNotIn("Index", titles)
             self.assertIn("水草", titles)
+
+    def test_load_keeps_subdir_index_md(self):
+        # 回归：仅跳过根目录 INDEX.md；子目录 index.md 是内容文件，必须加载
+        with workspace_tmpdir() as tmpdir:
+            sub = Path(tmpdir, "02_resources")
+            sub.mkdir()
+            Path(tmpdir, "INDEX.md").write_text("---\ntitle: RootIndex\n---\n", encoding="utf-8")
+            Path(sub, "index.md").write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            chunks = loader.load(force=True)
+            titles = {c.title for c in chunks}
+            self.assertNotIn("RootIndex", titles)
+            self.assertIn("水草", titles)
+
+    # ── 缓存失效（逐文件签名） ───────────────────────────────
+
+    def test_invalidation_new_file_picked_up(self):
+        with workspace_tmpdir() as tmpdir:
+            Path(tmpdir, "a.md").write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            self.assertEqual(len(loader.load(force=True)), 1)
+
+            # 新增文件 → 自动重载（逐文件签名检测到新文件）
+            Path(tmpdir, "b.md").write_text(SAMPLE_WITH_SECTION, encoding="utf-8")
+            chunks = loader.load(force=False)
+            self.assertEqual(len(chunks), 2)
+
+    def test_invalidation_modified_file_picked_up(self):
+        with workspace_tmpdir() as tmpdir:
+            p = Path(tmpdir, "a.md")
+            p.write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            chunks1 = loader.load(force=True)
+            self.assertEqual(len(chunks1), 1)
+
+            p.write_text(SAMPLE_MD, encoding="utf-8")
+            # 显式推进 mtime，避免同粒度时钟刻度内两次写入签名不变（Windows 偶发）
+            import os
+            t = p.stat().st_mtime + 1.0
+            os.utime(p, (t, t))
+            chunks2 = loader.load(force=False)
+            self.assertEqual(len(chunks2), 3)
+            self.assertIsNot(chunks2, chunks1)
+
+    def test_invalidation_deleted_file_picked_up(self):
+        with workspace_tmpdir() as tmpdir:
+            p = Path(tmpdir, "a.md")
+            p.write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            self.assertEqual(len(loader.load(force=True)), 1)
+
+            p.unlink()
+            self.assertEqual(loader.load(force=False), [])
+
+    def test_invalidation_no_change_uses_cache(self):
+        with workspace_tmpdir() as tmpdir:
+            Path(tmpdir, "a.md").write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            chunks1 = loader.load(force=True)
+            chunks2 = loader.load(force=False)
+            self.assertIs(chunks2, chunks1)
+
+    def test_invalidate_force_reload(self):
+        with workspace_tmpdir() as tmpdir:
+            p = Path(tmpdir, "a.md")
+            p.write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            loader.load(force=True)
+            p.write_text(SAMPLE_MD, encoding="utf-8")
+            # 显式 invalidate 后即使签名未变也强制重载
+            loader.invalidate()
+            chunks = loader.load(force=False)
+            self.assertEqual(len(chunks), 3)
+
+    def test_invalidation_same_mtime_append_detected(self):
+        """回归：同一 mtime 刻度内连续追加（ext4 1s 粒度下真实发生）。
+
+        两次写入后把 mtime 强行回拨为同一值——仅靠 mtime 无法区分，
+        必须依赖 (mtime_ns, size) 签名中的 size 变化触发重载。
+        """
+        import os
+        with workspace_tmpdir() as tmpdir:
+            p = Path(tmpdir, "auto.md")
+            p.write_text(SAMPLE_SINGLE, encoding="utf-8")
+            loader = OniRagLoader(data_dir=tmpdir)
+            self.assertEqual(len(loader.load(force=True)), 1)
+
+            # 追加第二个块，并将 mtime 回拨为与首次写入完全相同
+            text = p.read_text(encoding="utf-8")
+            p.write_text(text + "\n\n---\n\n" + SAMPLE_WITH_SECTION, encoding="utf-8")
+            st = p.stat()
+            os.utime(p, ns=(st.st_mtime_ns, st.st_mtime_ns))  # mtime_ns 回拨为首次写入时刻
+
+            chunks = loader.load(force=False)
+            # size 变化 → 签名不同 → 必须重载看到两个块
+            self.assertEqual(len(chunks), 2)
+            titles = {c.title for c in chunks}
+            self.assertEqual(titles, {"水草", "复制人"})
 
 
 class TestOniRagSearchToolScore(unittest.TestCase):

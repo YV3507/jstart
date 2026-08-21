@@ -1,11 +1,11 @@
-"""
+﻿"""
 Agent 循环内 Effort 调整工具。
 
 AI 在 Agent 循环中可调用此工具自主调整下一轮的资源预算（effort 级别）。
 此工具不实际执行任何操作，实际逻辑由 agent_service._run_loop() 拦截处理。
 """
 
-from core.tools.base import BaseTool
+from base.tool_base import BaseTool
 
 
 class AdjustEffortTool(BaseTool):

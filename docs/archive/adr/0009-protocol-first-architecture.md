@@ -1,4 +1,4 @@
-# ADR-0009: 协议前置模式（Protocol-First Architecture）
+﻿# ADR-0009: 协议前置模式（Protocol-First Architecture）
 
 - **Date**: 2026-06-22
 - **Last reviewed**: 2026-07-14
@@ -113,7 +113,7 @@ adapters/{protocol}/
 
 ## Related
 
-- [微信适配器文档](../dev-guide.md#-协议前置模式与微信桥接)
+- [微信适配器文档](../../dev-guide.md#五添加新协议适配器)
 - `base/bot_protocol.py` — BotProtocol 协议接口
 - `base/events.py` — 协议无关事件定义
 - `base/message.py` — 消息抽象层

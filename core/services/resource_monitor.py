@@ -20,8 +20,12 @@ Top IO 进程依赖进程级 /proc/<pid>/io，仅属主与 root 可读，其他�
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 try:
     import psutil
@@ -114,10 +118,8 @@ class ResourceMonitor:
         if self._task is None:
             return
         self._task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await self._task
-        except asyncio.CancelledError:
-            pass
         self._task = None
         logger.info("资源监控已停止")
 

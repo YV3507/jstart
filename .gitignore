@@ -38,6 +38,9 @@ project_structure.txt
 .benchmarks/
 .ruff_cache/
 
+# 测试临时目录（工作区内创建，见 tests/tmp_utils.py）
+tests/.tmp/
+
 # IDE 配置
 .idea/
 

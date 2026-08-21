@@ -6,7 +6,7 @@
 """
 
 PRESET = {
-    "description": "完整功能 — 开启全部高级特性（Agent 全量、深度 RAG+重排序、渐进式安全扫描等）。适合 4C8G+ 高性能服务器",
+    "description": "完整功能 — 开启全部高级特性（Agent 全量、深度 RAG+重排序、渐进式安全扫描等）。适合 2C2G+ 服务器（生产验证配置）",
     "scenario": "高端服务器 / 追求最佳体验 / 功能演示",
     "suggested_overrides": {
         "FORWARD_THRESHOLD": 100,

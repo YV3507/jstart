@@ -16,6 +16,7 @@
 """
 
 import asyncio
+import contextlib
 import json
 from datetime import datetime
 from pathlib import Path
@@ -234,11 +235,9 @@ async def _write_editable(target: Path, content: str, encoding: str) -> str:
         encoded = content.encode(encoding)
     except UnicodeEncodeError:
         raise HTTPException(status_code=400, detail="内容包含所选编码无法表示的字符，请检查编码") from None
-    # 保存前备份原文件（.bak 覆盖式），防误改不可恢复
-    try:
+    # 保存前备份原文件（.bak 覆盖式），防误改不可恢复；备份失败不阻塞保存
+    with contextlib.suppress(OSError):
         target.with_suffix(target.suffix + ".bak").write_bytes(target.read_bytes())
-    except OSError:
-        pass
     target.write_bytes(encoded)
     logger.info(f"WebUI 文件管理在线编辑保存: {target} ({len(encoded)} bytes, {encoding})")
     return rel

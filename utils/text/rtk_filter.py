@@ -1,4 +1,4 @@
-# core/tools/rtk_filter.py
+﻿# utils/text/rtk_filter.py
 """
 RTK (Real-Time Tokenization Filter)
 
@@ -9,7 +9,7 @@ RTK (Real-Time Tokenization Filter)
   如连续空行、重复空白、过度冗长的截断标记等。
 
 用法：
-  from core.tools.rtk_filter import rtk_filter
+  from utils.text.rtk_filter import rtk_filter
   filtered, saved = rtk_filter(raw_output)
 """
 

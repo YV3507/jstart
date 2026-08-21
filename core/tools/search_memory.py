@@ -1,4 +1,4 @@
-# core/tools/search_memory.py
+﻿# core/tools/search_memory.py
 """
 长期记忆检索工具 — SearchMemoryTool。
 
@@ -12,15 +12,15 @@
   3. 结果混合去重：合并实体检索和语义检索的结果，按添加先后去重
 
 关联文档：
-  - 工具基类：core/tools/base.py
+  - 工具基类：base/tool_base.py
   - 记忆服务：core/services/memory.py
-  - RTK 裁剪：core/tools/rtk_filter.py
+  - RTK 裁剪：utils/text/rtk_filter.py
 """
 
 from base.config_view_base import get_config_view
 from base.service_registry import Services
+from base.tool_base import BaseTool
 from core.config_view import ToolConfig
-from core.tools.base import BaseTool
 from utils.infra.logger import logger
 
 

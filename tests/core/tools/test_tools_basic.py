@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # tests/core/test_tools_basic.py
 """
 测试 core/tools/ 中的工具模块。
@@ -20,6 +20,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from tests.tmp_utils import workspace_tmpdir
 
 # =============================================================================
 # BaseTool 测试
@@ -29,7 +30,7 @@ class TestBaseTool(unittest.TestCase):
     """测试 BaseTool 抽象基类"""
 
     def test_to_openai_function_format(self):
-        from core.tools.base import BaseTool
+        from base.tool_base import BaseTool
 
         class QueryTool(BaseTool):
             name = "query"
@@ -52,7 +53,7 @@ class TestBaseTool(unittest.TestCase):
         self.assertIn("keyword", result["function"]["parameters"]["properties"])
 
     def test_requires_conversation_id_true(self):
-        from core.tools.base import BaseTool
+        from base.tool_base import BaseTool
 
         class ConvTool(BaseTool):
             name = "conv_tool"
@@ -67,7 +68,7 @@ class TestBaseTool(unittest.TestCase):
         self.assertTrue(tool.requires_conversation_id)
 
     def test_to_openai_function_with_no_params(self):
-        from core.tools.base import BaseTool
+        from base.tool_base import BaseTool
 
         class NoParamTool(BaseTool):
             name = "no_param"
@@ -172,7 +173,7 @@ class TestToolRegistryExtended(unittest.TestCase):
     """扩展的 ToolRegistry 测试"""
 
     def test_register_get_and_list(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class ToolA(BaseTool):
             name = "tool_a"
@@ -188,7 +189,7 @@ class TestToolRegistryExtended(unittest.TestCase):
         self.assertEqual(len(tools), 1)
 
     def test_register_duplicate_overwrites(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class ToolA(BaseTool):
             name = "same_name"
@@ -212,18 +213,18 @@ class TestToolRegistryExtended(unittest.TestCase):
         self.assertEqual(tool.description, "Second")  # type: ignore[attr-defined]
 
     def test_get_nonexistent_returns_none(self):
-        from core.tools.base import ToolRegistry
+        from base.tool_base import ToolRegistry
         registry = ToolRegistry()
         result = registry.get("nonexistent")
         self.assertIsNone(result)
 
     def test_list_empty(self):
-        from core.tools.base import ToolRegistry
+        from base.tool_base import ToolRegistry
         registry = ToolRegistry()
         self.assertEqual(registry.list_tools(), [])
 
     def test_to_openai_functions_format(self):
-        from core.tools.base import BaseTool, ToolRegistry
+        from base.tool_base import BaseTool, ToolRegistry
 
         class MyTool(BaseTool):
             name = "my_tool"
@@ -267,143 +268,113 @@ class TestOniWikiTool(unittest.TestCase):
 
 
 # =============================================================================
-# OniWiki 持久缓存单元测试
+# OniWiki 明文 Markdown 数据库单元测试
 # =============================================================================
 
-class TestOniWikiCache(unittest.TestCase):
-    """测试 OniWiki 持久化缓存机制"""
+class TestOniWikiMarkdownDb(unittest.TestCase):
+    """测试 OniWiki 的明文 Markdown 数据库读写（替代原 JSON 缓存）。
+
+    原 JSON 持久缓存（data/oni_wiki_cache.json）已移除：Markdown 即缓存，
+    条目持久化在 data/oni_rag/**/*.md。所有测试使用工作区临时目录，
+    绝不触碰真实数据目录。
+    """
 
     def setUp(self):
         from core.tools.oni_wiki import OniWikiTool
-        self.tool = OniWikiTool()
-        self.tool._clear_cache()
+        self.ctx = workspace_tmpdir()
+        self.tmpdir = self.ctx.__enter__()
+        self.tool = OniWikiTool(
+            data_dir=self.tmpdir,
+            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
+        )
 
     def tearDown(self):
-        self.tool._clear_cache()
+        self.ctx.__exit__(None, None, None)
 
-    def _make_hash(self, content: str) -> str:
-        import hashlib
-        return hashlib.sha256(content.encode()).hexdigest()
+    # ── 基本读写（markdown 持久化）──
 
-    # ── 基本读写 ──
+    def test_markdown_write_and_read(self):
+        """写入条目后能正确读回（title/content/source）"""
+        self.tool._persist_and_return("精炼金属", "", "【精炼金属】\n精炼金属是一种资源。")
+        chunks = self.tool._find_chunks_by_title("精炼金属")
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("精炼金属是一种资源", chunks[0].content)
+        self.assertTrue(chunks[0].source_url)  # 自动构造 bwiki 来源 URL
 
-    def test_cache_write_and_read(self):
-        """写入条目后能正确读取"""
-        h = self._make_hash("test_content")
-        self.tool._set_cache_entry("精炼金属", "test_content", h, skip_update=True)
-        entry = self.tool._get_cache_entry("精炼金属")
-        self.assertIsNotNone(entry)
-        self.assertEqual(entry["content"], "test_content")  # type: ignore[index]
-        self.assertEqual(entry["hash"], h)  # type: ignore[index]
-        self.assertEqual(entry["title"], "精炼金属")  # type: ignore[index]
+    def test_markdown_read_nonexistent(self):
+        """不存在的条目返回空列表"""
+        self.assertEqual(self.tool._find_chunks_by_title("不存在的条目"), [])
 
-    def test_cache_read_nonexistent(self):
-        """不存在的条目返回 None"""
-        entry = self.tool._get_cache_entry("不存在的条目")
-        self.assertIsNone(entry)
+    def test_markdown_write_different_titles(self):
+        """不同条目的块互不冲突"""
+        self.tool._persist_and_return("塑料", "", "【塑料】\n塑料正文。")
+        self.tool._persist_and_return("氧气", "", "【氧气】\n氧气正文。")
+        self.assertEqual(len(self.tool._find_chunks_by_title("塑料")), 1)
+        self.assertEqual(len(self.tool._find_chunks_by_title("氧气")), 1)
+        self.assertIn("塑料正文", self.tool._find_chunks_by_title("塑料")[0].content)
 
-    def test_cache_write_different_titles(self):
-        """不同条目的缓存 key 不冲突"""
-        h1 = self._make_hash("塑料内容")
-        h2 = self._make_hash("氧气内容")
-        self.tool._set_cache_entry("塑料", "塑料内容", h1, skip_update=True)
-        self.tool._set_cache_entry("氧气", "氧气内容", h2, skip_update=True)
-        e1 = self.tool._get_cache_entry("塑料")
-        e2 = self.tool._get_cache_entry("氧气")
-        self.assertIsNotNone(e1)
-        self.assertIsNotNone(e2)
-        self.assertEqual(e1["content"], "塑料内容")  # type: ignore[index]
-        self.assertEqual(e2["content"], "氧气内容")  # type: ignore[index]
+    # ── 跳过窗口 ──
 
-    # ── 跳过更新窗口 ──
-
-    def test_cache_skip_update_marked(self):
-        """skip_update=True 时设置 future 的 skip_update_until"""
+    def test_skip_window_set_after_write(self):
+        """写入后设置 future 的跳过窗口"""
         import time
-        h = self._make_hash("content")
-        self.tool._set_cache_entry("精炼金属", "content", h, skip_update=True)
-        entry = self.tool._get_cache_entry("精炼金属")
-        self.assertIsNotNone(entry)
-        self.assertGreater(entry["skip_update_until"], time.time())  # type: ignore[index]
+        self.tool._persist_and_return("精炼金属", "", "【精炼金属】\n内容")
+        self.assertGreater(self.tool._skip_until["精炼金属"], time.time())
 
-    def test_cache_no_skip_update(self):
-        """skip_update=False 时 skip_update_until 为 0"""
-        h = self._make_hash("content")
-        self.tool._set_cache_entry("精炼金属", "content", h, skip_update=False)
-        entry = self.tool._get_cache_entry("精炼金属")
-        self.assertIsNotNone(entry)
-        self.assertEqual(entry["skip_update_until"], 0)  # type: ignore[index]
+    # ── 持久化（重启恢复）──
 
-    def test_mark_verified_sets_skip_window(self):
-        """_mark_verified 设置跳过窗口"""
-        import time
-        h = self._make_hash("content")
-        self.tool._set_cache_entry("塑料", "content", h, skip_update=False)
-        self.tool._mark_verified("塑料", h)
-        entry = self.tool._get_cache_entry("塑料")
-        self.assertIsNotNone(entry)
-        self.assertGreater(entry["skip_update_until"], time.time())  # type: ignore[index]
-        self.assertEqual(entry["hash"], h)  # type: ignore[index]
-
-    def test_mark_verified_nonexistent(self):
-        """对不存在的条目调用 _mark_verified 不报错"""
-        self.tool._mark_verified("不存在", "hash")
-        # 不应抛出异常
-
-    # ── 持久化 ──
-
-    def test_cache_persistence_to_file(self):
-        """写缓存后 JSON 文件存在且内容正确"""
-        import json
-        h = self._make_hash("持久化内容")
-        self.tool._set_cache_entry("精炼金属", "持久化内容", h, skip_update=True)
-        cache_file = self.tool._cache_path()
-        self.assertTrue(cache_file.exists())
-        data = json.loads(cache_file.read_text(encoding="utf-8"))
-        self.assertIn("entries", data)
-        self.assertEqual(len(data["entries"]), 1)
-
-    def test_cache_reload_from_file(self):
-        """重启后从文件恢复缓存"""
-        # 写入一个条目
-        h = self._make_hash("重启测试")
-        self.tool._set_cache_entry("氧气", "重启测试", h, skip_update=True)
-        _cache_file = self.tool._cache_path()
-
-        # 模拟重启：重置类状态
+    def test_markdown_persistence_survives_reload(self):
+        """新实例（模拟重启）从 Markdown 读回已写条目"""
+        self.tool._persist_and_return("氧气", "", "【氧气】\n氧气正文。")
         from core.tools.oni_wiki import OniWikiTool
-        OniWikiTool._cache = {}
-        OniWikiTool._cache_loaded = False
+        new_tool = OniWikiTool(
+            data_dir=self.tmpdir,
+            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
+        )
+        chunks = new_tool._find_chunks_by_title("氧气")
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("氧气正文", chunks[0].content)
 
-        # 重建工具实例后应自动从文件加载
-        new_tool = OniWikiTool()
-        entry = new_tool._get_cache_entry("氧气")
-        self.assertIsNotNone(entry)
-        self.assertEqual(entry["content"], "重启测试")  # type: ignore[index]
+    # ── 写入防线（故障阻断）──
 
-        # 清理
-        new_tool._clear_cache()
+    def test_invalid_api_result_blocked(self):
+        """错误码/故障结果 → 阻断写入"""
+        for bad in (
+            "页面「氧气」不存在",
+            "Wiki API 查询失败: HTTP 500",
+            "解析页面时发生未知错误: boom",
+        ):
+            result = self.tool._persist_and_return("氧气", "", bad)
+            self.assertIn("未", result)  # 返回阻断提示
+            self.assertEqual(self.tool._find_chunks_by_title("氧气"), [])
+        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
 
-    # ── 清空缓存 ──
+    def test_short_or_empty_body_blocked(self):
+        """空/过短正文 → 阻断写入"""
+        for bad in ("【氧气】", "【氧气】\n", "【氧气】\n太短"):
+            result = self.tool._persist_and_return("氧气", "", bad)
+            self.assertIn("未", result)
+        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
 
-    def test_cache_clear_removes_file(self):
-        """清空缓存后文件被删除，条目不可查"""
-        h = self._make_hash("待清理")
-        self.tool._set_cache_entry("待清理", "内容", h, skip_update=True)
-        cache_file = self.tool._cache_path()
-        self.assertTrue(cache_file.exists())
+    # ── 清空缓存（热重载）──
+
+    def test_clear_cache_invalidates_loader(self):
+        """热重载清空：loader 失效 + 跳过窗口清空，条目仍可从磁盘读回"""
+        self.tool._persist_and_return("待清理", "", "【待清理】\n内容内容。")
+        self.assertTrue(self.tool._rag_loader.load(force=True))
+        self.tool._skip_until["待清理"] = 9999999999.0
 
         self.tool._clear_cache()
-        self.assertFalse(cache_file.exists())
-        # _get_cache_entry 会重新触发 _ensure_cache_loaded（文件已不存在→空缓存）
-        self.assertIsNone(self.tool._get_cache_entry("待清理"))
-        self.assertTrue(self.tool._cache_loaded)  # getter 已重新初始化加载状态
+        self.assertFalse(self.tool._rag_loader._loaded)
+        self.assertEqual(self.tool._skip_until, {})
+        # 失效后重新加载仍能读到已持久化的条目（Markdown 即缓存）
+        self.assertEqual(len(self.tool._find_chunks_by_title("待清理")), 1)
 
-    # ── RAG 兜底格式化 ──
+    # ── 回复格式化 ──
 
-    def test_format_rag_fallback(self):
-        """RAG 兜底格式包含标题和内容"""
-        from core.tools.oni_rag import RagChunk
+    def test_format_chunk_reply(self):
+        """回复格式包含标题/小节/来源/正文"""
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="精炼金属",
             category="资源",
@@ -413,15 +384,15 @@ class TestOniWikiCache(unittest.TestCase):
             content="这是一段关于精炼金属的说明内容。",
             file_path="dummy.md",
         )
-        result = self.tool._format_rag_fallback(chunk, "精炼金属")
+        result = self.tool._format_chunk_reply(chunk)
         self.assertIn("精炼金属", result)
         self.assertIn("精炼", result)
         self.assertIn("精炼金属的说明", result)
         self.assertIn("本地知识库", result)
 
-    def test_format_rag_fallback_no_section(self):
-        """无 section 时也能正常格式化"""
-        from core.tools.oni_rag import RagChunk
+    def test_format_chunk_reply_no_section(self):
+        """无 section 时不输出分隔符"""
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="塑料",
             category="资源",
@@ -431,7 +402,7 @@ class TestOniWikiCache(unittest.TestCase):
             content="塑料是一种资源。",
             file_path="dummy.md",
         )
-        result = self.tool._format_rag_fallback(chunk, "塑料")
+        result = self.tool._format_chunk_reply(chunk)
         self.assertIn("塑料", result)
         self.assertIn("塑料是一种资源", result)
         self.assertNotIn(" - ", result)
@@ -440,7 +411,7 @@ class TestOniWikiCache(unittest.TestCase):
 
     def test_score_exact_title(self):
         """标题精确匹配得最高分"""
-        from core.tools.oni_rag import RagChunk
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="精炼金属", category="", tags=[], source_url="",
             section="", content="", file_path="",
@@ -450,7 +421,7 @@ class TestOniWikiCache(unittest.TestCase):
 
     def test_score_partial_match(self):
         """标题部分匹配得分"""
-        from core.tools.oni_rag import RagChunk
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="精炼金属", category="", tags=[], source_url="",
             section="", content="", file_path="",
@@ -460,7 +431,7 @@ class TestOniWikiCache(unittest.TestCase):
 
     def test_score_no_match(self):
         """完全不匹配得 0 分"""
-        from core.tools.oni_rag import RagChunk
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="精炼金属", category="", tags=[], source_url="",
             section="", content="", file_path="",
@@ -470,7 +441,7 @@ class TestOniWikiCache(unittest.TestCase):
 
     def test_score_content_match(self):
         """内容匹配加分"""
-        from core.tools.oni_rag import RagChunk
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="标题", category="", tags=[], source_url="",
             section="", content="这里提到了精炼金属和精炼金属的用途",
@@ -486,7 +457,7 @@ class TestOniWikiCache(unittest.TestCase):
 
     def test_score_tag_match(self):
         """标签匹配加分"""
-        from core.tools.oni_rag import RagChunk
+        from utils.oni_rag import RagChunk
         chunk = RagChunk(
             title="标题", category="", tags=["金属", "资源"], source_url="",
             section="", content="", file_path="",
