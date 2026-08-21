@@ -1,11 +1,18 @@
 # core/tools/oni_wiki.py
 """
-《缺氧》Wiki 查询工具（明文 Markdown 数据库版）。
+《缺氧》知识库查询工具（明文 Markdown 数据库版）— 统一"搜索 + 查找 + 实时刷新"。
+
+本工具合并了原 query_oni_wiki（单条目查找）与 oni_rag_search（关键词搜索）：
+  - top_k=1（默认，查找语义）：返回最佳条目的完整内容（同标题多块合并）；
+  - top_k>1 / category（搜索语义）：返回按相关性排序的多个结果，支持分类过滤；
+  - **后台刷新**：本地命中即触发异步拉取 bwiki API 并写回 Markdown
+    （6h 跳过窗口），非阻塞——"尽可能取得最新 Wiki 信息"；
+  - **离线回退**：网络不可用时降级为纯本地知识库检索（返回本地内容或提示）。
 
 数据模型：data/oni_rag/**/*.md 明文 Markdown 是《缺氧》数据库的唯一事实来源
 （SSOT，运行时由 OniRagLoader 解析，无 JSON 缓存、无二进制索引）。
 
-  - **读取**：本地 Markdown 知识库（按标题精确/模糊匹配）→ MediaWiki API
+  - **读取**：本地 Markdown 知识库（关键词打分/标题匹配）→ MediaWiki API
     （bwiki，兜底）。
   - **更新**：后台异步刷新拉取 API 后**直接写回 Markdown**（经
     utils/oni_rag_writer.py）：
@@ -46,9 +53,6 @@ from utils.state import bg_tasks
 
 # ── 常量 ─────────────────────────────────────────────────────────────
 
-# RAG 模糊匹配的最低分数阈值，高于此值认为标题匹配可靠
-_RAG_SCORE_THRESHOLD = 3.0
-
 # Markdown 数据库根目录（测试通过构造函数覆盖）
 _DATA_DIR = "data/oni_rag"
 
@@ -79,15 +83,29 @@ class OniWikiTool(BaseTool):
 
     name = "query_oni_wiki"
     description = (
-        "查询《缺氧》游戏 Wiki 信息。输入物品、建筑或生物名称，返回该条目的详细攻略内容，包括用途、生产配方、属性等。"
-        "当用户询问缺氧相关攻略、物品属性、合成配方时使用。"
-        "查询结果来自本地明文 Markdown 知识库（data/oni_rag），未命中时自动从"
-        "bwiki MediaWiki API 拉取并写回知识库，后续查询命中本地即可。"
+        "查询《缺氧》游戏知识（物品、建筑、生物、机制等），返回攻略内容（用途、配方、属性等）。"
+        "本地知识库（data/oni_rag 明文 Markdown）优先：命中即返回完整内容，并在后台刷新保持最新；"
+        "未命中时自动从 bwiki MediaWiki API 拉取并写回知识库。"
+        "top_k>1 时按相关性返回多个结果（支持 category 分类过滤）。"
+        "网络不可用时自动回退为纯本地知识库检索。"
     )
     parameters = {
         "type": "object",
         "properties": {
-            "keyword": {"type": "string", "description": "要查询的关键词"}
+            "keyword": {
+                "type": "string",
+                "description": "要查询的关键词（物品/建筑/生物/机制名称等）"
+            },
+            "top_k": {
+                "type": "integer",
+                "description": "返回结果数量。默认 1（返回最佳条目的完整内容）；>1 时返回按相关性排序的多个结果",
+                "default": 1,
+            },
+            "category": {
+                "type": "string",
+                "description": "可选的分类过滤（建筑/资源/植物/小动物/食物/复制人/科技/房间/疾病/小行星），仅在本地检索时生效",
+                "default": "",
+            },
         },
         "required": ["keyword"],
     }
@@ -112,69 +130,182 @@ class OniWikiTool(BaseTool):
 
     # ── 工具入口 ─────────────────────────────────────────────────
 
-    async def execute(self, keyword: str, **kwargs) -> str:  # type: ignore[override]
-        """查询《缺氧》Wiki 条目内容。
+    async def execute(
+        self,
+        keyword: str,
+        top_k: int = 1,
+        category: str = "",
+        **kwargs,  # type: ignore[override]
+    ) -> str:
+        """查询《缺氧》游戏知识（本地知识库 + 实时刷新 + 离线回退）。
 
-        按 本地 Markdown 知识库 → MediaWiki API（含 opensearch 兜底）的顺序取数；
-        API 拉取结果直接写回 Markdown 数据库（就地更新 / 追加），
-        数据库随使用持续演进。
+        行为：
+          - top_k=1（默认，查找语义）：返回最佳条目的完整内容
+            （同标题多块合并），命中即后台刷新（6h 跳过窗口）保持最新；
+          - top_k>1（搜索语义）：返回按相关性排序的多个结果，支持
+            category 分类过滤，仅对最佳结果触发后台刷新；
+          - 本地未命中：同步拉取 bwiki API（含 opensearch 兜底）并写回知识库；
+          - 网络不可用：回退纯本地——有本地匹配返回本地内容
+            （后台刷新静默失败不影响），无匹配给出明确提示。
 
         Args:
             keyword: 要查询的关键词（物品/建筑/生物名称等）
+            top_k: 返回结果数量（1-10），默认 1
+            category: 可选的分类过滤（本地检索场景）
 
         Returns:
-            条目详细内容；全部来源均未命中时返回提示信息
+            条目详细内容 / 排序结果列表；全部来源均未命中时返回提示信息
         """
-        logger.info(f"[OniWikiTool] 开始查询，关键词: {keyword}")
+        logger.info(f"[OniWikiTool] 开始查询，关键词: {keyword}, top_k: {top_k}, category: {category}")
 
-        # ---- Step 1: 本地知识库标题匹配 ----
-        chunks = self._rag_loader.load()
-        best_title, best_chunk, best_score = self._best_match(chunks, keyword)
+        try:
+            # 空查询直接返回
+            if not keyword or not keyword.strip():
+                return "请输入有效的搜索关键词。"
 
-        if best_chunk and best_score >= _RAG_SCORE_THRESHOLD:
-            # 本地命中 → 返回完整正文，并后台刷新（保持数据库时效）。
-            # 同标题可能有多个文档块（页面按小节拆分，如"水"12 块），
-            # 全部返回以保证覆盖完整页面。
-            same_title = self._find_chunks_by_title(best_title)
-            if not same_title:
-                same_title = [best_chunk]
-            self._trigger_refresh(best_title)
-            logger.info(
-                f"[OniWikiTool] 本地知识库命中: '{best_title}' "
-                f"(score={best_score:.1f}, 块数={len(same_title)})"
+            # 限制 top_k
+            top_k = max(1, min(10, int(top_k)))
+
+            # 加载文档块
+            chunks = self._rag_loader.load()
+            if not chunks:
+                # 本地知识库为空 → 直接走 API（网络不可用时给出提示）
+                logger.warning(f"[OniWikiTool] 本地知识库为空，直接尝试 API: '{keyword}'")
+                title, source_url, result = await self._fetch_page(keyword)
+                if result:
+                    return self._persist_and_return(title, source_url, result)
+                return (
+                    f"未找到与「{keyword}」相关的缺氧知识"
+                    f"（本地知识库为空且网络不可用 / API 未返回有效内容）。"
+                )
+
+            # 分类过滤（仅本地检索场景；分类无结果直接提示，不触发 API）
+            filtered = self._filter_by_category(chunks, category) if category else chunks
+            if category and not filtered:
+                return f"分类「{category}」下未找到相关内容。"
+
+            # 打分排序
+            scored = [
+                (score, chunk)
+                for chunk in filtered
+                if (score := self._score_chunk(chunk, keyword)) > 0
+            ]
+            scored.sort(key=lambda x: (-x[0], x[1].title))
+            top_results = scored[:top_k]
+
+            # 宽松匹配兜底（CJK 单字匹配）
+            if not top_results:
+                top_results = self._fallback_char_match(filtered, keyword, top_k)
+
+            if top_results:
+                if top_k == 1:
+                    # 查找语义：最佳标题全量内容（多块合并）+ 后台刷新
+                    best_title = top_results[0][1].title
+                    same_title = self._find_chunks_by_title(best_title)
+                    if not same_title:
+                        same_title = [top_results[0][1]]
+                    self._trigger_refresh(best_title)
+                    logger.info(
+                        f"[OniWikiTool] 本地知识库命中: '{best_title}' "
+                        f"(score={top_results[0][0]:.1f}, 块数={len(same_title)})"
+                    )
+                    return "\n\n".join(self._format_chunk_reply(c) for c in same_title)
+
+                # 搜索语义：排序结果列表 + 仅最佳结果后台刷新
+                self._trigger_refresh(top_results[0][1].title)
+                return self._format_search_results(top_results, len(filtered))
+
+            # 本地未命中 → API 同步拉取 + 写回（网络不可用时降级为提示）
+            logger.info(f"[OniWikiTool] 本地未命中，尝试 API 查询: '{keyword}'")
+            title, source_url, result = await self._fetch_page(keyword)
+            if result:
+                return self._persist_and_return(title, source_url, result)
+            return (
+                f"未找到与「{keyword}」相关的缺氧知识"
+                f"（本地知识库无匹配，且网络不可用 / API 未返回有效内容）。"
             )
-            return "\n\n".join(self._format_chunk_reply(c) for c in same_title)
+        except Exception as e:
+            logger.error(f"[OniWikiTool] 查询失败: {e}", exc_info=True)
+            return f"知识库查询异常: {e!s}"
 
-        # ---- Step 2: 本地未命中，API 兜底（同步拉取 + 写回知识库） ----
-        logger.info(
-            f"[OniWikiTool] 本地未命中，尝试 API 查询: '{keyword}'"
-        )
-        title, source_url, result = await self._fetch_page(keyword)
-        if result:
-            return self._persist_and_return(title, source_url, result)
+    # ── 本地知识库搜索辅助 ───────────────────────────────────────
 
-        # ---- Step 3: 全部失败，返回提示 ----
-        return (
-            f"未找到与「{keyword}」相关的 Wiki 信息。"
-            f"可尝试使用 oni_rag_search 工具搜索本地知识库。"
-        )
+    def _filter_by_category(self, chunks: list[RagChunk], category: str) -> list[RagChunk]:
+        """按分类过滤本地文档块。
+
+        支持模糊分类名（如"建筑"/"buildings"/"01_buildings"）；
+        未知分类降级为对 category 字段与文件路径的子串匹配。
+        """
+        category_lower = category.lower().strip()
+        category_map = {
+            "建筑": ["建筑", "buildings", "01_buildings"],
+            "资源": ["资源", "resources", "02_resources"],
+            "植物": ["植物", "plants", "03_plants"],
+            "小动物": ["小动物", "critters", "动物", "04_critters"],
+            "食物": ["食物", "food", "05_food"],
+            "复制人": ["复制人", "duplicants", "06_duplicants"],
+            "科技": ["科技", "technology", "07_technology"],
+            "房间": ["房间", "rooms", "08_rooms"],
+            "疾病": ["疾病", "diseases", "09_diseases"],
+            "小行星": ["小行星", "asteroids", "11_asteroids"],
+        }
+        matched_aliases: list[str] | None = None
+        for cat_key, aliases in category_map.items():
+            if category_lower in [a.lower() for a in aliases]:
+                matched_aliases = [cat_key, *aliases]
+                break
+        if matched_aliases:
+            return [
+                c for c in chunks
+                if any(ma in c.category for ma in matched_aliases)
+                or any(ma in c.file_path for ma in matched_aliases)
+            ]
+        return [
+            c for c in chunks
+            if category_lower in c.file_path.lower() or category_lower in c.category.lower()
+        ]
+
+    def _fallback_char_match(
+        self, chunks: list[RagChunk], query: str, top_k: int
+    ) -> list[tuple[float, RagChunk]]:
+        """宽松匹配兜底：按查询中的每个单字（CJK 场景）做字符级匹配。"""
+        retry_words = [w for w in query if w.strip()]
+        if not retry_words or len(retry_words) > len(query):
+            return []
+        results: list[tuple[float, RagChunk]] = []
+        for chunk in chunks:
+            score = sum(
+                0.5 for w in retry_words
+                if w in chunk.title or w in chunk.content
+            )
+            if score > 0:
+                results.append((score, chunk))
+        results.sort(key=lambda x: -x[0])
+        return results[:top_k]
+
+    def _format_chunk(self, chunk: RagChunk, rank: int, score: float) -> str:
+        """格式化单个搜索结果条目（搜索列表模式，内容截断 600 字符）。"""
+        lines = [f"[{rank}] {chunk.title}"]
+        if chunk.section:
+            lines[-1] += f" - {chunk.section}"
+        if chunk.category:
+            lines.append(f"    分类: {chunk.category}")
+        lines.append(f"    来源: {chunk.source_url or chunk.file_path}")
+        content_preview = chunk.content[:600].strip()
+        if content_preview:
+            lines.append(f"    内容:\n{content_preview}")
+        return "\n".join(lines)
+
+    def _format_search_results(
+        self, results: list[tuple[float, RagChunk]], total: int
+    ) -> str:
+        """格式化排序结果列表（搜索语义输出）。"""
+        output_parts = [f"找到 {len(results)} 个相关结果（共检索 {total} 个文档块）：\n"]
+        for i, (score, chunk) in enumerate(results, 1):
+            output_parts.append(self._format_chunk(chunk, i, score))
+        return "\n\n".join(output_parts)
 
     # ── 本地知识库读取 ───────────────────────────────────────────
-
-    def _best_match(
-        self, chunks: list[RagChunk], keyword: str
-    ) -> tuple[str, RagChunk | None, float]:
-        """在知识库中模糊匹配最佳条目（标题/标签/内容加权评分）。"""
-        best_title = keyword
-        best_chunk: RagChunk | None = None
-        best_score = 0.0
-        for chunk in chunks:
-            score = self._score_chunk(chunk, keyword)
-            if score > best_score:
-                best_score = score
-                best_chunk = chunk
-                best_title = chunk.title
-        return best_title, best_chunk, best_score
 
     @staticmethod
     def _score_chunk(chunk: RagChunk, query: str) -> float:

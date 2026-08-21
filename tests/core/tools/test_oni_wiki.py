@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # tests/core/tools/test_oni_wiki.py
 """
 测试《缺氧》Wiki 查询工具（core/tools/oni_wiki.py，明文 Markdown 数据库版）。
@@ -236,7 +236,12 @@ class TestOniWikiRefresh(unittest.IsolatedAsyncioTestCase):
 
 
 class TestOniWikiDataProtection(unittest.TestCase):
-    """数据保护：对真实 data/oni_rag 仅读不写"""
+    """数据保护：对真实 data/oni_rag 仅读不写。
+
+    注意：17_wiki_auto.md 是生产环境**正常存在**的自动更新文件
+    （工具使用中新增条目会追加到其中），因此不做"不得存在"断言；
+    真正的保护是执行前后的全量 mtime 快照对比——测试不得改变任何文件。
+    """
 
     def test_real_data_read_only(self):
         real_dir = PROJECT_ROOT / "data" / "oni_rag"
@@ -260,12 +265,42 @@ class TestOniWikiDataProtection(unittest.TestCase):
         result = asyncio.run(_run())
         self.assertIn("氧气", result)
 
-        self.assertFalse(auto.exists(), "测试不得创建 17_wiki_auto.md")
         after = {
             str(p): p.stat().st_mtime_ns
             for p in real_dir.rglob("*") if p.is_file()
         }
-        self.assertEqual(before, after, "测试不得修改任何真实数据文件")
+        self.assertEqual(before, after, "测试不得修改任何真实数据文件（含已存在的 17_wiki_auto.md）")
+
+    def test_real_data_search_mode_read_only(self):
+        """真实数据 + 搜索模式（top_k>1 / 分类）只读校验"""
+        real_dir = PROJECT_ROOT / "data" / "oni_rag"
+        if not real_dir.is_dir():
+            self.skipTest("真实数据目录不存在")
+        auto = real_dir / "17_wiki_auto.md"
+        before = {
+            str(p): p.stat().st_mtime_ns
+            for p in real_dir.rglob("*") if p.is_file()
+        }
+
+        async def _run():
+            tool = OniWikiTool(
+                data_dir=str(real_dir),
+                auto_file=str(auto),
+            )
+            with patch.object(tool, "_trigger_refresh"):
+                search = await tool.execute("精炼金属", top_k=5)
+                category = await tool.execute("塑料", category="建筑", top_k=5)
+                return search, category
+
+        search, category = asyncio.run(_run())
+        self.assertIn("找到", search)
+        self.assertIn("精炼金属", search)
+        self.assertIn("找到", category)
+        after = {
+            str(p): p.stat().st_mtime_ns
+            for p in real_dir.rglob("*") if p.is_file()
+        }
+        self.assertEqual(before, after, "测试不得修改任何真实数据文件（含已存在的 17_wiki_auto.md）")
 
     def test_clear_cache_invalidates_instances(self):
         with workspace_tmpdir() as tmpdir:
@@ -277,6 +312,150 @@ class TestOniWikiDataProtection(unittest.TestCase):
             self.assertEqual(tool._skip_until, {})
             # loader 失效后重新加载仍正常
             self.assertEqual(len(tool._rag_loader.load()), 1)
+
+
+# =============================================================================
+# 搜索模式（原 oni_rag_search 能力，2026-08 并入 query_oni_wiki）
+# =============================================================================
+
+def _chunk(title: str, category: str, content: str, **kw):
+    """构造测试用 RagChunk。"""
+    from utils.oni_rag import RagChunk
+    return RagChunk(
+        title=title, category=category,
+        tags=kw.pop("tags", []), source_url=kw.pop("source_url", "https://ex.com"),
+        section=kw.pop("section", ""), content=content,
+        file_path=kw.pop("file_path", f"{category}/x.md"),
+    )
+
+
+class TestOniWikiSearchMode(unittest.IsolatedAsyncioTestCase):
+    """合并后的搜索语义：top_k>1 列表 / top_k=1 查找 / 分类过滤 / 离线回退"""
+
+    def setUp(self):
+        self.ctx = workspace_tmpdir()
+        self.tmpdir = self.ctx.__enter__()
+
+    def tearDown(self):
+        self.ctx.__exit__(None, None, None)
+
+    def _make_tool(self, chunks: list) -> OniWikiTool:
+        from unittest.mock import MagicMock
+        tool = OniWikiTool(
+            data_dir=self.tmpdir,
+            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
+        )
+        loader = MagicMock()
+        loader.load.return_value = chunks
+        tool._rag_loader = loader
+        return tool
+
+    async def test_search_mode_returns_ranked_list(self):
+        tool = self._make_tool([
+            _chunk("精炼金属", "资源", "精炼金属说明"),
+            _chunk("塑料", "资源", "塑料说明"),
+        ])
+        with patch.object(tool, "_trigger_refresh"):
+            result = await tool.execute("精炼金属", top_k=5)
+        self.assertIn("找到 1 个相关结果", result)
+        self.assertIn("精炼金属说明", result)
+
+    async def test_search_mode_ranked_and_limited(self):
+        chunks = [_chunk(f"物品{i}", "资源", f"内容{i}") for i in range(10)]
+        for c in chunks:
+            c.content += " 金属"
+            c.tags = ["金属"]
+        tool = self._make_tool(chunks)
+        with patch.object(tool, "_trigger_refresh"):
+            result = await tool.execute("金属", top_k=3)
+        self.assertIn("找到 3 个相关结果", result)
+
+    async def test_lookup_mode_default_returns_full_content(self):
+        """top_k=1（默认）返回最佳条目完整内容而非列表"""
+        tool = self._make_tool([_chunk("精炼金属", "资源", "精炼金属说明")])
+        with patch.object(tool, "_trigger_refresh") as mock_refresh:
+            result = await tool.execute("精炼金属")
+        self.assertIn("精炼金属说明", result)
+        self.assertNotIn("找到", result.split("\n")[0])  # 非列表格式
+        mock_refresh.assert_called_once_with("精炼金属")
+
+    async def test_category_filter(self):
+        tool = self._make_tool([
+            _chunk("精炼金属", "资源", "资源说明", file_path="02_resources/m.md"),
+            _chunk("床铺", "建筑", "建筑说明", file_path="01_buildings/f.md"),
+        ])
+        with patch.object(tool, "_trigger_refresh"):
+            result = await tool.execute("精炼金属", category="资源", top_k=5)
+        self.assertIn("精炼金属", result)
+        self.assertNotIn("床铺", result)
+
+    async def test_category_no_match_no_api(self):
+        tool = self._make_tool([_chunk("精炼金属", "资源", "资源说明")])
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api", new=AsyncMock()) as mock_api,
+        ):
+            result = await tool.execute("精炼金属", category="小动物")
+        self.assertIn("未找到相关内容", result)
+        mock_api.assert_not_awaited()
+
+    async def test_char_fallback_match(self):
+        """宽松匹配兜底：CJK 单字匹配"""
+        tool = self._make_tool([_chunk("火箭引擎", "建筑", "火箭引擎说明")])
+        with patch.object(tool, "_trigger_refresh"):
+            result = await tool.execute("火引擎")
+        self.assertIn("火箭引擎说明", result)
+
+    async def test_offline_fallback_local_hit(self):
+        """网络不可用 + 本地命中 → 返回本地内容（后台刷新静默失败不影响）"""
+        tool = self._make_tool([_chunk("精炼金属", "资源", "精炼金属说明")])
+        with (
+            patch.object(tool, "_trigger_refresh"),
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api", new=AsyncMock(return_value="页面不存在")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            result = await tool.execute("精炼金属")
+        self.assertIn("精炼金属说明", result)
+
+    async def test_offline_fallback_no_local_match(self):
+        """网络不可用 + 本地无匹配 → 明确提示"""
+        tool = self._make_tool([_chunk("水草", "植物", "水草说明")])
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api", new=AsyncMock(return_value="页面不存在")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            result = await tool.execute("火箭引擎")
+        self.assertIn("未找到", result)
+        self.assertIn("网络不可用", result)
+
+    async def test_empty_local_db_goes_api(self):
+        """本地库为空 → 直接走 API；API 失败给出提示"""
+        tool = self._make_tool([])
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api", new=AsyncMock(return_value="页面不存在")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            result = await tool.execute("新条目")
+        self.assertIn("未找到", result)
+
+    async def test_empty_query(self):
+        tool = self._make_tool([_chunk("水草", "植物", "内容")])
+        result = await tool.execute("")
+        self.assertIn("请输入有效的搜索关键词", result)
+
+    async def test_loader_exception_handled(self):
+        from unittest.mock import MagicMock
+        tool = OniWikiTool(data_dir=self.tmpdir, auto_file=str(Path(self.tmpdir) / "a.md"))
+        loader = MagicMock()
+        loader.load.side_effect = Exception("模拟错误")
+        tool._rag_loader = loader
+        result = await tool.execute("test")
+        self.assertIn("异常", result)
+
+    async def test_top_k_clamped(self):
+        tool = self._make_tool([_chunk("水草", "植物", "内容")])
+        with patch.object(tool, "_trigger_refresh"):
+            result = await tool.execute("水草", top_k=999)
+        self.assertIn("水草", result)
 
 
 if __name__ == "__main__":

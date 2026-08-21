@@ -1,4 +1,4 @@
-﻿# core/services/agent.py
+# core/services/agent.py
 """
 Agent 服务 — 工具调用循环与多步推理引擎。
 
@@ -46,7 +46,6 @@ from core.tools import (
     FetchUrlTool,
     GetFriendMsgHistoryTool,
     GetGroupMsgHistoryTool,
-    OniRagSearchTool,
     OniWikiTool,
     SearchMemoryTool,
     SystemTimeTool,
@@ -68,7 +67,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
-# 内置 9 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
+# 内置 8 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
 #   - enable_rtk: bool          — 是否启用 RTK 实时冗余裁剪（工具输出过长时自动压缩）
 #   - output_filter: callable   — RTK 裁剪函数，接受 str 返回 (str, saved_chars)
 #   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
@@ -80,9 +79,9 @@ if TYPE_CHECKING:
 # 当前注册的工具列表：
 #   SearchMemoryTool       — 语义检索长期记忆（需 conversation_id）
 #   WebSearchTool          — 联网搜索（阿里云 IQS / DuckDuckGo / Brave / Tavily 多引擎）
-#   OniWikiTool            — 缺氧 Wiki 查询：本地 Markdown 数据库（data/oni_rag）
-#                            优先，后台刷新写回 Markdown（就地更新/追加 17_wiki_auto.md）
-#   OniRagSearchTool       — 缺氧本地 RAG 检索（运行时解析 data/oni_rag 明文 Markdown）
+#   OniWikiTool            — 缺氧知识库查询：本地 Markdown 数据库（data/oni_rag）优先，
+#                            top_k=1 查找 / top_k>1 搜索 + 分类过滤，命中即后台刷新
+#                            写回 Markdown（原 oni_rag_search 已于 2026-08 并入）
 #   FetchUrlTool           — 通用 URL 内容获取
 #   SystemTimeTool         — 获取当前系统时间（零外部依赖）
 #   GetGroupMsgHistoryTool — 查询指定群的近期聊天记录
@@ -92,7 +91,6 @@ _tool_registry = ToolRegistry()
 _tool_registry.register(SearchMemoryTool())
 _tool_registry.register(WebSearchTool())
 _tool_registry.register(OniWikiTool())
-_tool_registry.register(OniRagSearchTool())
 _tool_registry.register(FetchUrlTool())
 _tool_registry.register(SystemTimeTool())
 _tool_registry.register(GetGroupMsgHistoryTool())
@@ -122,8 +120,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         enable_map = {
             "search_memory":    cfg.enable_search_memory,
             "web_search":       cfg.enable_web_search,
-            "query_oni_wiki":   cfg.enable_query_oni_wiki,
-            "oni_rag_search":   cfg.enable_oni_rag_search,
+            # 合并后的缺氧知识库工具：任一旧开关开启即启用（ENABLE_ONI_RAG_SEARCH 为兼容别名）
+            "query_oni_wiki":   cfg.enable_query_oni_wiki or cfg.enable_oni_rag_search,
             "fetch_url":        cfg.enable_fetch_url,
             "get_system_time":  cfg.enable_get_system_time,
             "execute_skill":    cfg.enable_skill_execution,

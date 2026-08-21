@@ -127,14 +127,14 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`base/tool_base.py`](../base/tool_base.py)。
 
-内置 9 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 8 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
 | `SearchMemoryTool` | [`core/tools/search_memory.py`](../core/tools/search_memory.py) | 检索长期记忆，支持按会话限定/跨会话全局检索/精确实体检索 |
 | `WebSearchTool` | [`core/tools/web_search.py`](../core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
-| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》Wiki 查询：**明文 Markdown 数据库（data/oni_rag）优先**，后台刷新写回 Markdown（就地更新 / 追加 `17_wiki_auto.md`），MediaWiki API 仅兜底 |
-| `OniRagSearchTool` | [`core/tools/oni_rag_search.py`](../core/tools/oni_rag_search.py) | 《缺氧》本地 RAG 关键词匹配检索（运行时解析 `data/oni_rag/**/*.md`，无二进制索引，文件修改自动热加载） |
+| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》知识库查询（2026-08 并入原 oni_rag_search）：`top_k=1` 查找 / `top_k>1` 搜索 + 分类过滤；本地 Markdown 数据库（data/oni_rag）优先，命中即后台刷新保持最新，未命中经 MediaWiki API 拉取并写回（就地更新 / 追加 `17_wiki_auto.md`），网络不可用回退纯本地 |
+
 | `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403；多语言路径变体 `/zh/wiki/标题` 自动映射到 `/zh/api.php`；API 被 Cloudflare 交互式挑战硬拦时短路常规链路并提示改用 oni_wiki；连接不可达时跳过剩余 TLS 指纹快速降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
 | `GetGroupMsgHistoryTool` | [`core/tools/get_group_msg_history.py`](../core/tools/get_group_msg_history.py) | 获取指定群聊的最近消息记录 |
@@ -148,7 +148,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 《缺氧》知识库以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT）：无二进制索引、无 JSON 缓存，运行时由 [`utils/oni_rag.py`](../utils/oni_rag.py) 的 `OniRagLoader` 解析为文档块（每个 `---\n\n---` 分隔的 front-matter 块一个条目）。
 
-- **读取**：`oni_rag_search`（关键词打分检索）与 `query_oni_wiki`（按标题精确/模糊匹配）都只读 Markdown。
+- **读取**：`query_oni_wiki` 统一承载搜索与查找（2026-08 并入原 oni_rag_search）——`top_k>1` 关键词打分检索、`top_k=1` 标题查找，都只读 Markdown。
 - **更新**：`query_oni_wiki` 的后台刷新拉取 bwiki API 后**直接写回 Markdown**（见 [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）——已有条目就地更新正文（保留其余 front-matter 字段），新条目追加到 `data/oni_rag/17_wiki_auto.md`。数据库随工具使用持续演进，人工可直接编辑任一 Markdown 文件，改动即时生效（loader 按文件 (mtime_ns, size) 签名自动重载，同一 mtime 刻度内的连续写入由 size 变化兜底识别）。
 - **写入防线**：① 结果校验——API 故障 / 错误码 / 空或过短正文在 `oni_wiki` 层被阻断，不落盘；② 写前校验——写入器用与 loader 相同的切分规则回读验证（块数不变 + 标题存在），序列化缺陷（如正文误含 `---\n\n---` 块分隔符）在落盘前被拦截，原文件保持不动；③ 原子写（tmp + `os.replace`），失败清理残留 tmp。
 - **索引**：`data/oni_rag/INDEX.md` 由 [`scripts/build_oni_index.py`](../scripts/build_oni_index.py) 重新生成（与运行期解析结果完全一致），知识库内容变化后需重跑。

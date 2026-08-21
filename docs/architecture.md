@@ -243,7 +243,7 @@ sequenceDiagram
         loop 工具调用
             Agent->>LLM: 调用 (带工具列表)
             LLM-->>Agent: 请求调用工具
-            Agent->>Tool: 执行工具 (search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url)
+            Agent->>Tool: 执行工具 (search_memory / web_search / query_oni_wiki / fetch_url)
             Tool-->>Agent: 工具结果
             Agent->>LLM: 继续对话 (含工具结果)
         end
@@ -498,7 +498,7 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 
 所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`base/tool_base.py`](../base/tool_base.py)。`ToolRegistry` 类定义于 [`base/tool_base.py`](../base/tool_base.py#L117)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
 
-**《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 与 `oni_rag_search` 两个工具以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无二进制索引 / JSON 缓存）。`query_oni_wiki` 的后台刷新拉取 bwiki API 后**写回 Markdown**（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)：已有条目就地更新、新条目追加到 `17_wiki_auto.md`），数据库随工具使用持续演进；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
+**《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 是唯一缺氧知识工具（2026-08 将原 `oni_rag_search` 搜索能力并入），以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无二进制索引 / JSON 缓存）：`top_k=1` 查找语义返回最佳条目完整内容、`top_k>1` 搜索语义返回排序列表（支持分类过滤），本地命中即后台刷新保持最新；后台刷新拉取 bwiki API 后**写回 Markdown**（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)：已有条目就地更新、新条目追加到 `17_wiki_auto.md`）；网络不可用自动回退纯本地检索；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
 
 ### 2.6.1 插件系统（运行时钩子）
 
@@ -774,7 +774,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 9 个工具：search_memory / web_search / query_oni_wiki / oni_rag_search / fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 8 个工具：search_memory / web_search / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |

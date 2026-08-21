@@ -116,17 +116,19 @@ ENABLE_SEARCH_MEMORY = True
 """是否启用长期记忆检索工具。启用后 Agent 可检索用户的长期记忆信息。"""
 
 ENABLE_QUERY_ONI_WIKI = True
-"""是否启用《缺氧》Wiki 查询工具。启用后 Agent 可查询缺氧游戏 Wiki 攻略。
+"""是否启用《缺氧》知识库查询工具（搜索 + 查找 + 实时刷新 + 离线回退）。
 
-数据源为 data/oni_rag 明文 Markdown 数据库（SSOT）；未命中时经 bwiki
-MediaWiki API 拉取并写回 Markdown（就地更新或追加到 17_wiki_auto.md），
-数据库随工具使用持续演进。"""
+数据源为 data/oni_rag 明文 Markdown 数据库（SSOT）：top_k=1 返回最佳条目完整
+内容、top_k>1 返回排序列表（支持分类过滤），本地命中即后台刷新保持最新；
+未命中时经 bwiki MediaWiki API 拉取并写回 Markdown（就地更新或追加到
+17_wiki_auto.md）；网络不可用自动回退纯本地检索。"""
 
 ENABLE_ONI_RAG_SEARCH = True
-"""是否启用《缺氧》本地 RAG 知识库工具。启用后 Agent 可检索本地缺氧知识库。
+"""【兼容别名】原《缺氧》本地 RAG 搜索开关，已随工具合并并入 ENABLE_QUERY_ONI_WIKI
+（2026-08：oni_rag_search 并入 query_oni_wiki）。
 
-运行时解析 data/oni_rag/**/*.md 明文 Markdown（无二进制索引），
-文件修改后自动热加载。"""
+保留常量仅为兼容既有 .env / settings.json 配置：任一开关开启即启用合并后的
+缺氧知识库工具（见 core/services/agent.py get_tools()）。"""
 
 ENABLE_GET_SYSTEM_TIME = True
 """是否启用系统时间查询工具。启用后 Agent 可获取服务器当前时间。"""

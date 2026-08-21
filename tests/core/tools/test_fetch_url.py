@@ -346,7 +346,7 @@ class TestFetchUrlToolRetry(unittest.IsolatedAsyncioTestCase):
 
         result = await self.tool.execute(url="http://example.com/wiki")
         self.assertIn("Cloudflare", result)
-        self.assertIn("oni_rag_search", result)
+        self.assertIn("query_oni_wiki", result)
 
     @patch("httpx.AsyncClient")
     async def test_403_three_tries_then_200(self, mock_client_class):

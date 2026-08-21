@@ -5,8 +5,8 @@ Agent 工具包 — 每个文件严格对应一个 agent 可调用工具。
 当前注册的工具（实例见 core/services/agent.py 的 _tool_registry）：
   - SearchMemoryTool         : 长期记忆检索（需 conversation_id）
   - WebSearchTool            : 联网搜索（阿里云 IQS / DuckDuckGo / Brave / Tavily）
-  - OniWikiTool              : 《缺氧》Wiki 查询（明文 Markdown 数据库）
-  - OniRagSearchTool         : 《缺氧》本地 RAG 知识库搜索
+  - OniWikiTool              : 《缺氧》知识库查询（搜索 + 查找 + 实时刷新 + 离线回退，
+                                原 oni_rag_search 已于 2026-08 并入）
   - FetchUrlTool             : URL 内容获取与可读文本提取
   - SystemTimeTool           : 服务器系统时间查询
   - GetGroupMsgHistoryTool   : 群聊历史消息查询
@@ -22,7 +22,6 @@ from .adjust_effort import AdjustEffortTool
 from .fetch_url import FetchUrlTool
 from .get_friend_msg_history import GetFriendMsgHistoryTool
 from .get_group_msg_history import GetGroupMsgHistoryTool
-from .oni_rag_search import OniRagSearchTool
 from .oni_wiki import OniWikiTool
 from .search_memory import SearchMemoryTool
 from .skill_execution import SkillExecutionTool, skill_execution_tool
@@ -34,7 +33,6 @@ __all__ = [
     "FetchUrlTool",
     "GetFriendMsgHistoryTool",
     "GetGroupMsgHistoryTool",
-    "OniRagSearchTool",
     "OniWikiTool",
     "SearchMemoryTool",
     "SkillExecutionTool",

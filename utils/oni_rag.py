@@ -1,4 +1,4 @@
-# utils/oni_rag.py
+﻿# utils/oni_rag.py
 """
 《缺氧》知识库 Markdown **读取层**（RagChunk + OniRagLoader）。
 

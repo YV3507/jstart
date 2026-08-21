@@ -9,5 +9,5 @@
   event_bindings.py  — NoneBot 绑定薄层（唯一依赖 NoneBot 的模块）
   init_modules.py    — 服务初始化注册逻辑
   services/          — 业务服务层（LLM、记忆、Agent、OCR、审核、表情包等）
-  tools/             — Agent 工具注册表（9 个内置工具）
+  tools/             — Agent 工具注册表（8 个内置工具；2026-08 将 oni_rag_search 并入 query_oni_wiki）
 """

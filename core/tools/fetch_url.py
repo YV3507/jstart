@@ -1,4 +1,4 @@
-# core/tools/fetch_url.py
+﻿# core/tools/fetch_url.py
 """
 URL 获取与内容提取工具。
 根据提供的 URL 获取网页内容并提取结构化可读文本。
@@ -325,7 +325,7 @@ class FetchUrlTool(BaseTool):
                     return (
                         f"错误：无法访问 {url}——该站点启用了 Cloudflare "
                         "交互式 JS 挑战，无法自动绕过。\n"
-                        "《缺氧》Wiki 内容请改用 oni_wiki 或 oni_rag_search "
+                        "《缺氧》Wiki 内容请改用 query_oni_wiki 工具"
                         "工具（bwiki / wiki.gg 中文版为内容一致的镜像）。"
                     )
                 logger.warning(
@@ -695,7 +695,7 @@ class FetchUrlTool(BaseTool):
                 logger.error(f"[FetchUrlTool] Cloudflare 拦截: {url}")
                 return (
                     f"错误：无法访问 {url}（HTTP 403），该网站使用了 Cloudflare 反爬保护。\n"
-                    "建议使用 oni_wiki 或 oni_rag_search 工具获取缺氧 Wiki 内容。"
+                    "建议使用 query_oni_wiki 工具获取缺氧 Wiki 内容。"
                 )
             except Exception as e:
                 logger.error(f"[FetchUrlTool] {method} 请求失败: {url} - {e}")
