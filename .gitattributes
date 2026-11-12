@@ -1,0 +1,20 @@
+# 统一换行符策略（2026-11-12 引入）：仓库内文本一律 LF。
+# 历史教训：Windows 检出时若整文件变成 CRLF，会制造 284 个文件的假 diff；
+# 加上 eol=lf 后，检出、提交、CI 三端的行尾行为一致。
+* text=auto eol=lf
+
+# Windows 批处理必须保持 CRLF，cmd 解析 goto/label 时对 LF 不友好。
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 显式声明常见二进制类型，避免被 text=auto 误判后参与换行转换。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary

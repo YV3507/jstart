@@ -8,7 +8,6 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Version](https://img.shields.io/badge/version-0.1.0-orange)](https://github.com/)
 
 当前内置 **OneBot V11**（QQ）和 **WeChat**（微信）协议适配器，可接入 QQ 生态（NapCat / LLOneBot）和微信生态（iLink）；协议抽象层使得添加新平台（Telegram、Discord 等）无需修改业务代码。所有业务逻辑只依赖 `base/` 中的协议抽象，对具体通信协议零耦合。
 

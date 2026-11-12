@@ -1,0 +1,13 @@
+Jstart
+Copyright 2026 YV3507
+
+本仓库以 Apache License, Version 2.0 授权发布，全文见 LICENSE。
+再分发时如保留本文件，请一并保留下列第三方内容声明。
+
+第三方内容声明
+--------------
+data/oni_rag/ 下的《缺氧》(Oxygen Not Included) Wiki 文本镜像采集自
+https://oxygennotincluded.wiki.gg/ 。其版权归原 Wiki 作者与站方所有，
+本仓库仅将其作为检索增强生成（RAG）语料按原样收录，不构成对这些
+文本的再授权；相关内容的使用条件以原站声明为准。
+data/oni_rag/INDEX.md 为每个内容块保留了对应的原文链接，便于溯源。
