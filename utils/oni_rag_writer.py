@@ -359,7 +359,10 @@ def append_chunk(
     """
     path = Path(file_path)
     block_text = build_chunk_text(meta, body)
-    title = str(meta.get("title") or "").strip()
+    # 校验用原始标题：序列化时首尾空白由 _yaml_scalar 加引号保留，
+    # 若用 strip() 后的值比对，含首尾空格的标题会被误判为「读不回来」。
+    raw_title = str(meta.get("title") or "")
+    title = raw_title.strip()
     if not title:
         raise ValueError(f"追加文档块缺少 title: {path}")
     # 正文含块分隔符（---\n\n---）会注入新块边界 → 序列化缺陷，拒绝写入
@@ -375,7 +378,7 @@ def append_chunk(
             new_text = block_text
         # 写前校验（回退防线）：块数 +1 且新标题可被读回；不过则不动盘
         min_blocks = len(_split_raw_blocks(text)) + 1
-        if not _validate_markdown(new_text, title, min_blocks):
+        if not _validate_markdown(new_text, raw_title, min_blocks):
             logger.warning(
                 f"[OniRagWriter] 追加校验未通过，已放弃写入: {path} ({title})"
             )
@@ -491,7 +494,10 @@ def insert_chunk(
     """
     path = Path(file_path)
     block_text = build_chunk_text(meta, body)
-    title = str(meta.get("title") or "").strip()
+    # 排序与校验都用原始标题（首尾空白由 _yaml_scalar 加引号保留），
+    # 与块内实际 title 保持一致，否则含首尾空格的标题会被误判为插入失败。
+    raw_title = str(meta.get("title") or "")
+    title = raw_title.strip()
     if not title:
         raise ValueError(f"插入文档块缺少 title: {path}")
     if _BLOCK_SEP_RE.search(body):
@@ -499,9 +505,9 @@ def insert_chunk(
     with _write_lock:
         text = path.read_text(encoding="utf-8") if path.exists() else ""
         blocks = [b for _, _, b in _split_raw_blocks(text)]
-        blocks.insert(_insert_index(blocks, title), block_text)
+        blocks.insert(_insert_index(blocks, raw_title), block_text)
         new_text = _render_blocks(blocks)
-        if not _validate_markdown(new_text, title, min_blocks=len(blocks)):
+        if not _validate_markdown(new_text, raw_title, min_blocks=len(blocks)):
             logger.warning(
                 f"[OniRagWriter] 插入校验未通过，已放弃写入: {path} ({title})"
             )
