@@ -17,8 +17,9 @@ Agent 插件钩子混入。
 
 依赖：
   - 宿主提供 self._get_cfg()（继承自 Configurable）
-  - 配置字段：enable_plugin_system, plugin_external_dir,
-    plugin_enable_list, plugin_disable_list, plugin_hook_timeout
+  - 配置字段：enable_plugin_system, plugin_enable_list,
+    plugin_disable_list, plugin_hook_timeout
+  - 插件位置：core/plugins/builtin/（唯一位置，见 core/plugins/builtin/__init__.py）
 """
 
 import asyncio
@@ -86,8 +87,9 @@ class AgentHookMixin:
                 disable_list=getattr(cfg, "plugin_disable_list", None),
             )
 
-            external_dir = getattr(cfg, "plugin_external_dir", "data/plugins")
-            await registry.discover_from_directory(external_dir)
+            # 扫描内置插件包（core/plugins/builtin）——插件唯一位置；
+            # 加载失败/无插件都不会中断主流程（discover_builtin 内部逐插件隔离）
+            await registry.discover_builtin()
 
             self._hook_registry = registry
             enabled = registry.get_enabled()

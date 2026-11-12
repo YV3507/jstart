@@ -5,9 +5,12 @@
 
 覆盖：
   - 本地知识库命中（含同标题多块）→ 返回完整正文，不调用 API
-  - 本地未命中 → API 兜底并**写回 Markdown**（新条目追加 / 就地更新）
-  - 后台刷新：内容未变不重写、内容有变就地更新（保留 front-matter）、
-    新条目追加、跳过窗口防重复拉取
+  - 本地未命中 → API 兜底并**写回 Markdown**（已有条目就地更新 / 新条目按分类落位）
+  - 新条目落位：调用方 category → Wiki categories 映射 → 99_uncategorized 兜底，
+    并按标题序插入 <分类目录>/_auto.md（不堆到文件末尾）
+  - 数据库跟随 Wiki 演进：真实缺页删本地副本；重命名就地改名；
+    **API 故障/被拦截/网络不可用绝不删除**（不确定 → 保守保留）
+  - 后台刷新：内容未变不重写、内容有变就地更新、跳过窗口防重复拉取
   - **数据保护**：所有写测试使用工作区临时目录；对真实 data/oni_rag
     仅做只读验证（命中本地、不落盘、不改变任何文件）
 """
@@ -33,6 +36,14 @@ API_NEW_ITEM = "【新条目】\n--------------------\n【类型】: 测试\n---
 
 # API_OXYGEN 经 convert_api_text_to_markdown 转换后的完整正文（含信息框表格）
 OXYGEN_CONVERTED_BODY = "## 氧气\n\n| 属性 | 值 |\n|---|---|\n| 密度 | 15.9994 克/摩尔 |\n\n氧气正文"
+
+# 无法判定分类时新条目的兜底落位（相对数据库根目录）
+UNCATEGORIZED_AUTO = Path("99_uncategorized") / "_auto.md"
+
+
+def _md_files(tmpdir: str) -> list[Path]:
+    """临时目录内全部 Markdown 文件（用于断言"未落盘"）。"""
+    return list(Path(tmpdir).rglob("*.md"))
 
 
 def _seed_file(tmpdir: str, text: str, name: str = "gases.md") -> Path:
@@ -70,10 +81,7 @@ class TestOniWikiExecute(unittest.IsolatedAsyncioTestCase):
         self.ctx.__exit__(None, None, None)
 
     def _make_tool(self) -> OniWikiTool:
-        return OniWikiTool(
-            data_dir=self.tmpdir,
-            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
-        )
+        return OniWikiTool(data_dir=self.tmpdir)
 
     async def test_local_hit_returns_content_no_api(self):
         _seed_file(self.tmpdir, CHUNK_OXYGEN)
@@ -103,16 +111,64 @@ class TestOniWikiExecute(unittest.IsolatedAsyncioTestCase):
             patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
                   new=AsyncMock(return_value=API_NEW_ITEM)) as mock_api,
             patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=[])),
         ):
             result = await tool.execute("新条目")
         self.assertIn("全新条目正文", result)
         mock_api.assert_awaited_once()
 
-        # 已写回 Markdown：loader 能读回
+        # 无法判定分类 → 落未分类目录；loader 能读回
+        self.assertTrue((Path(self.tmpdir) / UNCATEGORIZED_AUTO).exists())
         loader = OniRagLoader(data_dir=self.tmpdir)
         chunks = loader.load(force=True)
         self.assertEqual([c.title for c in chunks], ["新条目"])
         self.assertEqual(chunks[0].source_url, "https://wiki.biligame.com/oni/%E6%96%B0%E6%9D%A1%E7%9B%AE")
+
+    async def test_miss_uses_caller_category_for_routing(self):
+        """调用方 category 优先：命中时不查 Wiki 分类"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=API_NEW_ITEM)),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=[])) as mock_cats,
+        ):
+            await tool.execute("新条目", category="建筑")
+        mock_cats.assert_not_awaited()
+        self.assertTrue((Path(self.tmpdir) / "01_buildings" / "_auto.md").exists())
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
+        self.assertEqual(chunks[0].category, "建筑")
+
+    async def test_miss_uses_wiki_category_when_no_hint(self):
+        """无 category 提示 → 用 API 拉取的 Wiki categories 映射落位"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=API_NEW_ITEM)),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=["Category:资源", "Category:气体"])),
+        ):
+            await tool.execute("新条目")
+        self.assertTrue((Path(self.tmpdir) / "02_resources" / "_auto.md").exists())
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
+        self.assertEqual(chunks[0].category, "资源")
+
+    async def test_miss_category_api_failure_falls_back_uncategorized(self):
+        """分类查询失败 → 落未分类，不影响写入本身"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=API_NEW_ITEM)),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=[])),
+        ):
+            result = await tool.execute("新条目")
+        self.assertIn("全新条目正文", result)
+        self.assertTrue((Path(self.tmpdir) / UNCATEGORIZED_AUTO).exists())
 
     async def test_miss_api_fails_no_write(self):
         tool = self._make_tool()
@@ -123,19 +179,83 @@ class TestOniWikiExecute(unittest.IsolatedAsyncioTestCase):
         ):
             result = await tool.execute("X")
         self.assertIn("未找到", result)
-        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
+        self.assertIn("Wiki 上不存在", result)   # 与"上游异常"区分文案
+        self.assertEqual(_md_files(self.tmpdir), [])
+
+    async def test_miss_upstream_error_no_write(self):
+        """API 故障 / 被拦截 → 不落盘，提示按"网络不可用/上游异常"给出"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="Wiki API 查询失败: HTTP 503")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            result = await tool.execute("X")
+        self.assertIn("未找到", result)
+        self.assertIn("网络不可用", result)
+        self.assertEqual(_md_files(self.tmpdir), [])
 
     async def test_opensearch_fallback(self):
         tool = self._make_tool()
-        # 精确查询失败（返回非【 开头）→ opensearch 命中 → 二次拉取成功
+        # 精确查询明确缺页 → opensearch 命中 → 二次拉取成功
         with (
             patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
-                  new=AsyncMock(side_effect=["页面不存在", API_NEW_ITEM])),
+                  new=AsyncMock(side_effect=["页面「新条目」不存在", API_NEW_ITEM])),
             patch("core.tools.oni_wiki.search_bwiki_page",
                   new=AsyncMock(return_value=[("新条目", "https://wiki.biligame.com/oni/新条目")])),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=[])),
         ):
             result = await tool.execute("新条目")
         self.assertIn("全新条目正文", result)
+
+    async def test_miss_confirmed_not_found_cached_no_repeat_api(self):
+        """已确认"Wiki 上无此词条"→ 短期缓存，重复查询不再打 API（降低被限流风险）"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="页面「不存在的词条」不存在")) as mock_api,
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            first = await tool.execute("不存在的词条")
+            second = await tool.execute("不存在的词条")
+        self.assertEqual(first, second)
+        mock_api.assert_awaited_once()
+        self.assertEqual(_md_files(self.tmpdir), [])
+
+    async def test_miss_upstream_error_not_cached(self):
+        """上游异常不缓存 → 网络恢复后立刻重试"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="Wiki API 查询失败: HTTP 503")) as mock_api,
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            await tool.execute("X")
+            await tool.execute("X")
+        self.assertEqual(mock_api.await_count, 2)
+
+    async def test_sync_path_renames_local_copy_on_wiki_rename(self):
+        """本地未命中（查新标题）+ Wiki 已把旧标题改名 → 旧副本就地改名，不留重复"""
+        _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        renamed_api = (
+            "【液氧】\n--------------------\n【类型】: 测试\n--------------------\n液氧正文内容"
+        )
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=renamed_api)),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+            patch("core.tools.oni_wiki.fetch_page_categories", new=AsyncMock(return_value=[])),
+        ):
+            # 用旧标题作为"查询词"，但本地索引查的是新标题（模拟用户直接问新名字）
+            result = await tool._persist_and_return(
+                "液氧", "", renamed_api, previous_title="氧气"
+            )
+        self.assertIn("液氧正文内容", result)
+        titles = [c.title for c in OniRagLoader(data_dir=self.tmpdir).load(force=True)]
+        self.assertEqual(titles, ["液氧"])          # 旧标题残留已消除
+        self.assertFalse(Path(self.tmpdir, "99_uncategorized", "_auto.md").exists())
 
 
 class TestOniWikiRefresh(unittest.IsolatedAsyncioTestCase):
@@ -149,10 +269,7 @@ class TestOniWikiRefresh(unittest.IsolatedAsyncioTestCase):
         self.ctx.__exit__(None, None, None)
 
     def _make_tool(self) -> OniWikiTool:
-        return OniWikiTool(
-            data_dir=self.tmpdir,
-            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
-        )
+        return OniWikiTool(data_dir=self.tmpdir)
 
     async def test_refresh_content_unchanged_no_rewrite(self):
         # 种子块正文与 API 转换结果完全一致 → 不重写文件
@@ -190,27 +307,173 @@ class TestOniWikiRefresh(unittest.IsolatedAsyncioTestCase):
         chunks = loader.load(force=True)
         self.assertEqual(chunks[0].content.strip(), CHUNK_OXYGEN_UPDATED_BODY)
 
-    async def test_refresh_new_entry_appends_to_auto_file(self):
+    async def test_refresh_new_entry_written_to_category_dir(self):
+        """新条目按 Wiki 分类落到 <分类目录>/_auto.md（不再是单一 auto 文件末尾）"""
         tool = self._make_tool()
-        with patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
-                   new=AsyncMock(return_value=API_NEW_ITEM)):
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=API_NEW_ITEM)),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=["资源"])),
+        ):
             await tool._async_refresh("新条目")
-        auto = Path(self.tmpdir, "17_wiki_auto.md")
-        self.assertTrue(auto.exists())
-        loader = OniRagLoader(data_dir=self.tmpdir)
-        chunks = loader.load(force=True)
+        target = Path(self.tmpdir, "02_resources", "_auto.md")
+        self.assertTrue(target.exists())
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
         self.assertEqual([c.title for c in chunks], ["新条目"])
+        self.assertEqual(chunks[0].category, "资源")
         self.assertIn("全新条目正文", chunks[0].content)
+
+    async def test_refresh_real_not_found_removes_local_copy(self):
+        """真实缺页（精确缺页 + opensearch 无候选）→ 移除本地副本"""
+        _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="页面「氧气」不存在")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            await tool._async_refresh("氧气")
+        self.assertEqual(tool._find_chunks_by_title("氧气"), [])
+        # 唯一块被删 → 文件一并移除，不留空壳
+        self.assertFalse(Path(self.tmpdir, "gases.md").exists())
+
+    async def test_refresh_upstream_error_keeps_local_copy(self):
+        """API 故障 / 被拦截 / 网络不可用 → 不确定，绝不删除本地副本"""
+        p = _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        for bad in ("Wiki API 查询失败: HTTP 503", "解析页面时发生未知错误: boom"):
+            with self.subTest(bad=bad):
+                with patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                           new=AsyncMock(return_value=bad)):
+                    await tool._async_refresh("氧气")
+                self.assertEqual(len(tool._find_chunks_by_title("氧气")), 1)
+        self.assertTrue(p.exists())
+
+    async def test_refresh_redirect_renames_local_copy(self):
+        """Wiki 重定向（直接查旧标题返回新页名）→ 本地就地改名，不留重复"""
+        _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        redirected_api = (
+            "【液氧】\n--------------------\n【类型】: 测试\n"
+            "--------------------\n液氧正文"
+        )
+        with (
+            # 直接查"氧气"即拿到"液氧"页面（MW 已解析重定向）→ 可靠的重命名证据
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=redirected_api)),
+        ):
+            await tool._async_refresh("氧气")
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
+        self.assertEqual([c.title for c in chunks], ["液氧"])
+        self.assertIn("液氧正文", chunks[0].content)
+        self.assertNotIn("氧气是游戏中最重要的资源之一", chunks[0].content)
+
+    async def test_refresh_opensearch_title_change_does_not_rename(self):
+        """opensearch 模糊命中的标题 ≠ 重命名证据 → 不改本地条目，只新增/更新命中的词条"""
+        _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        matched_api = (
+            "【氧气面罩】\n--------------------\n【类型】: 测试\n"
+            "--------------------\n氧气面罩正文"
+        )
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(side_effect=["页面「氧气」不存在", matched_api])),
+            patch("core.tools.oni_wiki.search_bwiki_page",
+                  new=AsyncMock(return_value=[("氧气面罩", "https://wiki.biligame.com/oni/氧气面罩")])),
+            patch("core.tools.oni_wiki.fetch_page_categories", new=AsyncMock(return_value=[])),
+        ):
+            await tool._async_refresh("氧气")
+        titles = sorted(c.title for c in OniRagLoader(data_dir=self.tmpdir).load(force=True))
+        # 本地"氧气"保持原样（模糊命中不是改名依据），并新增"氧气面罩"
+        self.assertEqual(titles, ["氧气", "氧气面罩"])
 
     async def test_refresh_failure_no_write(self):
         tool = self._make_tool()
         with (
             patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
-                  new=AsyncMock(return_value="页面不存在")),
+                  new=AsyncMock(return_value="页面「X」不存在")),
             patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
         ):
             await tool._async_refresh("X")
-        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
+        self.assertEqual(_md_files(self.tmpdir), [])
+
+    async def test_opensearch_failure_keeps_local_copy(self):
+        """关键防线：opensearch **请求失败**（None）≠ 无候选 → 绝不删除本地副本"""
+        p = _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="页面「氧气」不存在")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=None)),
+        ):
+            await tool._async_refresh("氧气")
+        self.assertEqual(len(tool._find_chunks_by_title("氧气")), 1)
+        self.assertTrue(p.exists())
+
+    async def test_refresh_ambiguous_fetch_keeps_local_copy(self):
+        """API 故障 / 页面未返回正文 → 不确定，保留本地副本"""
+        p = _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="Wiki API 查询失败: 页面「氧气」未返回正文内容")),
+            patch("core.tools.oni_wiki.search_bwiki_page", new=AsyncMock(return_value=[])),
+        ):
+            await tool._async_refresh("氧气")
+        self.assertEqual(len(tool._find_chunks_by_title("氧气")), 1)
+        self.assertTrue(p.exists())
+
+    async def test_refresh_rename_skipped_when_target_exists(self):
+        """目标标题已在库中 → 不改名（否则会出现两个同名块，页面身份被打乱）"""
+        _seed_file(self.tmpdir, CHUNK_OXYGEN)
+        _seed_file(
+            self.tmpdir,
+            '---\ntitle: "液氧"\nsource: https://example.com/lo\n---\n\n## 液氧\n\n液氧正文\n',
+            name="liquids.md",
+        )
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value="【液氧】\n--------------------\n【类型】: 测试\n--------------------\n液氧新正文")),
+        ):
+            await tool._async_refresh("氧气")
+        titles = sorted(c.title for c in OniRagLoader(data_dir=self.tmpdir).load(force=True))
+        self.assertEqual(titles, ["氧气", "液氧"])   # 旧标题保留，不制造同名重复
+
+    async def test_refresh_wikilink_title_sanitized(self):
+        """上游标题带 [[..]] 标记 → 落库前净化，不得污染 front-matter 的 title"""
+        tool = self._make_tool()
+        mangled = (
+            "【[[精炼金属]]】\n--------------------\n【类型】: 资源\n"
+            "--------------------\n精炼金属是一种资源类型。"
+        )
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=mangled)),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=["金属"])),
+        ):
+            await tool._async_refresh("精炼金属")
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
+        self.assertEqual([c.title for c in chunks], ["精炼金属"])
+        self.assertEqual(chunks[0].category, "资源")          # 金属 → 02_resources
+        self.assertNotIn("[[", _md_files(self.tmpdir)[0].read_text(encoding="utf-8"))
+
+    async def test_refresh_wiki_category_gas_routes_to_resources(self):
+        """Wiki 用"气体"分类 → 资源目录（此前会落 99_uncategorized）"""
+        tool = self._make_tool()
+        with (
+            patch("core.tools.oni_wiki.parse_bwiki_page_by_api",
+                  new=AsyncMock(return_value=API_NEW_ITEM)),
+            patch("core.tools.oni_wiki.fetch_page_categories",
+                  new=AsyncMock(return_value=["Category:气体", "Category:未找到过时信息的页面"])),
+        ):
+            await tool._async_refresh("新条目")
+        self.assertTrue(Path(self.tmpdir, "02_resources", "_auto.md").exists())
+        chunks = OniRagLoader(data_dir=self.tmpdir).load(force=True)
+        self.assertEqual(chunks[0].category, "资源")
 
     async def test_trigger_refresh_skip_window(self):
         tool = self._make_tool()
@@ -238,16 +501,15 @@ class TestOniWikiRefresh(unittest.IsolatedAsyncioTestCase):
 class TestOniWikiDataProtection(unittest.TestCase):
     """数据保护：对真实 data/oni_rag 仅读不写。
 
-    注意：17_wiki_auto.md 是生产环境**正常存在**的自动更新文件
-    （工具使用中新增条目会追加到其中），因此不做"不得存在"断言；
-    真正的保护是执行前后的全量 mtime 快照对比——测试不得改变任何文件。
+    注意：分类目录内的 _auto.md（工具使用中新增词条的落位文件）在生产环境是
+    **正常存在**的，因此不做"不得存在"断言；真正的保护是执行前后的全量 mtime
+    快照对比——测试不得改变任何文件。
     """
 
     def test_real_data_read_only(self):
         real_dir = PROJECT_ROOT / "data" / "oni_rag"
         if not real_dir.is_dir():
             self.skipTest("真实数据目录不存在")
-        auto = real_dir / "17_wiki_auto.md"
         # 快照：记录全部文件 mtime，确保本次测试无任何写入
         before = {
             str(p): p.stat().st_mtime_ns
@@ -255,10 +517,7 @@ class TestOniWikiDataProtection(unittest.TestCase):
         }
 
         async def _run():
-            tool = OniWikiTool(
-                data_dir=str(real_dir),
-                auto_file=str(auto),
-            )
+            tool = OniWikiTool(data_dir=str(real_dir))
             with patch.object(tool, "_trigger_refresh"):
                 return await tool.execute("氧气")
 
@@ -269,24 +528,20 @@ class TestOniWikiDataProtection(unittest.TestCase):
             str(p): p.stat().st_mtime_ns
             for p in real_dir.rglob("*") if p.is_file()
         }
-        self.assertEqual(before, after, "测试不得修改任何真实数据文件（含已存在的 17_wiki_auto.md）")
+        self.assertEqual(before, after, "测试不得修改任何真实数据文件")
 
     def test_real_data_search_mode_read_only(self):
         """真实数据 + 搜索模式（top_k>1 / 分类）只读校验"""
         real_dir = PROJECT_ROOT / "data" / "oni_rag"
         if not real_dir.is_dir():
             self.skipTest("真实数据目录不存在")
-        auto = real_dir / "17_wiki_auto.md"
         before = {
             str(p): p.stat().st_mtime_ns
             for p in real_dir.rglob("*") if p.is_file()
         }
 
         async def _run():
-            tool = OniWikiTool(
-                data_dir=str(real_dir),
-                auto_file=str(auto),
-            )
+            tool = OniWikiTool(data_dir=str(real_dir))
             with patch.object(tool, "_trigger_refresh"):
                 search = await tool.execute("精炼金属", top_k=5)
                 category = await tool.execute("塑料", category="建筑", top_k=5)
@@ -300,12 +555,12 @@ class TestOniWikiDataProtection(unittest.TestCase):
             str(p): p.stat().st_mtime_ns
             for p in real_dir.rglob("*") if p.is_file()
         }
-        self.assertEqual(before, after, "测试不得修改任何真实数据文件（含已存在的 17_wiki_auto.md）")
+        self.assertEqual(before, after, "测试不得修改任何真实数据文件")
 
     def test_clear_cache_invalidates_instances(self):
         with workspace_tmpdir() as tmpdir:
             _seed_file(tmpdir, CHUNK_OXYGEN)
-            tool = OniWikiTool(data_dir=tmpdir, auto_file=str(Path(tmpdir) / "a.md"))
+            tool = OniWikiTool(data_dir=tmpdir)
             self.assertTrue(tool._rag_loader.load(force=True))
             tool._skip_until["氧气"] = 9999999999.0
             OniWikiTool._clear_cache()
@@ -341,10 +596,7 @@ class TestOniWikiSearchMode(unittest.IsolatedAsyncioTestCase):
 
     def _make_tool(self, chunks: list) -> OniWikiTool:
         from unittest.mock import MagicMock
-        tool = OniWikiTool(
-            data_dir=self.tmpdir,
-            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
-        )
+        tool = OniWikiTool(data_dir=self.tmpdir)
         loader = MagicMock()
         loader.load.return_value = chunks
         tool._rag_loader = loader
@@ -444,7 +696,7 @@ class TestOniWikiSearchMode(unittest.IsolatedAsyncioTestCase):
 
     async def test_loader_exception_handled(self):
         from unittest.mock import MagicMock
-        tool = OniWikiTool(data_dir=self.tmpdir, auto_file=str(Path(self.tmpdir) / "a.md"))
+        tool = OniWikiTool(data_dir=self.tmpdir)
         loader = MagicMock()
         loader.load.side_effect = Exception("模拟错误")
         tool._rag_loader = loader

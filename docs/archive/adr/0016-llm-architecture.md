@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**钩子面与缓存约束更新**：5 个固定钩子改为**事件总线**（`llm/before`、`llm/after`、`tool/before`、`tool/after`、`output/before` 等，支持 `priority`/`prepend`/可否决的 `waterfall`）；新增硬约束：任何触碰 **messages 前缀或工具表**的变更（配置活更新、插件贡献工具）**只在会话边界生效**，以免击穿前缀缓存。
+
 ## Context
 
 Jstart 的核心能力围绕大语言模型（LLM）构建，但 LLM 相关的架构决策长期分散在多个 ADR 和文档中：

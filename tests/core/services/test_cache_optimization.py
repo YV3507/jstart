@@ -8,7 +8,7 @@
   2. AgentService 消息序列稳定化 (_sync_messages)
   3. AgentService 工具对回收 (_find_recyclable_pairs / _recycle_tool_pairs_if_needed)
   4. AgentService 工具结果卸载 (_tool_result_for_llm / _offload_result)
-  5. AgentService 累积卸载阈值 (_check_cumulative_offload)
+  5. 工具结果内联预览（_build_inline_preview；历史 _check_cumulative_offload 已删除）
   6. AgentService 压缩历史追踪 (CompactionHistoryEntry)
   7. GlobalState 压缩域 (_CompactionDomain)
   8. 缓存健康监控增强 (滑动窗口)
@@ -392,29 +392,29 @@ class TestToolResultOffload:
 # =============================================================================
 
 class TestCumulativeOffload:
+    """工具结果内联预览（批次预算/单条卸载共用的截断助手）
+
+    历史方法 `_check_cumulative_offload`（累积卸载，仅测试调用）已删除：
+    批次级策略由 `_enforce_batch_budget` 承担（见下方 TestToolResultOffload
+    与 TestBuildToolPairSummary 对卸载行为的覆盖）。
+    """
 
     def test_below_threshold_no_change(self):
-        """低于累积阈值时不触发卸载"""
+        """未超长时原样返回（不截断）"""
         from core.services.agent import AgentService
         svc = AgentService(cfg=MOCK_AGENT_CFG)
-        results = [{"role": "tool", "content": "small"}, {"role": "tool", "content": "also small"}]
-        total = 20
-        processed = svc._check_cumulative_offload(results, total, MOCK_AGENT_CFG)
-        assert processed == results
+        content = "small content"
+        assert svc._build_inline_preview(content, max_chars=500) == content
 
     def test_above_threshold_truncates(self):
-        """超过累积阈值时截断所有结果"""
+        """超长内容被截断并标注截断字符数"""
         from core.services.agent import AgentService
         svc = AgentService(cfg=MOCK_AGENT_CFG)
-        results = [
-            {"role": "tool", "content": "x" * 1000},
-            {"role": "tool", "content": "small"},
-        ]
-        total = 160000  # > 150000
-        processed = svc._check_cumulative_offload(results, total, MOCK_AGENT_CFG)
-        # 第一个结果被截断
-        assert len(processed[0]["content"]) < 1000
-        assert "已截断" in processed[0]["content"]
+        content = "x" * 1000
+        preview = svc._build_inline_preview(content, max_chars=500)
+        assert len(preview) < 1000
+        assert preview.startswith("x" * 500)
+        assert "已截断" in preview
 
 
 # =============================================================================

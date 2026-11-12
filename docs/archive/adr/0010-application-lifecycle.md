@@ -2,8 +2,10 @@
 
 - **Date**: 2026-06-22
 - **Last reviewed**: 2026-07-14
-- **Status**: Accepted
+- **Status**: Accepted（cache cleaner 登记部分已由 ADR-0019 取代）
 - **Deciders**: Jstart Team
+
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**副作用回退机制被取代**：`register_cache_cleaner()` 的「人工登记清理器」约定由**可回退 effect 自动追踪**取代（`ctx.effect` 在组件卸载时按 LIFO 回退，漏登记不再静默泄漏）；启动/关闭时序改由组件树生命周期承载。过渡期 cleaner 保留为逃生舱，一个版本周期后删除。
 
 ## Context
 

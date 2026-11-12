@@ -23,7 +23,6 @@ PRESET = {
         "ENABLE_LONG_TERM_MEMORY": False,
         "MEMORY_SUMMARY_ENABLE": False,
         "ENABLE_CONTEXT_SECURITY_SCAN": False,
-        "ENABLE_MEME_DECISION": False,
         "RATELIMIT_MAX_REQUESTS": 10,
         "GLOBAL_RATELIMIT_REQUESTS": 20,
         "ENABLE_AGENT": False,

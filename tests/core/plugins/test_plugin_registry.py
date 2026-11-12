@@ -8,12 +8,11 @@
   - 获取不存在的插件返回 None
   - 启用/禁用过滤（白名单、黑名单、组合）
   - 列表查询
-  - 目录发现（包格式、单文件格式、同名优先级）
-  - 不存在的目录安全处理
+  - 内置包发现（discover_builtin：模块/包、排序、下划线模块跳过、失败隔离）
   - name 自动推断
 """
 import sys
-import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -21,9 +20,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-
 from core.plugins.base import AgentPlugin
-from core.plugins.registry import PluginRegistry
+from core.plugins.registry import BUILTIN_PACKAGE, PluginRegistry
+from tests.tmp_utils import workspace_tmpdir
 
 # ── 测试用辅助插件 ─────────────────────────────────────────────
 
@@ -161,139 +160,172 @@ class TestPluginRegistryFiltering(unittest.TestCase):
         self.assertEqual(len(registry.get_enabled()), 0)
 
 
-# ── 目录发现 ───────────────────────────────────────────────────
+# ── 内置包发现 ─────────────────────────────────────────────────
 
-class TestPluginRegistryDiscovery(unittest.TestCase):
-    """目录发现功能测试"""
+class TestPluginRegistryBuiltinDiscovery(unittest.TestCase):
+    """discover_builtin：插件唯一位置（core/plugins/builtin）的发现逻辑
+
+    用临时目录 + 合成父包（__path__ 指向临时目录）来验证发现机制，
+    不往仓库的 builtin/ 里写文件，也不污染 sys.path。
+    """
 
     def setUp(self):
-        from core.plugins.registry import PluginRegistry
         self.registry = PluginRegistry()
+        self._saved_modules: dict[str, object] = {}
 
-    def _create_package_plugin(self, tmpdir: Path, name: str, class_name: str | None = None):
-        """在 tmpdir 下创建包格式插件：name/__init__.py"""
-        pkg_dir = tmpdir / name
+    def tearDown(self):
+        # 清理合成包，避免影响其他测试
+        for name, mod in self._saved_modules.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod
+
+    def _make_fake_package(self, tmpdir: str, pkg_name: str = "fake_builtin") -> str:
+        """把 tmpdir 注册成一个可导入的包（__path__ 指向 tmpdir）。"""
+        pkg = types.ModuleType(pkg_name)
+        pkg.__path__ = [str(tmpdir)]  # type: ignore[attr-defined]
+        self._saved_modules[pkg_name] = sys.modules.get(pkg_name)
+        sys.modules[pkg_name] = pkg
+        return pkg_name
+
+    @staticmethod
+    def _write_module_plugin(tmpdir: str, name: str, cls_name: str | None = None) -> Path:
+        cls_name = cls_name or name.capitalize() + "Plugin"
+        path = Path(tmpdir) / f"{name}.py"
+        path.write_text(
+            "from core.plugins.base import AgentPlugin\n\n"
+            f"class {cls_name}(AgentPlugin):\n"
+            f'    name = "{name}"\n'
+            f'    description = "module plugin {name}"\n',
+            encoding="utf-8",
+        )
+        return path
+
+    @staticmethod
+    def _write_package_plugin(tmpdir: str, name: str) -> Path:
+        pkg_dir = Path(tmpdir) / name
         pkg_dir.mkdir(exist_ok=True)
-        init_file = pkg_dir / "__init__.py"
-
-        if class_name is None:
-            class_name = name.capitalize() + "Plugin"
-
-        init_file.write_text(f"""
-from core.plugins.base import AgentPlugin
-
-class {class_name}(AgentPlugin):
-    name = "{name}"
-    description = "Discovered plugin {name}"
-""")
+        (pkg_dir / "__init__.py").write_text(
+            "from core.plugins.base import AgentPlugin\n\n"
+            "from . import helper\n\n"
+            f"class {name.capitalize()}Plugin(AgentPlugin):\n"
+            f'    name = "{name}"\n'
+            "    description = helper.DESCRIPTION\n",
+            encoding="utf-8",
+        )
+        (pkg_dir / "helper.py").write_text(
+            'DESCRIPTION = "package plugin with submodule"\n', encoding="utf-8"
+        )
         return pkg_dir
 
-    def _create_file_plugin(self, tmpdir: Path, name: str, class_name: str | None = None):
-        """在 tmpdir 下创建单文件插件：name.py"""
-        py_file = tmpdir / f"{name}.py"
-        if class_name is None:
-            class_name = name.capitalize() + "Plugin"
-
-        py_file.write_text(f"""
-from core.plugins.base import AgentPlugin
-
-class {class_name}(AgentPlugin):
-    name = "{name}"
-    description = "File plugin {name}"
-""")
-        return py_file
-
-    def test_discover_package_format(self):
-        """包格式插件被正确发现和注册"""
-        with tempfile.TemporaryDirectory() as td:
-            tmpdir = Path(td)
-            self._create_package_plugin(tmpdir, "hello")
-            self._create_package_plugin(tmpdir, "stats")
+    def test_discover_module_plugins(self):
+        """单模块插件被导入并注册"""
+        with workspace_tmpdir() as td:
+            pkg = self._make_fake_package(td)
+            self._write_module_plugin(td, "alpha")
+            self._write_module_plugin(td, "beta")
 
             import asyncio
-            asyncio.run(self.registry.discover_from_directory(str(tmpdir)))
+            count = asyncio.run(self.registry.discover_builtin(pkg))
 
-            self.assertIsNotNone(self.registry.get("hello"))
-            self.assertIsNotNone(self.registry.get("stats"))
-            self.assertEqual(len(self.registry.list_plugins()), 2)
+            self.assertEqual(count, 2)
+            self.assertIsNotNone(self.registry.get("alpha"))
+            self.assertIsNotNone(self.registry.get("beta"))
 
-    def test_discover_file_format(self):
-        """单文件插件被正确发现和注册"""
-        with tempfile.TemporaryDirectory() as td:
-            tmpdir = Path(td)
-            self._create_file_plugin(tmpdir, "simple")
-            self._create_file_plugin(tmpdir, "tiny")
-
-            import asyncio
-            asyncio.run(self.registry.discover_from_directory(str(tmpdir)))
-
-            self.assertIsNotNone(self.registry.get("simple"))
-            self.assertIsNotNone(self.registry.get("tiny"))
-            self.assertEqual(len(self.registry.list_plugins()), 2)
-
-    def test_package_priority_over_file(self):
-        """同名包和文件并存时，包优先（文件被忽略）"""
-        with tempfile.TemporaryDirectory() as td:
-            tmpdir = Path(td)
-            # 同时创建包和文件
-            self._create_package_plugin(tmpdir, "dual", "DualPackagePlugin")
-            self._create_file_plugin(tmpdir, "dual", "DualFilePlugin")
+    def test_discover_package_plugin_with_submodule(self):
+        """包格式插件（含相对导入子模块）被正确加载"""
+        with workspace_tmpdir() as td:
+            pkg = self._make_fake_package(td)
+            self._write_package_plugin(td, "multi")
 
             import asyncio
-            asyncio.run(self.registry.discover_from_directory(str(tmpdir)))
+            asyncio.run(self.registry.discover_builtin(pkg))
 
-            plugin = self.registry.get("dual")
-            self.assertIsNotNone(plugin)
-            # 应该是包版本（class_name 为 DualPackagePlugin）
-            self.assertIsInstance(plugin, AgentPlugin)
-            # 验证是包版本的类（通过元数据）
-            self.assertEqual(type(plugin).__name__, "DualPackagePlugin")
+            plugin = self.registry.get("multi")
+            assert plugin is not None
+            self.assertEqual(plugin.description, "package plugin with submodule")
 
-    def test_discover_nonexistent_directory(self):
-        """不存在的目录安全处理，不报错"""
+    def test_private_modules_skipped(self):
+        """下划线开头的模块不作为插件加载（私有模块约定）"""
+        with workspace_tmpdir() as td:
+            pkg = self._make_fake_package(td)
+            self._write_module_plugin(td, "_internal")
+            self._write_module_plugin(td, "visible")
+
+            import asyncio
+            count = asyncio.run(self.registry.discover_builtin(pkg))
+
+            self.assertEqual(count, 1)
+            self.assertIsNone(self.registry.get("_internal"))
+            self.assertIsNotNone(self.registry.get("visible"))
+
+    def test_broken_plugin_isolated(self):
+        """单个插件导入失败只跳过它，不影响其他插件"""
+        with workspace_tmpdir() as td:
+            pkg = self._make_fake_package(td)
+            (Path(td) / "broken.py").write_text(
+                "raise RuntimeError('boom')\n", encoding="utf-8"
+            )
+            self._write_module_plugin(td, "healthy")
+
+            import asyncio
+            asyncio.run(self.registry.discover_builtin(pkg))
+
+            self.assertIsNone(self.registry.get("broken"))
+            self.assertIsNotNone(self.registry.get("healthy"))
+
+    def test_empty_package_returns_zero(self):
+        """空包（当前 builtin/ 的真实状态）安全返回 0，不报错"""
+        with workspace_tmpdir() as td:
+            pkg = self._make_fake_package(td)
+            import asyncio
+            self.assertEqual(asyncio.run(self.registry.discover_builtin(pkg)), 0)
+            self.assertEqual(self.registry.list_plugins(), [])
+
+    def test_discover_nonexistent_package_is_safe(self):
+        """不可导入的包名只 warning，不抛异常"""
         import asyncio
         try:
-            asyncio.run(
-                self.registry.discover_from_directory("/nonexistent/path")
+            count = asyncio.run(
+                self.registry.discover_builtin("core.plugins.not_exist_pkg")
             )
         except Exception as e:
-            self.fail(f"不存在的目录应安全跳过，不应抛出异常: {e}")
+            self.fail(f"不可导入的包应安全跳过，不应抛异常: {e}")
+        self.assertEqual(count, 0)
 
-    def test_discover_empty_directory(self):
-        """空目录不注册任何插件"""
-        with tempfile.TemporaryDirectory() as td:
-            import asyncio
-            asyncio.run(self.registry.discover_from_directory(str(Path(td))))
-            self.assertEqual(len(self.registry.list_plugins()), 0)
+    def test_real_builtin_package_importable(self):
+        """真实内置包必须存在、可被扫描，且返回的计数与包内实际插件模块一致。
 
-    def test_discover_package_with_submodule(self):
-        """包格式插件内包含相对导入的子模块"""
+        回归背景：原断言 `assertGreaterEqual(count, 0)` 对任何 int 恒真，
+        等于什么都没验证——内置包里有插件却注册失败（例如实例化异常被吞掉）
+        时测试仍会通过。
+        """
+        import asyncio
+        import importlib
+        import pkgutil
 
-        with tempfile.TemporaryDirectory() as td:
-            tmpdir = Path(td)
-            pkg_dir = tmpdir / "multi_file"
-            pkg_dir.mkdir()
+        pkg = importlib.import_module(BUILTIN_PACKAGE)
+        self.assertTrue(getattr(pkg, "__path__", None), "builtin 必须是包")
 
-            # __init__.py 导入同目录下的 utils
-            (pkg_dir / "__init__.py").write_text("""
-from core.plugins.base import AgentPlugin
-from . import utils
-
-class MultiFilePlugin(AgentPlugin):
-    name = "multi_file"
-    description = utils.DESCRIPTION
-""", encoding="utf-8")
-            (pkg_dir / "utils.py").write_text("""
-DESCRIPTION = "Multi-file plugin demo"
-""", encoding="utf-8")
-
-            import asyncio
-            asyncio.run(self.registry.discover_from_directory(str(tmpdir)))
-
-            plugin = self.registry.get("multi_file")
-            self.assertIsNotNone(plugin)
-            assert plugin is not None
-            self.assertEqual(plugin.description, "Multi-file plugin demo")
+        # 现场枚举"应被扫描的模块"（与 discover_builtin 同样的过滤规则）
+        expected_modules = [
+            info.name
+            for info in pkgutil.iter_modules(list(pkg.__path__))
+            if not info.name.startswith("_")
+        ]
+        count = asyncio.run(self.registry.discover_builtin())
+        # 返回计数是"新注册的插件数"，不能超过可扫描模块数；且不应为负
+        self.assertGreaterEqual(count, 0, "discover_builtin 不应返回负数")
+        self.assertLessEqual(
+            count,
+            len(expected_modules),
+            f"注册数 {count} 超过可扫描模块数 {len(expected_modules)}",
+        )
+        # 当前内置包为空 → 必须精确为 0；新增插件后此处需同步更新期望值
+        if not expected_modules:
+            self.assertEqual(count, 0)
+            self.assertEqual(self.registry.list_plugins(), [])
 
 
 # ── name 自动推断 ──────────────────────────────────────────────

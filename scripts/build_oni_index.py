@@ -1,11 +1,11 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # scripts/build_oni_index.py
 """
 重新生成 data/oni_rag/INDEX.md（缺氧知识库文档索引）。
 
 索引与运行期读取完全一致：通过 OniRagLoader 解析全部 Markdown 文档块，
 按 分类 → 文件（stem）→ 文档块 分组输出，统计数来自实际解析结果，
-避免手工维护导致的计数漂移（如块数变化、新条目追加到 17_wiki_auto.md 后）。
+避免手工维护导致的计数漂移（如块数变化、新条目按分类写入 <分类目录>/_auto.md 后）。
 
 用法:
     python scripts/build_oni_index.py [data_dir]   # 默认 data/oni_rag
@@ -13,6 +13,7 @@
 
 import sys
 from collections import OrderedDict
+from collections.abc import Mapping
 from pathlib import Path
 
 # 保证脚本可从任意工作目录运行
@@ -44,7 +45,7 @@ def _group_chunks(chunks: list[RagChunk]) -> OrderedDict[str, OrderedDict[str, l
     return groups
 
 
-def _ordered_categories(groups: dict[str, object]) -> list[str]:
+def _ordered_categories(groups: Mapping[str, object]) -> list[str]:
     """分类输出顺序：既有约定顺序在前，其余按名称排序在后。"""
     known = [c for c in CATEGORY_ORDER if c in groups]
     extra = sorted(c for c in groups if c not in CATEGORY_ORDER)

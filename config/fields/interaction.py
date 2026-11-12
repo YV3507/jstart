@@ -21,11 +21,13 @@ ENABLE_AUTO_LEARN_MFACE = False
 MEME_STORAGE_PATH = "data/memes/images"
 """表情包图片存储目录。自动收集的表情图片保存到该路径下。"""
 
-ENABLE_MEME_DECISION = True
-"""是否启用表情包决策。启用后根据回复内容自动匹配并发送合适的表情包。"""
-
 MEME_LIST_PAGE_SIZE = 10
 """表情包列表每页显示数量。供 WebUI 或命令分页展示表情包使用。"""
+
+# 已删除：ENABLE_MEME_DECISION（"LLM表情决策"）。
+# 该开关从未被任何代码消费——表情包的解析与发送由 MessageSender + MemeService
+# 直接完成，链路中没有 LLM 决策环节（core/services/meme.py 无相关逻辑）。
+# 需要真正的 LLM 表情决策时应先实现功能，再补配置项与元数据。
 
 
 # =============================================================================
@@ -45,6 +47,5 @@ FIELD_META = {
     "enable_auto_learn_mface": {"label": "自动学习商城表情", "section": "interaction/meme"},
     "meme_storage_path": {"visibility": "read_only",
                           "label": "表情包存储路径", "section": "interaction/meme"},
-    "enable_meme_decision": {"label": "LLM表情决策", "section": "interaction/meme"},
     "meme_list_page_size": {"label": "表情列表分页大小", "section": "interaction/meme"},
 }

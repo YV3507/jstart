@@ -5,6 +5,9 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：本 ADR 的结论（绑定集中在 `core/event_bindings.py`、业务零框架依赖）**保留**，但绑定操作的定位方式被修订：matcher/装饰器注册与 `RuntimeProtocol` 的生命周期钩子（`on_startup`/`on_shutdown`）**都是对框架环境的写操作**，须经 `ctx.effect` 登记以支持回退；固定生命周期钩子并入事件总线（`service/changed`、`hmr/reload` 等）。
+
+
 ## Context
 
 NoneBot 2 是插件化框架，典型使用方式是多文件注册。

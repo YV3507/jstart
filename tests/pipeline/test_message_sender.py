@@ -100,7 +100,6 @@ from core.config_view import ContextConfig
 _MOCK_CTX_CFG = ContextConfig(
     max_message_length=4000,
     forward_threshold=0,
-    enable_meme_decision=True,
     parse_cache_size=200,
     parse_cache_ttl=300,
     max_context_length=4000,
@@ -112,7 +111,6 @@ _MOCK_CTX_CFG = ContextConfig(
 _MOCK_CTX_CFG_FORWARD = ContextConfig(
     max_message_length=4000,
     forward_threshold=100,
-    enable_meme_decision=True,
     parse_cache_size=200,
     parse_cache_ttl=300,
     max_context_length=4000,

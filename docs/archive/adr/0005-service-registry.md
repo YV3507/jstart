@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：本 ADR 的「服务定位器」结论**保留**，但注入语义被加强：组件必须**声明依赖**（`inject`）、同一键**只能有一个 provider**（单源约束）、依赖解析以 **provider 身份**参与重算（provider 换人或跨越 ACTIVE 边界 → 依赖者自动 unload/reload）、`isolate` 由测试辅助升级为一等 realm 语义。`Services.xxx()` 降级为 `ctx.get(...)` 的兼容糖，最终由上下文访问取代。
+
 ## Context
 
 多个服务之间存在复杂依赖关系。

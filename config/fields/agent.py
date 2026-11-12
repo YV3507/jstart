@@ -76,10 +76,13 @@ CUMULATIVE_OFFLOAD_THRESHOLD = 150000
 # =============================================================================
 
 ENABLE_PLUGIN_SYSTEM = True
-"""是否启用 Agent 插件系统。关闭后所有插件不再生效，即使插件文件存在于目录中。"""
+"""是否启用 Agent 插件系统。关闭后所有插件不再生效（内置插件包存在也不加载）。
 
-PLUGIN_EXTERNAL_DIR = "data/plugins"
-"""外部插件目录（相对于项目根目录）。用户将 .py 文件或包放入此目录后自动发现并注册。"""
+插件唯一位置为 core/plugins/builtin/（仓库内代码，随版本发布/回滚、可 review、
+被测试与类型检查覆盖）。历史配置项 PLUGIN_EXTERNAL_DIR（data/plugins）已移除：
+插件与主进程同权，不应放在不受版本控制、且与沙箱化 Skills 形成安全等级倒挂的
+data/ 目录下。需要用户可热插拔且不可信的代码请使用 Skills（data/skills/）。
+"""
 
 PLUGIN_ENABLE_LIST: list[str] = []
 """启用的插件名称白名单。空列表表示全部启用（除非被禁用列表排除）。"""
@@ -120,8 +123,13 @@ ENABLE_QUERY_ONI_WIKI = True
 
 数据源为 data/oni_rag 明文 Markdown 数据库（SSOT）：top_k=1 返回最佳条目完整
 内容、top_k>1 返回排序列表（支持分类过滤），本地命中即后台刷新保持最新；
-未命中时经 bwiki MediaWiki API 拉取并写回 Markdown（就地更新或追加到
-17_wiki_auto.md）；网络不可用自动回退纯本地检索。"""
+未命中时经 bwiki MediaWiki API 拉取并写回 Markdown——已有条目就地更新，新条目
+按分类落到 <分类目录>/_auto.md（分类词汇分两层：用户输入词表 + Wiki 分类词表；
+判定不出则落 99_uncategorized/），并按标题序插入；Wiki 侧删除/重命名时同步
+移除/改名本地副本——删除仅在确认真实缺页（API 回报 missingtitle / pageid=-1）
+时执行，"有页面但无正文""opensearch 请求失败"等一律视为不确定、绝不删除；
+页面标题取 API 规范化页名并去除 [[..]] 等 wiki 标记，避免污染本地条目名。
+网络不可用自动回退纯本地检索。"""
 
 ENABLE_ONI_RAG_SEARCH = True
 """【兼容别名】原《缺氧》本地 RAG 搜索开关，已随工具合并并入 ENABLE_QUERY_ONI_WIKI

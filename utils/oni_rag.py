@@ -1,9 +1,17 @@
-﻿# utils/oni_rag.py
+# utils/oni_rag.py
 """
 《缺氧》知识库 Markdown **读取层**（RagChunk + OniRagLoader）。
 
 数据模型：data/oni_rag/**/*.md 明文 Markdown 是《缺氧》数据库的唯一事实来源
 （SSOT），运行时解析、无二进制索引。本模块只负责**读取**：
+
+核心特征（数据模型不变量）——本数据库是《缺氧》Wiki 的**镜像**，Wiki 侧会持续
+**新增 / 删除 / 大改**词条，因此它不是静态语料，而是随 Wiki 演进的活数据。
+读写逻辑都必须假定：
+  - 词条会被**新增** → 需落到正确的分类文件与位置，而非简单堆到某个文件末尾；
+  - 词条会被**删除 / 重命名** → 本地副本需相应移除 / 改名，避免过期残留；
+  - 词条会被**大改** → 正文与 section 结构变化，同页多块需整体同步（同页块以
+    `source` 为页面键，见 utils/oni_rag_index.py 的 page_key）。
 
   - RagChunk     — 文档块数据结构（front-matter + 正文）
   - OniRagLoader — 目录扫描 / Markdown 解析 / 文档块切分 / mtime 签名缓存
@@ -19,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from utils.infra.logger import logger
+from utils.oni_rag_writer import unquote_scalar
 
 
 @dataclass
@@ -31,6 +40,10 @@ class RagChunk:
     section: str
     content: str
     file_path: str
+    # 块唯一标识（front-matter 的 id；部分历史数据被截断，仅作辅助键）
+    id: str = ""
+    # 二级分类（front-matter 的 subcategory，如 resources_gas）
+    subcategory: str = ""
 
 
 class OniRagLoader:
@@ -82,6 +95,8 @@ class OniRagLoader:
         result = {
             "title": "",
             "category": "",
+            "subcategory": "",
+            "id": "",
             "tags": [],
             "source_url": "",
             "section": "",
@@ -90,16 +105,22 @@ class OniRagLoader:
         for line in header_text.strip().split("\n"):
             line = line.strip()
             if line.startswith("title:"):
-                result["title"] = line[len("title:"):].strip().strip('"').strip("'")
+                result["title"] = unquote_scalar(line[len("title:"):])
                 in_tags_list = False
             elif line.startswith("category:"):
-                result["category"] = line[len("category:"):].strip().strip('"').strip("'")
+                result["category"] = unquote_scalar(line[len("category:"):])
+                in_tags_list = False
+            elif line.startswith("subcategory:"):
+                result["subcategory"] = unquote_scalar(line[len("subcategory:"):])
+                in_tags_list = False
+            elif line.startswith("id:"):
+                result["id"] = unquote_scalar(line[len("id:"):])
                 in_tags_list = False
             elif line.startswith("source:"):
-                result["source_url"] = line[len("source:"):].strip().strip('"').strip("'")
+                result["source_url"] = unquote_scalar(line[len("source:"):])
                 in_tags_list = False
             elif line.startswith("section:"):
-                result["section"] = line[len("section:"):].strip().strip('"').strip("'")
+                result["section"] = unquote_scalar(line[len("section:"):])
                 in_tags_list = False
             elif line.startswith("tags:"):
                 # tags 支持三种格式：
@@ -112,20 +133,18 @@ class OniRagLoader:
                 if tag_part.startswith("["):
                     inner = tag_part.strip("[]")
                     result["tags"] = [
-                        t.strip().strip('"').strip("'")
+                        unquote_scalar(t)
                         for t in inner.split(",") if t.strip()
                     ]
                 elif tag_part:
                     result["tags"] = [
-                        t.strip().strip('"').strip("'")
+                        unquote_scalar(t)
                         for t in tag_part.split(",") if t.strip()
                     ]
             elif line.startswith("- "):
                 # YAML 列表项：仅当处于 tags 列表上下文时收集
                 if in_tags_list:
-                    result["tags"].append(
-                        line[2:].strip().strip('"').strip("'")
-                    )
+                    result["tags"].append(unquote_scalar(line[2:]))
             else:
                 # 其他键出现则退出 tags 列表上下文
                 in_tags_list = False
@@ -167,6 +186,8 @@ class OniRagLoader:
                 section=meta["section"] or "",
                 content=body,
                 file_path=str(file_path),
+                id=meta["id"] or "",
+                subcategory=meta["subcategory"] or "",
             ))
 
         return chunks

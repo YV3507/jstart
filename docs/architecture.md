@@ -1,4 +1,4 @@
-﻿# 架构设计文档
+# 架构设计文档
 
 > 本文档是 Jstart 整体架构、核心组件、数据流与关键设计决策的权威说明，面向二次开发与维护。
 > 阅读建议：新读者从 [一、概述](#一概述) 开始，按目录顺序阅读；已熟悉系统的开发者可直接跳到感兴趣的小节。
@@ -129,6 +129,10 @@ graph LR
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
 ### 2.2 服务定位器模式
+
+> **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：组件将**声明依赖**
+> （coeffect）并由运行时在依赖齐备时激活；同一键**只能有一个 provider**（单源），依赖解析以 provider
+> 身份参与重算；`isolate` 升级为一等 realm 语义。`Services.xxx()` 降级为 `ctx.get(...)` 的兼容糖。
 
 所有核心服务（LLM、Memory、OCR、Audit、Meme、ImageCaption、Agent）均通过全局单例 `ServiceRegistry` 管理。
 
@@ -315,6 +319,11 @@ sequenceDiagram
 
 ### 2.4 配置管理与热重载
 
+> **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：53 个 `ENABLE_*` 开关将收敛为
+> **声明式组件树**（条目的 `disabled` / `config`），配置预设的作用对象由「字段」扩展为「树」；
+> 组件内配置变更走**活更新**（只重启该组件，不重新导入模块），结构性变更才重导入。
+> 字段与树的双轨期带**双向一致性校验**。在 P1/P4 落地前，本节字段机制仍然有效。
+
 #### 2.4.1 加载优先级与预设
 
 配置加载优先级：系统环境变量 > `.env` 文件 > `config/settings.json`（WebUI 持久化）> `CONFIG_PRESET` 预设 > `config/fields/*.py` 默认值（注入 .env / JSON 时均不覆盖已有的系统环境变量）。
@@ -498,7 +507,7 @@ Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` �
 
 所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`base/tool_base.py`](../base/tool_base.py)。`ToolRegistry` 类定义于 [`base/tool_base.py`](../base/tool_base.py#L117)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
 
-**《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 是唯一缺氧知识工具（2026-08 将原 `oni_rag_search` 搜索能力并入），以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无二进制索引 / JSON 缓存）：`top_k=1` 查找语义返回最佳条目完整内容、`top_k>1` 搜索语义返回排序列表（支持分类过滤），本地命中即后台刷新保持最新；后台刷新拉取 bwiki API 后**写回 Markdown**（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)：已有条目就地更新、新条目追加到 `17_wiki_auto.md`）；网络不可用自动回退纯本地检索；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
+**《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 是唯一缺氧知识工具（2026-08 将原 `oni_rag_search` 搜索能力并入），以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无落盘二进制索引 / JSON 缓存；检索用内存派生索引 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)：CJK bigram 倒排 + BM25 + 标题/标签加权）：`top_k=1` 查找语义返回最佳条目完整内容（同页多块按 `page_key` 聚合）、`top_k>1` 搜索语义返回排序列表（支持分类过滤），本地命中即后台刷新保持最新。该数据库是《缺氧》Wiki 的**镜像**（Wiki 侧持续新增/删除/大改词条），后台刷新拉取 bwiki API 后按变更类型写回 Markdown（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）：新增按分类落到 `<分类目录>/_auto.md`（判定不出落 `99_uncategorized/`）并按标题序插入、大改就地更新、重命名就地改名（依据 MediaWiki 解析重定向后的规范化页名）、删除仅在确认真实缺页时移除本地副本——上游信号严格区分：缺页只认 `missingtitle`/`pageid=-1`，"有页面无正文"与 opensearch 请求失败都算"不确定"，API 故障/被拦截/网络抖动一律不删；页面标题统一经 `strip_wiki_markup()` 净化，避免 `[[..]]` 标记污染条目名；网络不可用自动回退纯本地检索；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
 
 ### 2.6.1 插件系统（运行时钩子）
 
@@ -512,7 +521,12 @@ Agent 提供一套**轻量级插件系统**，允许在不修改核心代码的�
 | `on_after_tool` | 工具执行后 | 脱敏/润色工具结果 |
 | `on_before_output` | 最终回复输出前 | 追加来源引用、格式调整 |
 
-插件通过目录发现自动注册（`data/plugins/`，每个插件一个目录），继承 `AgentPlugin` ABC 即可。插件框架位于 [`core/plugins/`](../core/plugins/)（零依赖核心），桥接层为 [`core/services/agent_hook_mixin.py`](../core/services/agent_hook_mixin.py)（安全隔离插件异常/超时）。
+插件通过**内置包发现**自动注册（`core/plugins/builtin/`，每个插件一个子包——插件是仓库内同权代码，不进 `data/`），继承 `AgentPlugin` ABC 即可。插件框架位于 [`core/plugins/`](../core/plugins/)（零依赖核心），桥接层为 [`core/services/agent_hook_mixin.py`](../core/services/agent_hook_mixin.py)（安全隔离插件异常/超时）。
+
+> **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：上表的 5 个固定钩子将改为
+> **事件总线**（`llm/before`、`tool/after`、`send/before` 等，支持 `priority`/`prepend`/可否决的 `waterfall`，
+> 监听器随组件自动释放），并把生效范围从「仅 Agent 路径」扩展到**直答路径与整条管线**；
+> 插件启用方式由全局开关升级为**声明式组件树 + 会话级约定启用**。当前 5 钩子写法在 P2 前仍然有效。
 
 详细说明见独立文档：[插件开发指南](plugin-development.md)。
 
@@ -771,6 +785,10 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 
 扩展 Jstart 添加新服务、Agent 工具、命令、协议适配器的方法详见独立文档：[二次开发指南](dev-guide.md)。
 
+> **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：下表「添加新服务 / 新工具 /
+> 新协议适配器 / 管理缓存状态」的步骤将改为**声明 `inject`/`provide` 的组件** + `ctx.effect` 托管副作用，
+> 组件经**组件树**（条目 `id`/`config`/`disabled`）启用，不再改 `agent._tool_registry` 或手工注册清理器。
+
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
@@ -783,6 +801,10 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 ---
 
 ## 七、全局状态管理
+
+> **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：全局状态的「人工登记清理器 +
+> 热重载统一清空」将被**组件 effect 自动追踪**（LIFO 回退）取代；跨重载**不再保留**组件内存状态，
+> 需延续的状态应放入更长寿命的依赖（服务）。在 P3 落地前，本节机制仍然有效。
 
 所有全局可变状态拆分为独立模块，每个模块管理一个独立的状态域，互不耦合。`utils/state/domains.py` 中的域类（`GlobalState`）通过属性委托组合这些模块，提供统一的 `reset()` 接口（热重载时调用，覆盖全部域）。
 
@@ -843,6 +865,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | [ADR-0016](archive/adr/0016-llm-architecture.md) | LLM 交互架构 | Accepted |
 | [ADR-0017](archive/adr/0017-webui-shared-shared-layer.md) | 双端共享代码层（webui-shared） | Accepted |
 | [ADR-0018](archive/adr/0018-config-field-meta-colocation.md) | 配置字段元数据内聚（FIELD_META co-location + 派生层正名） | Accepted |
+| [ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md) | 上下文范式与插件树（可回退 effect / 反应式 coeffect / 声明式组件树 / HMR） | Accepted（P0–P5 分期实施中） |
 
 > **评审周期**：每季度评审一次 ADR，确认各决策仍符合当前业务需求。评审结论更新对应 ADR 的 `Status` 字段（可取值：Accepted / Deprecated / Superseded）。
 

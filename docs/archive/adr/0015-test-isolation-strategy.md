@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**能力升级**：`ServiceRegistry.isolate()` 由测试专用辅助升级为一等 **isolate realm**（同一键在不同 realm 解析）；测试隔离继续可用，并扩展支持「每会话 realm」。隔离语义与 provider 单源约束共同生效。
+
 ## Context
 
 Jstart 大量使用全局可变状态（`ServiceRegistry`、模块级变量、NoneBot 模块缓存等），导致测试面临三个问题：

@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**新增约束**：所有组件生命周期 transition 必须经**全局编排队列 + per-fiber 锁**串行化，状态写入拆 `edit` 与 `Ψ` 两步；换件必须落在**静默点**；会话级激活变更只在**对话的下一轮边界**提交（复用本 ADR 的 per-conversation 锁）。既有提交协议不变。
+
 ## Context
 
 Agent 模式下，LLM 可能多次调用工具（搜索、查 Wiki、抓网页等），生成多轮中间回复后才能产生最终回复。这些中间过程产生的大量对话历史需要在发送最终回复后**一次性提交**到全局上下文，而非逐轮写入。

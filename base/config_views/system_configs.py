@@ -151,13 +151,12 @@ class ContextConfig(ConfigViewBase):
     """消息解析与发送配置视图。
 
     用于 pipeline/parser.py 和 pipeline/message_sender.py，
-    控制消息解析缓存、转发阈值、表情包决策和 Mermaid 渲染。
+    控制消息解析缓存、转发阈值与 Mermaid 渲染。
     """
     _FIELD_NAMES = [
         "parse_cache_size", "parse_cache_ttl",
         "max_context_length", "reply_max_depth",
         "enable_reply_context", "enable_forward_context",
-        "enable_meme_decision",
         "forward_threshold", "max_message_length",
         "enable_mermaid_render", "mermaid_cache_dir",
     ]
@@ -247,11 +246,11 @@ class PluginConfig(ConfigViewBase):
     """Agent 插件系统配置视图。
 
     用于 core/services/agent_hook_mixin.py，
-    控制插件系统的总开关、外部插件目录和插件启用/禁用列表。
+    控制插件系统总开关与插件启用/禁用列表（插件位置固定在
+    core/plugins/builtin/，不做目录配置）。
     """
     _FIELD_NAMES = [
         "enable_plugin_system",
-        "plugin_external_dir",
         "plugin_enable_list",
         "plugin_disable_list",
         "plugin_hook_timeout",

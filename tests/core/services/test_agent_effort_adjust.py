@@ -166,7 +166,6 @@ class TestAgentEffortAdjustment(unittest.IsolatedAsyncioTestCase):
         patcher_trigger_after_tool = patch.object(self.service, "_trigger_after_tool", side_effect=lambda name, result, ctx: result)
         patcher_execute = patch.object(self.service, "execute_tool", return_value="工具执行结果")
         patcher_tool_result = patch.object(self.service, "_tool_result_for_llm", side_effect=lambda result, tid, cid, cfg: result)
-        patcher_offload = patch.object(self.service, "_check_cumulative_offload", side_effect=lambda responses, chars, cfg: responses)
         patcher_warm = patch.object(self.service, "warm_cache")
         patcher_compaction = patch.object(self.service, "_execute_compaction")
         patcher_recycle = patch.object(self.service, "_recycle_tool_pairs_if_needed")
@@ -175,7 +174,7 @@ class TestAgentEffortAdjustment(unittest.IsolatedAsyncioTestCase):
                   patcher_plugin, patcher_trigger_before, patcher_trigger_after,
                   patcher_trigger_before_output, patcher_trigger_before_tool,
                   patcher_trigger_after_tool, patcher_execute, patcher_tool_result,
-                  patcher_offload, patcher_warm, patcher_compaction, patcher_recycle]:
+                  patcher_warm, patcher_compaction, patcher_recycle]:
             p.start()
             self.addCleanup(p.stop)
 

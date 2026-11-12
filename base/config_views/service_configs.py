@@ -303,8 +303,8 @@ class AgentServiceConfig(ConfigViewBase):
         "default_max_result_chars", "cumulative_offload_threshold",
         "agent_history_max_msgs",
         "compression_summary_model", "compression_summary_temperature",
-        # 插件系统
-        "enable_plugin_system", "plugin_external_dir",
+        # 插件系统（插件位置固定在 core/plugins/builtin/，无目录配置项）
+        "enable_plugin_system",
         "plugin_enable_list", "plugin_disable_list",
         "plugin_hook_timeout",
     ]

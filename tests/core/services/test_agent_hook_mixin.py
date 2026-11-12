@@ -111,7 +111,6 @@ class ChainPluginB:
 
 _MOCK_PLUGIN_CFG = AgentServiceConfig(
     enable_plugin_system=True,
-    plugin_external_dir="",
     plugin_enable_list=[],
     plugin_disable_list=[],
     plugin_hook_timeout=1.0,  # 1秒超时便于测试
@@ -292,6 +291,48 @@ class TestHookChain(unittest.TestCase):
             self.host._trigger_after_tool("search", "原始结果", ctx)
         )
         self.assertEqual(result, "A:原始结果")
+
+
+class TestInternalMessageFieldsStripped(unittest.TestCase):
+    """插件注入消息的内部字段不得发往 Provider。
+
+    契约：插件用 `_plugin_meta=True` 声明"受保护、不被压缩回收"
+    （core/plugins/base.py），该标记是**本地字段**。若随消息一起发给 Provider，
+    会污染请求序列化与前缀缓存键，部分严格 Provider 直接报错。
+    """
+
+    def test_plugin_meta_and_created_at_stripped(self):
+        from core.services.agent import _strip_internal_fields
+
+        messages = [
+            {"role": "system", "content": "系统提示"},
+            {"role": "user", "content": "插件注入", "_plugin_meta": True},
+            {"role": "tool", "content": "结果", "tool_call_id": "t1", "_created_at": 123.0},
+        ]
+        stripped = _strip_internal_fields(messages)
+
+        self.assertEqual(len(stripped), 3)
+        for msg in stripped:
+            self.assertNotIn("_plugin_meta", msg)
+            self.assertNotIn("_created_at", msg)
+        # 业务字段必须原样保留（浅拷贝，不改原列表）
+        self.assertEqual(stripped[1]["content"], "插件注入")
+        self.assertEqual(stripped[2]["tool_call_id"], "t1")
+        self.assertIn("_plugin_meta", messages[1])
+        self.assertIsNot(messages[0], stripped[0])
+
+    def test_disabled_system_registry_is_empty(self):
+        """插件系统关闭 → 钩子可调用但没有任何插件（空注册表）"""
+        from core.services.agent_hook_mixin import AgentHookMixin
+
+        class TestHost(AgentHookMixin):
+            def _get_cfg(self):
+                return AgentServiceConfig(enable_plugin_system=False)
+
+        host = TestHost()
+        asyncio.run(host._ensure_hook_registry())
+        assert host._hook_registry is not None
+        self.assertEqual(host._hook_registry.get_enabled(), [])
 
 
 class TestHookDisabledSystem(unittest.TestCase):

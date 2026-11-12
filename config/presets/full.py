@@ -37,7 +37,6 @@ PRESET = {
         "CONTEXT_SECURITY_SCAN_MESSAGE_COUNT": 15,
         "CONTEXT_SECURITY_ACTION": "reset",
         "POKE_RESPONSE_MODE": "poke_back",
-        "ENABLE_MEME_DECISION": True,
         "RATELIMIT_MAX_REQUESTS": 10,
         "GLOBAL_RATELIMIT_REQUESTS": 120,
         "ENABLE_AGENT": True,

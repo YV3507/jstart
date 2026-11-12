@@ -2,8 +2,10 @@
 
 - **Date**: 2026-04-15
 - **Last reviewed**: 2026-06-24
-- **Status**: Accepted
+- **Status**: Accepted（编排部分已由 ADR-0019 取代）
 - **Deciders**: Jstart Team
+
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**步骤编排部分被取代**：12 步的语义与职责划分**保留**，但「按固定顺序硬编码调用」改为**组件树 + 事件总线**驱动——步骤各自成为树中的条目，插入/移除由依赖与事件决定，不再由单一函数写死顺序。
 
 ## Context
 

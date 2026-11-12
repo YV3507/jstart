@@ -463,24 +463,7 @@ class AgentCompactionMixin:
             return content
         return content[:max_chars] + f"\n... (已截断 {len(content) - max_chars} 字符)"
 
-    # ── P1: 累积卸载阈值 ───────────────────────────────────────────
-
-    def _check_cumulative_offload(
-        self,
-        tool_results: list[dict[str, Any]],
-        total_result_chars: int,
-        cfg: AgentServiceConfig,
-    ) -> list[dict[str, Any]]:
-        if total_result_chars <= cfg.cumulative_offload_threshold:
-            return tool_results
-        logger.info(
-            f"累积卸载触发: {total_result_chars} chars > {cfg.cumulative_offload_threshold} threshold"
-        )
-        for tr in tool_results:
-            content = tr.get("content", "")
-            if len(content) > 500:
-                tr["content"] = self._build_inline_preview(content, max_chars=500)
-        return tool_results
+    # ── P1: 累积卸载阈值（批次级） ─────────────────────────────────
 
     async def _enforce_batch_budget(
         self,

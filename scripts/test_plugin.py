@@ -6,17 +6,17 @@
 提前发现异常、超时或未预期的副作用。
 
 功能：
-  - 从目录加载插件（支持包格式和单文件格式）
+  - 从路径加载插件（支持包格式和单模块格式）
   - 顺序测试 5 个钩子，模拟真实输入
   - 验证返回值、副作用（消息注入、参数修改）
   - 异常和超时检测
   - 可选只测指定钩子
 
-用法：
-    uv run python scripts/test_plugin.py data/plugins/my_plugin/
-    uv run python scripts/test_plugin.py data/plugins/my_plugin/ --verbose
-    uv run python scripts/test_plugin.py data/plugins/my_plugin/ --hook on_before_llm
-    uv run python scripts/test_plugin.py data/plugins/my_plugin/ --timeout 3.0
+用法（插件唯一位置：core/plugins/builtin/）：
+    uv run python scripts/test_plugin.py core/plugins/builtin/my_plugin/
+    uv run python scripts/test_plugin.py core/plugins/builtin/my_plugin/ --verbose
+    uv run python scripts/test_plugin.py core/plugins/builtin/my_plugin/ --hook on_before_llm
+    uv run python scripts/test_plugin.py core/plugins/builtin/my_plugin/ --timeout 3.0
 
 返回码：
     0  — 全部通过
@@ -411,15 +411,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例：
-  %(prog)s data/plugins/my_plugin/
-  %(prog)s data/plugins/my_plugin/ --verbose
-  %(prog)s data/plugins/my_plugin/ --hook on_before_llm
-  %(prog)s data/plugins/my_plugin/ --timeout 3.0
+  %(prog)s core/plugins/builtin/my_plugin/
+  %(prog)s core/plugins/builtin/my_plugin/ --verbose
+  %(prog)s core/plugins/builtin/my_plugin/ --hook on_before_llm
+  %(prog)s core/plugins/builtin/my_plugin/ --timeout 3.0
         """,
     )
     parser.add_argument(
         "plugin_path",
-        help="插件路径（目录或 .py 文件）",
+        help="插件路径（core/plugins/builtin/ 下的插件包目录或 .py 模块）",
     )
     parser.add_argument(
         "--verbose", "-v",

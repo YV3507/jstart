@@ -5,6 +5,9 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**状态归属调整**：限流计数、熔断器状态等属于「界内」内存状态，迁移后由组件 effect 承担（`cache_registry` 不再是唯一清理路径，`0011:80` 的表述随之放宽）；`get_or_create_cb()` 式「首次调用隐式创建全局对象」与单源/显式 provide 原则存在张力（推断），迁移时应收敛为显式注册。错误层次、重试与指标口径**不变**。
+
+
 ## Context
 
 Jstart 依赖多个外部服务（LLM API、百度 OCR/审核、ChromaDB、Mermaid 渲染、网页搜索等），这些服务可能因网络波动、配额耗尽、服务故障等原因失败。早期代码在各模块中分散处理错误（有的 try-except 吞异常，有的往外抛），缺少统一的弹性策略：

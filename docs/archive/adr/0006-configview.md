@@ -5,6 +5,9 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**适用面收窄（仅开关部分）**：组件存在性与组件内配置**不再经 ConfigView 读取**——53 个 `ENABLE_*` 开关收敛为组件树条目的 `disabled` / `config`；对约 240+ 个非开关字段，ConfigView 的「按域分组 + `from_global()` 惰性读取 + 热重载透明」三条结论**继续成立**，`Configurable` 混入用法不变。
+
+
 ## Context
 
 120+ 配置项（截至 2026-06 已扩展至约 240+ 字段），需要热重载支持。

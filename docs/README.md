@@ -1,4 +1,4 @@
-﻿# 文档中心
+# 文档中心
 
 > **原则**：源码是 SSOT（Single Source of Truth），文档以引用代码位置为主，不重复罗列代码细节。
 
@@ -44,7 +44,7 @@
 
 - **配置参考**：[`config/fields/`](../config/fields/)（代码即文档，所有配置项的默认值与说明）
 - **API 文档**：启动 WebUI 后访问 `{mount_path}/docs`（OpenAPI/Swagger）
-- **架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因
+- **架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因（最新：[ADR-0019 上下文范式与插件树](archive/adr/0019-context-paradigm-and-plugin-tree.md)，分期实施中）
 
 ## 模块速览（源码位置 → 对应文档）
 
@@ -70,7 +70,7 @@
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **自定义图像描述** | [`utils/media/image_caption/custom.py`](../utils/media/image_caption/custom.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
-| **缺氧知识库** | [`data/oni_rag/`](../data/oni_rag/)（明文 Markdown 即数据库，SSOT）+ [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)（写入：就地更新 / 追加 `17_wiki_auto.md`）+ [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)（索引生成） | [dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库](dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库) |
+| **缺氧知识库** | [`data/oni_rag/`](../data/oni_rag/)（明文 Markdown 即数据库，SSOT）+ [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)（内存检索：bigram 倒排 + BM25）+ [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)（写入：就地更新 / 新增按分类落到 `<分类目录>/_auto.md` 并按标题序插入 / Wiki 侧重命名·删除同步）+ [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)（索引生成） | [dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库](dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库) |
 | **Skills 执行子系统** | [`skills/`](../skills/)（registry / meta / ast_analysis / sandbox / executor）+ [`core/services/skill_runner.py`](../core/services/skill_runner.py)（注册表/子进程池单例）+ [`core/tools/skill_execution.py`](../core/tools/skill_execution.py)（Agent 工具桥接点） | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **消息管线编排** | [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排器，handlers 两入口仅提供回调差异） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线步骤容器** | [`pipeline/message_context.py`](../pipeline/message_context.py)（12 步步骤方法，由 runner.py 编排） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |

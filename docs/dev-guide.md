@@ -1,6 +1,11 @@
-﻿# 二次开发指南
+# 二次开发指南
 
-> **相关 ADR**：[ADR-0009: 协议前置架构](archive/adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](archive/adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](archive/adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](archive/adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](archive/adr/0016-llm-architecture.md)
+> **相关 ADR**：[ADR-0009: 协议前置架构](archive/adr/0009-protocol-first-architecture.md)、[ADR-0010: 应用生命周期管理](archive/adr/0010-application-lifecycle.md)、[ADR-0012: Agent 并发安全提交协议](archive/adr/0012-agent-concurrency-safety.md)、[ADR-0014: RTK 实时冗余裁剪](archive/adr/0014-rtk-filter.md)、[ADR-0016: LLM 交互架构](archive/adr/0016-llm-architecture.md)、[ADR-0019: 上下文范式与插件树](archive/adr/0019-context-paradigm-and-plugin-tree.md)
+
+> **注意（ADR-0019 生效中）**：本文档描述的"添加新服务 / 新工具 / 新命令 / 缓存清理"路径正在被
+> [ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md) 的**组件树 + effect 自动追踪**取代
+> （P0–P5 分期实施）：新组件以 `inject`/`provide`/`ctx.effect` 声明，注册与回退由运行时托管，
+> `register_cache_cleaner()` 降级为过渡期逃生舱。迁移完成前两种写法并存，迁移完成后本文档相应章节重写。
 
 扩展 Jstart 的功能涉及以下能力：添加新服务、新 Agent 工具、新命令、新协议适配器、管理全局缓存。
 
@@ -133,7 +138,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 |--------|------|------|
 | `SearchMemoryTool` | [`core/tools/search_memory.py`](../core/tools/search_memory.py) | 检索长期记忆，支持按会话限定/跨会话全局检索/精确实体检索 |
 | `WebSearchTool` | [`core/tools/web_search.py`](../core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
-| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》知识库查询（2026-08 并入原 oni_rag_search）：`top_k=1` 查找 / `top_k>1` 搜索 + 分类过滤；本地 Markdown 数据库（data/oni_rag）优先，命中即后台刷新保持最新，未命中经 MediaWiki API 拉取并写回（就地更新 / 追加 `17_wiki_auto.md`），网络不可用回退纯本地 |
+| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》知识库查询（2026-08 并入原 oni_rag_search）：`top_k=1` 查找 / `top_k>1` 搜索 + 分类过滤（检索走内存 bigram 倒排 + BM25，见 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)）；本地 Markdown 数据库（data/oni_rag）优先，命中即后台刷新保持最新，未命中经 MediaWiki API 拉取并写回（已有条目就地更新；新条目按分类落到 `<分类目录>/_auto.md` 并按标题序插入；Wiki 侧重命名/删除时同步改名/移除，改名只认 API 规范化页名即真实重定向，删除仅在确认真实缺页时执行），网络不可用回退纯本地 |
 
 | `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403；多语言路径变体 `/zh/wiki/标题` 自动映射到 `/zh/api.php`；API 被 Cloudflare 交互式挑战硬拦时短路常规链路并提示改用 oni_wiki；连接不可达时跳过剩余 TLS 指纹快速降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
@@ -146,11 +151,11 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ### 缺氧知识库（data/oni_rag）— 明文 Markdown 即数据库
 
-《缺氧》知识库以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT）：无二进制索引、无 JSON 缓存，运行时由 [`utils/oni_rag.py`](../utils/oni_rag.py) 的 `OniRagLoader` 解析为文档块（每个 `---\n\n---` 分隔的 front-matter 块一个条目）。
+《缺氧》知识库以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT）：无二进制索引、无 JSON 缓存，运行时由 [`utils/oni_rag.py`](../utils/oni_rag.py) 的 `OniRagLoader` 解析为文档块（每个 `---\n\n---` 分隔的 front-matter 块一个条目），检索用内存派生索引 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)（CJK bigram 倒排 + BM25 + 标题/标签加权，随块列表身份变化自动重建，不落盘）。
 
-- **读取**：`query_oni_wiki` 统一承载搜索与查找（2026-08 并入原 oni_rag_search）——`top_k>1` 关键词打分检索、`top_k=1` 标题查找，都只读 Markdown。
-- **更新**：`query_oni_wiki` 的后台刷新拉取 bwiki API 后**直接写回 Markdown**（见 [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）——已有条目就地更新正文（保留其余 front-matter 字段），新条目追加到 `data/oni_rag/17_wiki_auto.md`。数据库随工具使用持续演进，人工可直接编辑任一 Markdown 文件，改动即时生效（loader 按文件 (mtime_ns, size) 签名自动重载，同一 mtime 刻度内的连续写入由 size 变化兜底识别）。
-- **写入防线**：① 结果校验——API 故障 / 错误码 / 空或过短正文在 `oni_wiki` 层被阻断，不落盘；② 写前校验——写入器用与 loader 相同的切分规则回读验证（块数不变 + 标题存在），序列化缺陷（如正文误含 `---\n\n---` 块分隔符）在落盘前被拦截，原文件保持不动；③ 原子写（tmp + `os.replace`），失败清理残留 tmp。
+- **读取**：`query_oni_wiki` 统一承载搜索与查找（2026-08 并入原 oni_rag_search）——`top_k>1` 关键词检索、`top_k=1` 标题查找（同页多块按 `page_key` 聚合：`source` URL → `id` 前缀 → 文件+标题），都只读 Markdown。
+- **更新**：`query_oni_wiki` 的后台刷新拉取 bwiki API 后**直接写回 Markdown**（见 [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）。数据库是 Wiki 的镜像，Wiki 侧会持续新增/删除/大改词条，因此写回按变更类型分别路由：**新增** → 按分类落到 `data/oni_rag/<分类目录>/_auto.md`（分类来源：调用方 `category` → Wiki categories 映射 → 判定不出落 `99_uncategorized/_auto.md`），并在文件内**按标题序插入**（同标题块相邻）；**大改** → 已有条目就地更新正文（保留其余 front-matter 字段）；**重命名/重定向** → 同页块就地改名（**仅当**标题取自"直接查询该标题"得到的 API 规范化页名，即 MediaWiki 已解析重定向——opensearch 模糊命中的标题不作为改名依据）；**删除** → 移除本地副本（仅当确认为真实缺页）。分类词汇分两层：用户输入词汇（`CATEGORY_DIRS`）与 Wiki 分类词汇（`WIKI_CATEGORY_ALIASES`，如"气体/液体/固体/金属 → 资源"，见 `resolve_wiki_category`）。数据库随工具使用持续演进，人工可直接编辑任一 Markdown 文件，改动即时生效（loader 按文件 (mtime_ns, size) 签名自动重载，同一 mtime 刻度内的连续写入由 size 变化兜底识别）。
+- **写入防线**：① 结果校验——API 故障 / 错误码 / 空或过短正文在 `oni_wiki` 层被阻断，不落盘；② **状态区分**——写回前先把拉取结果判为「命中 / 真实不存在 / 上游异常」三态（[`oni_wiki.py`](../core/tools/oni_wiki.py) 的 `_fetch_page`），且每一态都有独立的上游信号：`页面「X」不存在` 只能由 API 明确的 `missingtitle` / `pageid=-1` 产生（[`bwiki_api_parser.py`](../utils/parser/bwiki_api_parser.py) 的 `fetch_wikitext_with_meta`），"页面存在但未返回正文"改为抛 `BWikiPageUnavailableError`；opensearch **请求失败（返回 `None`）与"无候选"（返回 `[]`）严格区分**。因此 API 故障、被拦截、网络抖动、分类查询失败一律视为"不确定"，**绝不执行删除**，宁可保留过期本地副本（已确认不存在的词条仅进入 15 分钟内存缓存，避免重复打 API；上游异常不缓存，网络恢复即重试）；③ **标题净化**——页面标题取 API 回报的规范化页名（已解析重定向），并经 `strip_wiki_markup()` 去掉 `[[A|B]]`/`'''`/`{{模板}}` 等标记，避免 `'''[[精炼金属]]'''` 这类正文写法污染 front-matter 的 title（否则按标题的精确匹配会全部失效，库里留下无法收敛的重复条目）；④ 写前校验——写入器用与 loader 相同的切分规则回读验证（块数不变 + 标题存在），序列化缺陷（如正文误含 `---\n\n---` 块分隔符）在落盘前被拦截，原文件保持不动；⑤ 原子写（tmp + `os.replace`），失败清理残留 tmp。
 - **索引**：`data/oni_rag/INDEX.md` 由 [`scripts/build_oni_index.py`](../scripts/build_oni_index.py) 重新生成（与运行期解析结果完全一致），知识库内容变化后需重跑。
 - **测试纪律**：写入器与工具测试一律使用工作区临时目录（`tests/.tmp/`，见 `tests/tmp_utils.py`），**绝不触碰真实数据目录**；`tests/core/tools/test_oni_wiki.py` 内置真实数据只读校验（执行后文件 mtime 快照必须不变）。
 
@@ -164,18 +169,20 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 ## 三、添加插件
 
-在 `data/plugins/` 下创建一个插件目录，继承 `AgentPlugin` 并实现需要的钩子方法即可。
+在 `core/plugins/builtin/` 下创建一个插件目录，继承 `AgentPlugin` 并实现需要的钩子方法即可。
+插件是**仓库内代码**（随版本发布、被测试与类型检查覆盖）；插件与主进程同权（无沙箱），
+因此不放 `data/`——需要用户热插拔且不可信的代码请用 Skills（`data/skills/`，子进程沙箱）。
 
 ### 3.1 快速创建
 
 ```
-data/plugins/
+core/plugins/builtin/
 └── my_plugin/
     └── __init__.py          # 插件入口
 ```
 
 ```python
-# data/plugins/my_plugin/__init__.py
+# core/plugins/builtin/my_plugin/__init__.py
 from core.plugins import AgentPlugin
 
 class MyPlugin(AgentPlugin):
@@ -193,7 +200,7 @@ class MyPlugin(AgentPlugin):
 
 ```bash
 # 在隔离环境中测试所有钩子
-python scripts/test_plugin.py data/plugins/my_plugin/ --verbose
+python scripts/test_plugin.py core/plugins/builtin/my_plugin/ --verbose
 ```
 
 ### 3.3 完整文档
@@ -269,6 +276,10 @@ dispatcher.register_notice_handler(handle_my_notice,
 ---
 
 ## 六、管理缓存与热重载
+
+> **⚠️ 迁移中（ADR-0019）**：本节描述的"手工登记清理函数"正在被 **effect 自动追踪**取代
+> （`ctx.effect`：组件卸载时按 LIFO 自动回退其副作用）。迁移完成后，新增组件不再需要本节步骤，
+> `register_cache_cleaner()` 仅作为过渡期逃生舱保留。**在 P3 落地前，本节写法仍然有效。**
 
 如果新模块包含全局可变状态（字典、TTLCache、deque 等），有两种方式确保热重载后状态被清理：
 

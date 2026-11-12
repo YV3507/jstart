@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**定位调整**：RTK 裁剪由「硬编码在 `execute_tool` 内」降为 `tool/after` 事件的**默认实现**，可被组件观察、替换或关闭；裁剪算法与阈值不变。
+
 ## Context
 
 Agent 工具调用产生的输出可能包含大量冗余内容：

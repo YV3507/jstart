@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # tests/core/test_tools_basic.py
 """
 测试 core/tools/ 中的工具模块。
@@ -12,9 +12,11 @@
 
 尽量使用可导入的模块，对依赖外部环境的模块做防御性跳过。
 """
+import asyncio
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -275,31 +277,42 @@ class TestOniWikiMarkdownDb(unittest.TestCase):
     """测试 OniWiki 的明文 Markdown 数据库读写（替代原 JSON 缓存）。
 
     原 JSON 持久缓存（data/oni_wiki_cache.json）已移除：Markdown 即缓存，
-    条目持久化在 data/oni_rag/**/*.md。所有测试使用工作区临时目录，
-    绝不触碰真实数据目录。
+    条目持久化在 data/oni_rag/<分类目录>/_auto.md（新条目按分类落位）。
+    所有测试使用工作区临时目录，绝不触碰真实数据目录。
     """
 
     def setUp(self):
         from core.tools.oni_wiki import OniWikiTool
         self.ctx = workspace_tmpdir()
         self.tmpdir = self.ctx.__enter__()
-        self.tool = OniWikiTool(
-            data_dir=self.tmpdir,
-            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
-        )
+        self.tool = OniWikiTool(data_dir=self.tmpdir)
 
     def tearDown(self):
         self.ctx.__exit__(None, None, None)
+
+    def _persist(self, title: str, source_url: str, api_text: str, category_hint: str = "") -> str:
+        """同步包装异步 _persist_and_return；分类查询打桩为空（避免真实网络）。"""
+        with patch("core.tools.oni_wiki.fetch_page_categories",
+                   new=AsyncMock(return_value=[])):
+            return asyncio.run(
+                self.tool._persist_and_return(title, source_url, api_text, category_hint)
+            )
+
+    def _md_files(self) -> list[Path]:
+        return list(Path(self.tmpdir).rglob("*.md"))
 
     # ── 基本读写（markdown 持久化）──
 
     def test_markdown_write_and_read(self):
         """写入条目后能正确读回（title/content/source）"""
-        self.tool._persist_and_return("精炼金属", "", "【精炼金属】\n精炼金属是一种资源。")
+        self._persist("精炼金属", "", "【精炼金属】\n精炼金属是一种资源。")
         chunks = self.tool._find_chunks_by_title("精炼金属")
         self.assertEqual(len(chunks), 1)
         self.assertIn("精炼金属是一种资源", chunks[0].content)
         self.assertTrue(chunks[0].source_url)  # 自动构造 bwiki 来源 URL
+        # 分类判定不出 → 落未分类目录
+        self.assertEqual(len(self._md_files()), 1)
+        self.assertEqual(self._md_files()[0].parent.name, "99_uncategorized")
 
     def test_markdown_read_nonexistent(self):
         """不存在的条目返回空列表"""
@@ -307,8 +320,8 @@ class TestOniWikiMarkdownDb(unittest.TestCase):
 
     def test_markdown_write_different_titles(self):
         """不同条目的块互不冲突"""
-        self.tool._persist_and_return("塑料", "", "【塑料】\n塑料正文。")
-        self.tool._persist_and_return("氧气", "", "【氧气】\n氧气正文。")
+        self._persist("塑料", "", "【塑料】\n塑料正文。")
+        self._persist("氧气", "", "【氧气】\n氧气正文。")
         self.assertEqual(len(self.tool._find_chunks_by_title("塑料")), 1)
         self.assertEqual(len(self.tool._find_chunks_by_title("氧气")), 1)
         self.assertIn("塑料正文", self.tool._find_chunks_by_title("塑料")[0].content)
@@ -318,19 +331,16 @@ class TestOniWikiMarkdownDb(unittest.TestCase):
     def test_skip_window_set_after_write(self):
         """写入后设置 future 的跳过窗口"""
         import time
-        self.tool._persist_and_return("精炼金属", "", "【精炼金属】\n内容")
+        self._persist("精炼金属", "", "【精炼金属】\n内容")
         self.assertGreater(self.tool._skip_until["精炼金属"], time.time())
 
     # ── 持久化（重启恢复）──
 
     def test_markdown_persistence_survives_reload(self):
         """新实例（模拟重启）从 Markdown 读回已写条目"""
-        self.tool._persist_and_return("氧气", "", "【氧气】\n氧气正文。")
+        self._persist("氧气", "", "【氧气】\n氧气正文。")
         from core.tools.oni_wiki import OniWikiTool
-        new_tool = OniWikiTool(
-            data_dir=self.tmpdir,
-            auto_file=str(Path(self.tmpdir) / "17_wiki_auto.md"),
-        )
+        new_tool = OniWikiTool(data_dir=self.tmpdir)
         chunks = new_tool._find_chunks_by_title("氧气")
         self.assertEqual(len(chunks), 1)
         self.assertIn("氧气正文", chunks[0].content)
@@ -344,23 +354,23 @@ class TestOniWikiMarkdownDb(unittest.TestCase):
             "Wiki API 查询失败: HTTP 500",
             "解析页面时发生未知错误: boom",
         ):
-            result = self.tool._persist_and_return("氧气", "", bad)
+            result = self._persist("氧气", "", bad)
             self.assertIn("未", result)  # 返回阻断提示
             self.assertEqual(self.tool._find_chunks_by_title("氧气"), [])
-        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
+        self.assertEqual(self._md_files(), [])
 
     def test_short_or_empty_body_blocked(self):
         """空/过短正文 → 阻断写入"""
         for bad in ("【氧气】", "【氧气】\n", "【氧气】\n太短"):
-            result = self.tool._persist_and_return("氧气", "", bad)
+            result = self._persist("氧气", "", bad)
             self.assertIn("未", result)
-        self.assertFalse(Path(self.tmpdir, "17_wiki_auto.md").exists())
+        self.assertEqual(self._md_files(), [])
 
     # ── 清空缓存（热重载）──
 
     def test_clear_cache_invalidates_loader(self):
         """热重载清空：loader 失效 + 跳过窗口清空，条目仍可从磁盘读回"""
-        self.tool._persist_and_return("待清理", "", "【待清理】\n内容内容。")
+        self._persist("待清理", "", "【待清理】\n内容内容。")
         self.assertTrue(self.tool._rag_loader.load(force=True))
         self.tool._skip_until["待清理"] = 9999999999.0
 
@@ -407,66 +417,67 @@ class TestOniWikiMarkdownDb(unittest.TestCase):
         self.assertIn("塑料是一种资源", result)
         self.assertNotIn(" - ", result)
 
-    # ── RAG 匹配打分 ──
+    # ── 派生索引排序（utils/oni_rag_index.py）──
 
-    def test_score_exact_title(self):
-        """标题精确匹配得最高分"""
+    @staticmethod
+    def _chunk(title, content="", tags=None, source_url="", section=""):
         from utils.oni_rag import RagChunk
-        chunk = RagChunk(
-            title="精炼金属", category="", tags=[], source_url="",
-            section="", content="", file_path="",
+        return RagChunk(
+            title=title, category="", tags=list(tags or []),
+            source_url=source_url, section=section, content=content,
+            file_path="dummy.md",
         )
-        score = self.tool._score_chunk(chunk, "精炼金属")
-        self.assertEqual(score, 10.0)
 
-    def test_score_partial_match(self):
-        """标题部分匹配得分"""
-        from utils.oni_rag import RagChunk
-        chunk = RagChunk(
-            title="精炼金属", category="", tags=[], source_url="",
-            section="", content="", file_path="",
-        )
-        score = self.tool._score_chunk(chunk, "精炼")
-        self.assertEqual(score, 5.0)
+    def _search(self, chunks, query):
+        from utils.oni_rag_index import OniRagIndex
+        index = OniRagIndex()
+        index.ensure(chunks)
+        return index.search(query)
 
-    def test_score_no_match(self):
-        """完全不匹配得 0 分"""
-        from utils.oni_rag import RagChunk
-        chunk = RagChunk(
-            title="精炼金属", category="", tags=[], source_url="",
-            section="", content="", file_path="",
-        )
-        score = self.tool._score_chunk(chunk, "氧气")
-        self.assertEqual(score, 0.0)
+    def test_index_exact_title_ranks_first(self):
+        """标题精确匹配排在含该词的其它条目之前"""
+        chunks = [
+            self._chunk("污染水", content="水" * 50),
+            self._chunk("水", content="水的说明"),
+        ]
+        results = self._search(chunks, "水")
+        self.assertTrue(results)
+        self.assertEqual(results[0][1].title, "水")
 
-    def test_score_content_match(self):
-        """内容匹配加分"""
-        from utils.oni_rag import RagChunk
-        chunk = RagChunk(
-            title="标题", category="", tags=[], source_url="",
-            section="", content="这里提到了精炼金属和精炼金属的用途",
-            file_path="",
-        )
-        score = self.tool._score_chunk(chunk, "精炼金属")
-        # 标题不匹配（"精炼金属"不在"标题"中）→ 0
-        # 无标签/section → 0
-        # 内容共2次"精炼金属" → 2 * 1.0 = 2.0
-        # query单字"精炼金属" len>1，内容中2次 → 2 * 0.5 = 1.0
-        # 总分 = 3.0
-        self.assertEqual(score, 3.0)
+    def test_index_title_beats_long_content_frequency(self):
+        """长文高频出现该词也不应压过精确标题条目（长度归一 + 标题加成）"""
+        chunks = [
+            self._chunk("金属", content="金属" * 200),
+            self._chunk("金属精炼器", content="金属精炼器的说明" + "金属" * 5),
+        ]
+        results = self._search(chunks, "金属")
+        self.assertEqual(results[0][1].title, "金属")
 
-    def test_score_tag_match(self):
-        """标签匹配加分"""
-        from utils.oni_rag import RagChunk
-        chunk = RagChunk(
-            title="标题", category="", tags=["金属", "资源"], source_url="",
-            section="", content="", file_path="",
-        )
-        score = self.tool._score_chunk(chunk, "金属")
-        # 标题部分匹配 2.0（"金属"在"标题"中没出现，但含在query的单个word中?
-        # 不对，query_lower = "金属"，title_lower = "标题"，所以 title 部分匹配不会触发
-        # 只有 tag 匹配: tag "金属" == query "金属" → 3.0
-        self.assertEqual(score, 3.0)
+    def test_index_no_match_returns_empty(self):
+        """无任何词元命中返回空（不再做任意单字兜底）"""
+        chunks = [self._chunk("精炼金属", content="精炼金属说明")]
+        self.assertEqual(self._search(chunks, "氧气"), [])
+
+    def test_index_empty_query(self):
+        """空查询返回空"""
+        chunks = [self._chunk("水", content="水")]
+        self.assertEqual(self._search(chunks, "   "), [])
+
+    def test_index_tag_match_found(self):
+        """标签命中的条目可被召回"""
+        chunks = [self._chunk("标题", tags=["金属", "资源"])]
+        results = self._search(chunks, "金属")
+        self.assertEqual(len(results), 1)
+        self.assertGreater(results[0][0], 0)
+
+    def test_page_key_groups_sections_by_source(self):
+        """同 source 的不同小节块归为同一页面"""
+        from utils.oni_rag_index import page_key
+        a = self._chunk("模组", content="a", source_url="https://ex.com/mod")
+        b = self._chunk("模组", content="b", source_url="https://ex.com/mod")
+        c = self._chunk("其它", content="c", source_url="https://ex.com/other")
+        self.assertEqual(page_key(a), page_key(b))
+        self.assertNotEqual(page_key(a), page_key(c))
 
 
 if __name__ == "__main__":

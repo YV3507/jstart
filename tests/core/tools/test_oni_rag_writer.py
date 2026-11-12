@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # tests/core/tools/test_oni_rag_writer.py
 """
 测试《缺氧》知识库 Markdown 写入器（utils/oni_rag_writer.py）。
@@ -24,6 +24,11 @@ from utils.oni_rag_writer import (
     append_chunk,
     build_chunk_text,
     convert_api_text_to_markdown,
+    delete_chunk,
+    insert_chunk,
+    rename_chunk,
+    resolve_category,
+    resolve_wiki_category,
     serialize_frontmatter,
     update_chunk_body,
 )
@@ -58,15 +63,26 @@ tags: ["气体"]
 
 
 class TestSerializeFrontmatter(unittest.TestCase):
-    """front-matter 序列化"""
+    """front-matter 序列化（书写风格与既有数据一致：title 加引号、URL 裸值）"""
 
     def test_basic_fields(self):
         text = serialize_frontmatter({
             "title": "氧气", "category": "资源", "tags": ["气体", "氧气"],
         })
-        self.assertIn('title: 氧气', text)          # 无特殊字符 → 裸值
+        self.assertIn('title: "氧气"', text)        # 与既有数据一致：title 统一加引号
         self.assertIn("category: 资源", text)
         self.assertIn('tags: ["气体", "氧气"]', text)  # tags 元素统一引号
+
+    def test_plain_url_unquoted(self):
+        """source 裸值（既有数据写 `source: https://…`），仍可被 loader 无损读回"""
+        text = serialize_frontmatter({"title": "氧气", "source": "https://x.com/氧气"})
+        self.assertIn("source: https://x.com/氧气", text)
+        self.assertNotIn('source: "', text)
+
+    def test_url_with_special_chars_quoted(self):
+        """URL 含 YAML 敏感字符（逗号/引号）时回落加引号，避免写出坏 YAML"""
+        text = serialize_frontmatter({"source": 'https://x.com/a,b"c'})
+        self.assertIn(r'source: "https://x.com/a,b\"c"', text)
 
     def test_special_chars_quoted(self):
         # 冒号 / 引号 / 反斜杠 → 双引号包裹并转义
@@ -81,8 +97,34 @@ class TestSerializeFrontmatter(unittest.TestCase):
             "title": "A", "updated_at": "2026-08-14 10:00:00",
         })
         lines = text.split("\n")
-        self.assertEqual(lines[0], "title: A")
+        self.assertEqual(lines[0], 'title: "A"')
         self.assertEqual(lines[1], 'updated_at: "2026-08-14 10:00:00"')
+
+
+class TestCategoryVocabulary(unittest.TestCase):
+    """分类词汇：用户词汇（CATEGORY_DIRS）与 Wiki 词汇（WIKI_CATEGORY_ALIASES）"""
+
+    def test_resolve_category_user_vocabulary(self):
+        self.assertEqual(resolve_category("建筑"), ("建筑", "01_buildings"))
+        self.assertEqual(resolve_category("buildings"), ("建筑", "01_buildings"))
+        self.assertEqual(resolve_category("动物"), ("小动物", "04_critters"))  # 恢复旧别名
+        self.assertIsNone(resolve_category("气体"))
+
+    def test_resolve_wiki_category_resource_subtypes(self):
+        """Wiki 的资源类词条用"气体/液体/固体"分类，必须能路由到 02_resources"""
+        self.assertEqual(resolve_wiki_category("气体"), ("资源", "02_resources"))
+        self.assertEqual(resolve_wiki_category("液体"), ("资源", "02_resources"))
+        self.assertEqual(resolve_wiki_category("矿物"), ("资源", "02_resources"))
+        self.assertEqual(resolve_wiki_category("装备"), ("物品", "15_items"))
+
+    def test_resolve_wiki_category_falls_back_to_generic(self):
+        self.assertEqual(resolve_wiki_category("建筑"), ("建筑", "01_buildings"))
+        self.assertEqual(resolve_wiki_category("DLC"), ("DLC", "16_dlc"))
+
+    def test_resolve_wiki_category_maintenance_noise_returns_none(self):
+        """维护类分类（未找到过时信息的页面等）不得误路由"""
+        for name in ("未找到过时信息的页面", "包含最新信息的页面", "来源请求", "机器翻译"):
+            self.assertIsNone(resolve_wiki_category(name), name)
 
 
 class TestChunkRoundTrip(unittest.TestCase):
@@ -112,7 +154,7 @@ class TestChunkRoundTrip(unittest.TestCase):
 
     def test_append_to_new_file(self):
         with workspace_tmpdir() as tmpdir:
-            auto = Path(tmpdir) / "17_wiki_auto.md"
+            auto = Path(tmpdir) / "_auto.md"
             append_chunk(auto, {"title": "新条目"}, "## 新条目\n\n内容")
             self.assertTrue(auto.exists())
             self.assertEqual(self._load_titles(tmpdir), ["新条目"])
@@ -138,6 +180,36 @@ class TestChunkRoundTrip(unittest.TestCase):
                 append_chunk(auto, {"title": f"条目{i}"}, f"## 条目{i}\n\n正文{i}")
             titles = self._load_titles(tmpdir)
             self.assertEqual(titles, [f"条目{i}" for i in range(5)])
+
+    def test_tricky_titles_round_trip_and_locate(self):
+        """含引号 / 反斜杠 / 单引号 / 首尾空格的标题必须能无损读回并定位到块。
+
+        回归背景：写入侧会转义 `"` 与 `\\`，而读取侧曾只做 `strip('"')`，
+        导致这类标题读回后残留转义符、`_block_title` 甚至返回空串——块定位
+        失败会让更新/删除/改名全部静默失效。
+        """
+        tricky = [
+            'A"B',
+            "含\\反斜杠",
+            "O'Neill",
+            "含 冒号: 与#井号",
+            "  首尾空格  ",
+            'A"B\\C: D',
+        ]
+        for title in tricky:
+            with self.subTest(title=title), workspace_tmpdir() as tmpdir:
+                auto = Path(tmpdir) / "_auto.md"
+                append_chunk(auto, {"title": title}, "## 正文\n\n内容")
+                # 1) loader 无损读回
+                self.assertEqual(self._load_titles(tmpdir), [title])
+                # 2) 块仍可被定位 → 就地更新成功且标题不变
+                self.assertTrue(
+                    update_chunk_body(auto, title, "## 正文\n\n新内容")
+                )
+                self.assertEqual(self._load_titles(tmpdir), [title])
+                # 3) 块仍可被定位 → 改名成功
+                self.assertTrue(rename_chunk(auto, title, f"{title}-改"))
+                self.assertEqual(self._load_titles(tmpdir), [f"{title}-改"])
 
 
 class TestUpdateChunkBody(unittest.TestCase):
@@ -221,6 +293,133 @@ class TestUpdateChunkBody(unittest.TestCase):
             self.assertEqual(oxygen.content.strip(), "## 氧气\n\n新内容")
             self.assertEqual(oxygen.category, "资源")
             self.assertEqual(oxygen.source_url, "https://example.com/oxygen")
+
+
+class TestInsertChunk(unittest.TestCase):
+    """新增：按标题序插入（不堆到文件末尾）——数据库随 Wiki 新增词条时保持可读可 diff"""
+
+    @staticmethod
+    def _titles(tmpdir: str) -> list[str]:
+        return [c.title for c in OniRagLoader(data_dir=tmpdir).load(force=True)]
+
+    def test_insert_new_file_sorted(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            for title in ("B", "A", "C"):
+                insert_chunk(auto, {"title": title}, f"## {title}\n\n{title}正文")
+            self.assertEqual(self._titles(tmpdir), ["A", "B", "C"])
+
+    def test_insert_places_into_existing_order(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            auto.write_text(
+                build_chunk_text({"title": "A"}, "## A\n\nA正文")
+                + "\n\n---\n\n"
+                + build_chunk_text({"title": "C"}, "## C\n\nC正文"),
+                encoding="utf-8",
+            )
+            insert_chunk(auto, {"title": "B"}, "## B\n\nB正文")
+            self.assertEqual(self._titles(tmpdir), ["A", "B", "C"])
+            text = auto.read_text(encoding="utf-8")
+            self.assertIn("A正文", text)
+            self.assertIn("C正文", text)
+
+    def test_insert_keeps_same_title_adjacent(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            insert_chunk(auto, {"title": "C"}, "## C\n\nC正文")
+            insert_chunk(auto, {"title": "B", "section": "一"}, "## B\n\nB第一块")
+            insert_chunk(auto, {"title": "B", "section": "二"}, "## B\n\nB第二块")
+            self.assertEqual(self._titles(tmpdir), ["A", "B", "B", "C"])
+
+    def test_insert_missing_title_rejected(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            with self.assertRaises(ValueError):
+                insert_chunk(auto, {}, "## 无标题")
+            self.assertFalse(auto.exists())
+
+    def test_insert_body_with_block_separator_rejected(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            before = auto.read_text(encoding="utf-8")
+            with self.assertRaises(ValueError):
+                insert_chunk(auto, {"title": "B"}, "## B\n\n前半\n\n---\n\n---\n后半")
+            self.assertEqual(auto.read_text(encoding="utf-8"), before)
+
+
+class TestDeleteChunk(unittest.TestCase):
+    """删除：Wiki 词条消失时移除本地副本（含同页多块）"""
+
+    def test_delete_removes_all_same_title_blocks(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            insert_chunk(auto, {"title": "B", "section": "一"}, "## B\n\nB第一块")
+            insert_chunk(auto, {"title": "B", "section": "二"}, "## B\n\nB第二块")
+            self.assertTrue(delete_chunk(auto, "B"))
+            self.assertEqual(
+                [c.title for c in OniRagLoader(data_dir=tmpdir).load(force=True)], ["A"]
+            )
+            self.assertIn("A正文", auto.read_text(encoding="utf-8"))
+
+    def test_delete_last_block_removes_file(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            self.assertTrue(delete_chunk(auto, "A"))
+            self.assertFalse(auto.exists())
+
+    def test_delete_missing_title_returns_false(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            before = auto.read_text(encoding="utf-8")
+            self.assertFalse(delete_chunk(auto, "B"))
+            self.assertEqual(auto.read_text(encoding="utf-8"), before)
+
+    def test_delete_missing_file_returns_false(self):
+        with workspace_tmpdir() as tmpdir:
+            self.assertFalse(delete_chunk(Path(tmpdir) / "none.md", "A"))
+
+
+class TestRenameChunk(unittest.TestCase):
+    """重命名：Wiki 词条改名时就地改写标题，避免重复条目与过期残留"""
+
+    def test_rename_all_same_title_blocks_keeps_frontmatter(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "旧名", "category": "资源"}, "## 旧名\n\n第一块")
+            insert_chunk(auto, {"title": "旧名", "section": "小节"}, "## 旧名\n\n第二块")
+            ok = rename_chunk(
+                auto, "旧名", "新名", extra_meta={"updated_at": "2026-09-11 10:00:00"}
+            )
+            self.assertTrue(ok)
+            chunks = OniRagLoader(data_dir=tmpdir).load(force=True)
+            self.assertEqual([c.title for c in chunks], ["新名", "新名"])
+            self.assertEqual(chunks[0].category, "资源")  # 其余 front-matter 保留
+            self.assertIn("第一块", chunks[0].content)
+            text = auto.read_text(encoding="utf-8")
+            self.assertIn('title: "新名"', text)
+            self.assertNotIn('title: "旧名"', text)
+            self.assertIn("updated_at", text)
+
+    def test_rename_missing_title_returns_false(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            before = auto.read_text(encoding="utf-8")
+            self.assertFalse(rename_chunk(auto, "B", "C"))
+            self.assertEqual(auto.read_text(encoding="utf-8"), before)
+
+    def test_rename_same_or_empty_returns_false(self):
+        with workspace_tmpdir() as tmpdir:
+            auto = Path(tmpdir) / "_auto.md"
+            insert_chunk(auto, {"title": "A"}, "## A\n\nA正文")
+            self.assertFalse(rename_chunk(auto, "A", "A"))
+            self.assertFalse(rename_chunk(auto, "A", ""))
 
 
 class TestConvertApiTextToMarkdown(unittest.TestCase):

@@ -5,6 +5,8 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：**作用对象扩展**：预设的 Delta 语义不变，但施加对象从「配置字段」扩展为**组件树**（条目的 `config` 与 `disabled`）；51 个 `ENABLE_*` 字段在迁移期是树的投影，迁移完成后预设直接作用于树。
+
 ## Context
 
 Jstart 提供了 5 个配置预设（minimal、balanced、full、performance、debug），用于不同部署场景的快速配置。早期实现中每个预设文件都定义了一份完整的 `suggested_overrides` 字典，导致：

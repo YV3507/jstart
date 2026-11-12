@@ -5,6 +5,9 @@
 - **Status**: Accepted
 - **Deciders**: Jstart Team
 
+> **修订（2026-09-15，[ADR-0019](0019-context-paradigm-and-plugin-tree.md)）**：本 ADR 的「协议前置、业务与适配器经抽象接口解耦」结论**保留**，但**适配器的注册方式**被修订：适配器将成为声明 `inject`/`provide` 的组件，经 `ctx.provide()` + effect 注册，`set_adapter()` 一类全局注入方式随之调整；新增适配器的要求（`0009:106-112`）需补「注册必须可回退」一条。
+
+
 ## Context
 
 Jstart 最初绑定于 NoneBot 2 + OneBot V11 协议，所有消息处理流程直接依赖 NoneBot 的 `Bot` 和 `MessageEvent` 类型。引入微信适配器后，面临两个问题：

@@ -1,6 +1,10 @@
 # 测试指南
 
-> **相关 ADR**：[ADR-0015: 测试隔离策略](archive/adr/0015-test-isolation-strategy.md)
+> **相关 ADR**：[ADR-0015: 测试隔离策略](archive/adr/0015-test-isolation-strategy.md)、[ADR-0019: 上下文范式与插件树](archive/adr/0019-context-paradigm-and-plugin-tree.md)
+
+> **注意（ADR-0019 生效中）**：`ServiceRegistry.isolate()` 正在从"测试专用快照"升级为一等
+> **isolate realm**（同一键在不同 realm 解析）。测试隔离的用法保持可用；新增组件测试应遵循
+> ADR-0019 的验证清单（effect 无残留、依赖驱动激活、换件事务性），而非只断言最终状态。
 
 测试套件位于 `tests/` 目录，**外部依赖全 Mock，跨平台兼容**。
 

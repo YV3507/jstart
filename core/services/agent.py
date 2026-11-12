@@ -403,13 +403,14 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
     def _build_messages_with_effort(messages: list[dict], effort: str) -> list[dict]:
         """注入当前 effort 上下文到消息序列（作为系统级提示），让 AI 知道当前资源预算级别。
 
-        剥离 _created_at 避免污染缓存键，并在第一条 system 消息之后、其他消息之前插入。
+        剥离本地内部字段（_created_at / _plugin_meta）避免污染缓存键，
+        并在第一条 system 消息之后、其他消息之前插入。
         """
         effort_context_msg = {
             "role": "system",
             "content": f"[当前资源预算: effort={effort}] 你可以调用 _adjust_effort 工具调整下一轮的资源预算。"
         }
-        messages_with_effort = _strip_internal_fields(messages)  # 剥离 _created_at，避免污染缓存键
+        messages_with_effort = _strip_internal_fields(messages)  # 剥离内部字段，避免污染缓存键
         # 在第一条 system 消息之后、其他消息之前插入 effort 上下文
         insert_pos = 1 if messages_with_effort and messages_with_effort[0].get("role") == "system" else 0
         messages_with_effort.insert(insert_pos, effort_context_msg)
@@ -562,15 +563,22 @@ def _ensure_dict(msg) -> dict:
     return {"role": role if isinstance(role, str) else "assistant", "content": getattr(msg, "content", None)}
 
 
-def _strip_internal_fields(messages: list[dict]) -> list[dict]:
-    """剥离发往 Provider 的内部字段（`_created_at` 等），逐消息浅拷贝。
+# 仅本地使用、不得发往 Provider 的消息字段
+_INTERNAL_MESSAGE_FIELDS = frozenset({"_created_at", "_plugin_meta"})
 
-    工具结果消息携带 `_created_at` 供 _micro_compact 按 TTL 判断，
-    但发送给 LLM / warm_cache 时必须移除：多余字段会污染序列化
-    与 Provider 缓存键，导致前缀缓存命中率下降。
+
+def _strip_internal_fields(messages: list[dict]) -> list[dict]:
+    """剥离发往 Provider 的内部字段，逐消息浅拷贝。
+
+    这些字段只服务于本地逻辑，**不得**进入请求体：
+      - `_created_at`：工具结果消息携带，供 _micro_compact 按 TTL 判断过期；
+      - `_plugin_meta`：插件注入的消息用它声明"受保护、不被压缩回收"
+        （契约见 core/plugins/base.py），是本地标记而非 LLM 可理解的字段。
+    发送给 LLM / warm_cache 时若保留，会污染请求序列化与 Provider 前缀缓存键，
+    部分严格 Provider 还会直接报错。
     """
     return [
-        {k: v for k, v in m.items() if k != "_created_at"}
+        {k: v for k, v in m.items() if k not in _INTERNAL_MESSAGE_FIELDS}
         for m in messages
     ]
 

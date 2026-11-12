@@ -145,7 +145,6 @@ export const FIELD_TOOLTIPS: Record<string, string> = {
   poke_response_mode: 'poke_back(回戳)/reply_message(回复文字)',
   poke_response_message: '回复模式下发送的文字内容',
   enable_auto_collect_meme: '是否自动将群图片存入表情库',
-  enable_meme_decision: '是否解析回复中的[表情:标签]并发送表情包',
   meme_storage_path: '表情包文件在服务器上的实际存储目录路径',
   enable_ratelimit: '是否限制单个用户的请求频率',
   ratelimit_window: '限流统计的时间窗口长度',
