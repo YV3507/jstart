@@ -1129,6 +1129,7 @@ dependencies = [
     { name = "tenacity" },
     { name = "tiktoken" },
     { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
 ]
 
 [package.optional-dependencies]
@@ -1193,6 +1194,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.41.0" },
     { name = "watchdog", marker = "extra == 'dev'", specifier = ">=6.0.0" },
     { name = "watchdog", marker = "extra == 'watch'", specifier = ">=6.0.0" },
+    { name = "websockets", specifier = ">=12.0" },
     { name = "wechatbot-sdk", marker = "extra == 'wechat'", specifier = ">=0.2.1" },
 ]
 provides-extras = ["dev", "test", "chromadb", "wechat", "watch"]

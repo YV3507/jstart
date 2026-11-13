@@ -213,6 +213,21 @@ class Application:
             logger.error(f"微信桥接启动配置失败: {e}")
 
     # ════════════════════════════════════════════════════════════
+    # 阶段 6.5: 官方 QQ Bot 桥接（可选）
+    # ════════════════════════════════════════════════════════════
+
+    def mount_qqbot(self) -> None:
+        """配置官方 QQ Bot WebSocket 网关启动（可选）。"""
+        try:
+            from handlers.qqbot_bridge import setup_qqbot_bridge
+
+            startup_coros = setup_qqbot_bridge()
+            for coro in startup_coros:
+                self.runtime.on_startup(coro)
+        except Exception as e:
+            logger.error(f"官方 QQ Bot 桥接启动配置失败: {e}")
+
+    # ════════════════════════════════════════════════════════════
     # 完整启动流程
     # ════════════════════════════════════════════════════════════
 
@@ -226,6 +241,7 @@ class Application:
             self.bind_handlers()
             self.mount_webui()
             self.mount_wechat()
+            self.mount_qqbot()
 
             # 全局异常处理器（通过 on_startup 在正确的事件循环上注册）
             async def _setup_exception_handler():
