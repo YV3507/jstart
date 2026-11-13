@@ -47,7 +47,9 @@ async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
             )
 
     try:
-        ctx = MessageContext.from_base(event, adapter, ctx_cfg)
+        # original_event 传协议无关 MessageEvent：其 message 段已含内联引用内容，
+        # 供 parser 在官方无 get_msg 的情况下解析引用/转发上下文。
+        ctx = MessageContext.from_base(event, adapter, ctx_cfg, original_event=event)
         await run_message_pipeline(
             ctx,
             send_func=_qqbot_send_func,

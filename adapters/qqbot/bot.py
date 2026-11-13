@@ -12,7 +12,9 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -45,6 +47,23 @@ from .message import (
     outgoing_message_to_text,
 )
 from .queue import SendQueue
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_MAX_MEDIA_BYTES = 10 * 1024 * 1024
+
+
+def _read_local_media_b64(location: str) -> str:
+    """读取本地富媒体文件并 base64 编码（官方上传接口的 ``file_data``）。"""
+    path = Path(location)
+    if not path.is_file():
+        path = _PROJECT_ROOT / location
+    if not path.is_file():
+        return ""
+    data = path.read_bytes()
+    if not data or len(data) > _MAX_MEDIA_BYTES:
+        return ""
+    return base64.b64encode(data).decode("ascii")
+
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -204,15 +223,11 @@ class QQBotAdapter:
         reference: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """构造发送载荷：优先富媒体，其次纯文本；无内容返回 None。"""
-        media_url, file_type = first_media_segment(message)
-        if media_url and bool(getattr(self._cfg, "qqbot_media_enable", True)):
-            upload = (
-                self._api.upload_group_media(openid, media_url, file_type=file_type)
-                if is_group
-                else self._api.upload_c2c_media(openid, media_url, file_type=file_type)
+        media_location, file_type = first_media_segment(message)
+        if media_location and bool(getattr(self._cfg, "qqbot_media_enable", True)):
+            file_info = await self._upload_media(
+                openid, is_group, media_location, file_type
             )
-            uploaded = await upload
-            file_info = str(uploaded.get("file_info") or "")
             if file_info:
                 return build_media_payload(
                     file_info,
@@ -232,6 +247,41 @@ class QQBotAdapter:
         return build_text_payload(
             text, msg_id=msg_id, msg_seq=msg_seq, reference=reference
         )
+
+    async def _upload_media(
+        self, openid: str, is_group: bool, location: str, file_type: int
+    ) -> str:
+        """上传富媒体并返回 ``file_info``；失败返回空串（调用方降级文本）。"""
+        try:
+            if location.startswith(("http://", "https://")):
+                upload = (
+                    self._api.upload_group_media(
+                        openid, location, file_type=file_type
+                    )
+                    if is_group
+                    else self._api.upload_c2c_media(
+                        openid, location, file_type=file_type
+                    )
+                )
+            else:
+                file_data = _read_local_media_b64(location)
+                if not file_data:
+                    logger.warning(f"QQBot 富媒体文件不可读，降级为文本: {location}")
+                    return ""
+                upload = (
+                    self._api.upload_group_media(
+                        openid, file_type=file_type, file_data=file_data
+                    )
+                    if is_group
+                    else self._api.upload_c2c_media(
+                        openid, file_type=file_type, file_data=file_data
+                    )
+                )
+            uploaded = await upload
+            return str(uploaded.get("file_info") or "")
+        except (OSError, ValueError, QQBotAPIError) as exc:
+            logger.warning(f"QQBot 富媒体上传失败，降级为文本: {location}: {exc}")
+            return ""
 
     # ── 不支持的能力（官方无对应 OpenAPI） ──────────────────────────
 

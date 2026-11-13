@@ -409,9 +409,13 @@ async def _get_message_text_recursive_impl(
     # 递归获取引用消息内容
     reply_text = ""
     reply_id = None
+    reply_inline = ""
     for seg in seg_list:
         if seg["type"] == "reply":
             reply_id = seg["data"].get("id")
+            reply_inline = str(
+                seg["data"].get("content") or seg["data"].get("text") or ""
+            ).strip()
             break
     if not reply_id and "reply" in msg_data:
         reply_info = msg_data.get("reply")
@@ -420,7 +424,11 @@ async def _get_message_text_recursive_impl(
         elif isinstance(reply_info, str):
             reply_id = reply_info
 
-    if reply_id:
+    if reply_inline:
+        # 官方 QQ Bot 等平台没有 get_msg，引用内容随事件内联在 reply 段里。
+        reply_text = f"（回复的消息：{reply_inline}）"
+        logger.debug("[递归获取] 使用内联引用内容（无需 get_msg）")
+    elif reply_id:
         logger.debug(f"[递归获取] 消息 {message_id} 中又引用了 {reply_id}，继续递归")
         try:
             reply_id_int = int(reply_id)
@@ -518,20 +526,31 @@ async def _extract_full_message_context_impl(
             user_parts.append(seg["data"].get("text", ""))
     current_text = "".join(user_parts).strip()
 
-    # 提取引用消息内容
+    # 提取引用消息内容：优先使用事件段内的内联引用内容（官方 QQ Bot 无
+    # get_msg 接口，引用内容随事件下发），否则回退到原始平台事件的 reply 属性。
     reply_text = ""
-    event_reply = getattr(event, "reply", None)
-    if event_reply is not None:
-        reply_msg_id = getattr(event_reply, "message_id", None)
-        if reply_msg_id is not None:
-            logger.debug(f"[引用解析] 检测到引用消息，reply_msg_id={reply_msg_id}")
-            msg_id = getattr(event, "message_id", 0)
-            processed = {msg_id}
-            reply_text = await _get_message_text_recursive(
-                bot_adapter, reply_msg_id, depth + 1, max_depth, processed
-            )
-            if reply_text:
-                reply_text = f"（回复的消息：{reply_text}）"
+    inline_reply = ""
+    for seg in event_segs:
+        if seg["type"] == "reply":
+            data = seg.get("data") or {}
+            inline_reply = str(data.get("content") or data.get("text") or "").strip()
+            break
+    if inline_reply:
+        reply_text = f"（回复的消息：{inline_reply}）"
+        logger.debug("[引用解析] 使用内联引用内容（无需 get_msg）")
+    else:
+        event_reply = getattr(event, "reply", None)
+        if event_reply is not None:
+            reply_msg_id = getattr(event_reply, "message_id", None)
+            if reply_msg_id is not None:
+                logger.debug(f"[引用解析] 检测到引用消息，reply_msg_id={reply_msg_id}")
+                msg_id = getattr(event, "message_id", 0)
+                processed = {msg_id}
+                reply_text = await _get_message_text_recursive(
+                    bot_adapter, reply_msg_id, depth + 1, max_depth, processed
+                )
+                if reply_text:
+                    reply_text = f"（回复的消息：{reply_text}）"
 
     # 提取转发内容
     forward_text = await _extract_text_from_message(

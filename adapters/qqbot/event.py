@@ -129,6 +129,42 @@ def _attachment_segments(attachments: Any) -> list[IncomingSegment]:
     return segments
 
 
+def _element_text(element: Any, *, depth: int = 0) -> str:
+    """把 ``msg_elements`` 中一条消息元素（可递归嵌套）还原为可读文本。"""
+    if depth > 4 or not isinstance(element, Mapping):
+        return ""
+    parts: list[str] = []
+    content = str(element.get("content") or "").strip()
+    if content:
+        parts.append(content)
+    for child in element.get("msg_elements") or ():
+        child_text = _element_text(child, depth=depth + 1)
+        if child_text:
+            parts.append(child_text)
+    return " ".join(parts)
+
+
+def _quoted_text(payload: Mapping[str, Any]) -> str:
+    """提取被引用消息的内嵌文本（官方无 get_msg，引用内容随事件下发）。"""
+    elements = payload.get("msg_elements") or ()
+    texts = [
+        _element_text(element)
+        for element in elements
+        if isinstance(element, Mapping)
+    ]
+    return " ".join(text for text in texts if text).strip()
+
+
+def _first_element_msg_idx(payload: Mapping[str, Any]) -> str:
+    """取 ``msg_elements`` 中第一条元素的 ``msg_idx``（发送引用时的索引）。"""
+    for element in payload.get("msg_elements") or ():
+        if isinstance(element, Mapping):
+            idx = str(element.get("msg_idx") or "")
+            if idx:
+                return idx
+    return ""
+
+
 def convert_message_event(
     event: Mapping[str, Any], self_id: str = ""
 ) -> MessageEvent:
@@ -155,12 +191,29 @@ def convert_message_event(
         raise QQBotEventError(f"{event_type}: 事件缺少 id")
 
     content = str(payload.get("content") or "")
+    scene_ext = message_scene_ext(payload)
     segments: list[IncomingSegment] = []
+    try:
+        message_type = int(payload.get("message_type") or 0)
+    except (TypeError, ValueError):
+        message_type = 0
+    # 引用消息：官方事件把被引用内容内嵌在 msg_elements（message_type=103），
+    # 转成 reply 段并带上内联文本，管线据此拼「（回复的消息：...）」，
+    # 无需 get_msg（官方无此接口）。
+    if message_type == 103 or scene_ext.get("ref_msg_idx"):
+        quoted_text = _quoted_text(payload)
+        if quoted_text:
+            reply_id = scene_ext.get("ref_msg_idx") or _first_element_msg_idx(payload)
+            segments.append(
+                IncomingSegment(
+                    "reply",
+                    {"id": reply_id, "content": quoted_text, "text": quoted_text},
+                )
+            )
     if content:
         segments.append(IncomingSegment("text", {"text": content}))
     segments.extend(_attachment_segments(payload.get("attachments")))
 
-    scene_ext = message_scene_ext(payload)
     extra: dict[str, Any] = {
         "platform": PLATFORM_QQBOT,
         "qqbot_event": event_type,

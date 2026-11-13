@@ -2,7 +2,10 @@
 """QQBotAdapter 网关事件循环与桥接装配测试（无网络）。"""
 
 import asyncio
+import base64
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -22,6 +25,7 @@ class FakeSendAPI:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.uploads: list[tuple[str, str, int]] = []
+        self.upload_bodies: list[dict[str, Any]] = []
 
     async def send_c2c_message(
         self, openid: str, payload: dict[str, Any]
@@ -36,15 +40,41 @@ class FakeSendAPI:
         return {"id": f"M{len(self.calls)}"}
 
     async def upload_c2c_media(
-        self, openid: str, url: str, *, file_type: int = 1
+        self,
+        openid: str,
+        url: str = "",
+        *,
+        file_type: int = 1,
+        file_data: str = "",
     ) -> dict[str, Any]:
         self.uploads.append((openid, url, file_type))
+        self.upload_bodies.append(
+            {
+                "openid": openid,
+                "url": url,
+                "file_type": file_type,
+                "file_data": file_data,
+            }
+        )
         return {"file_info": "FILE_INFO"}
 
     async def upload_group_media(
-        self, group_openid: str, url: str, *, file_type: int = 1
+        self,
+        group_openid: str,
+        url: str = "",
+        *,
+        file_type: int = 1,
+        file_data: str = "",
     ) -> dict[str, Any]:
         self.uploads.append((group_openid, url, file_type))
+        self.upload_bodies.append(
+            {
+                "openid": group_openid,
+                "url": url,
+                "file_type": file_type,
+                "file_data": file_data,
+            }
+        )
         return {"file_info": "FILE_INFO"}
 
 
@@ -218,6 +248,46 @@ class TestMediaSending(unittest.IsolatedAsyncioTestCase):
         _, payload = self.api.calls[-1]
         assert payload["msg_type"] == 7
         assert payload["media"] == {"file_info": "FILE_INFO"}
+
+    async def test_local_image_uploads_as_base64_file_data(self) -> None:
+        raw = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as fh:
+            fh.write(raw)
+            path = Path(fh.name)
+        expected = base64.b64encode(raw).decode("ascii")
+        try:
+            message = OutgoingMessage(
+                segments=[
+                    OutgoingSegment(
+                        type="image", data={"file": str(path)}
+                    )
+                ]
+            )
+            await self.adapter.send_message(
+                f"qqbot:u:{USER_OPENID}", message, is_group=False
+            )
+        finally:
+            path.unlink(missing_ok=True)
+        assert self.api.uploads == [(USER_OPENID, "", 1)]
+        assert self.api.upload_bodies[-1]["file_data"] == expected
+        _, payload = self.api.calls[-1]
+        assert payload["msg_type"] == 7
+
+    async def test_missing_local_image_falls_back_to_text(self) -> None:
+        message = OutgoingMessage(
+            segments=[
+                OutgoingSegment(
+                    type="image", data={"file": "/nonexistent/x.png"}
+                )
+            ]
+        )
+        await self.adapter.send_message(
+            f"qqbot:u:{USER_OPENID}", message, is_group=False
+        )
+        assert self.api.uploads == []
+        _, payload = self.api.calls[-1]
+        assert payload["msg_type"] == 0
+        assert payload["content"] == "[图片]"
 
     async def test_media_payload_carries_reference(self) -> None:
         message = OutgoingMessage(

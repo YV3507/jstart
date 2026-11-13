@@ -140,6 +140,24 @@ class TestExtractFullMessageContext(TestParserSetup):
         result = await self._parser.extract_full_message_context(event, adapter)
         self.assertEqual(result, "当前消息")
 
+    async def test_inline_reply_content_skips_get_msg(self):
+        """reply 段自带内容（官方 QQ Bot 内联引用）时不再调用 get_msg。"""
+        event = SimpleNamespace(
+            message=[
+                {"type": "reply", "data": {"id": 5, "content": "被引用的内容"}},
+                {"type": "text", "data": {"text": "当前消息"}},
+            ],
+            message_id=100,
+            user_id=123,
+            group_id=None,
+            reply=None,
+        )
+        adapter = _make_adapter()
+        result = await self._parser.extract_full_message_context(event, adapter)
+        self.assertIn("当前消息", result)
+        self.assertIn("（回复的消息：被引用的内容）", result)
+        adapter.call_api.assert_not_awaited()
+
     async def test_with_reply_recursive(self):
         event = _text_event("正文", reply=SimpleNamespace(message_id=5))
         adapter = _make_adapter(return_value={

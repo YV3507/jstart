@@ -36,6 +36,18 @@ class QQBotAPIError(RuntimeError):
         self.trace_id = trace_id
 
 
+def _media_upload_body(file_type: int, url: str, file_data: str) -> dict[str, Any]:
+    """构造富媒体上传请求体：``url`` 与 ``file_data``（base64）二选一。"""
+    body: dict[str, Any] = {"file_type": file_type, "srv_send_msg": False}
+    if url:
+        body["url"] = url
+    elif file_data:
+        body["file_data"] = file_data
+    else:
+        raise ValueError("富媒体上传需要 url 或 file_data")
+    return body
+
+
 class QQBotAPI:
     """OpenAPI 客户端。
 
@@ -123,23 +135,36 @@ class QQBotAPI:
         )
 
     async def upload_c2c_media(
-        self, user_openid: str, url: str, *, file_type: int = 1
+        self,
+        user_openid: str,
+        url: str = "",
+        *,
+        file_type: int = 1,
+        file_data: str = "",
     ) -> dict[str, Any]:
-        """上传单聊富媒体，返回含 ``file_info`` 的响应（file_info 有 ttl）。"""
+        """上传单聊富媒体，返回含 ``file_info`` 的响应（file_info 有 ttl）。
+
+        ``url``（公网可访问地址）与 ``file_data``（base64，本地文件）二选一。
+        """
         return await self.request(
             "POST",
             f"/v2/users/{user_openid}/files",
-            json_body={"file_type": file_type, "url": url, "srv_send_msg": False},
+            json_body=_media_upload_body(file_type, url, file_data),
         )
 
     async def upload_group_media(
-        self, group_openid: str, url: str, *, file_type: int = 1
+        self,
+        group_openid: str,
+        url: str = "",
+        *,
+        file_type: int = 1,
+        file_data: str = "",
     ) -> dict[str, Any]:
         """上传群聊富媒体（群与单聊的上传通道互不通用）。"""
         return await self.request(
             "POST",
             f"/v2/groups/{group_openid}/files",
-            json_body={"file_type": file_type, "url": url, "srv_send_msg": False},
+            json_body=_media_upload_body(file_type, url, file_data),
         )
 
 

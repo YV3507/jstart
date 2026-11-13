@@ -37,7 +37,7 @@ from adapters.qqbot import (
     convert_message_event,
     outgoing_message_to_text,
 )
-from adapters.qqbot.message import first_media_url
+from adapters.qqbot.message import first_media_segment, first_media_url
 from base.bot_protocol import (
     CAP_SEND_MEDIA,
     CAP_SEND_REPLY,
@@ -137,6 +137,40 @@ class TestEventConversion(unittest.TestCase):
         self.assertEqual(
             event.extra["qqbot_group_openid"], GROUP_OPENID
         )
+
+    def test_quote_event_embeds_reply_content(self):
+        payload = {
+            "t": "C2C_MESSAGE_CREATE",
+            "d": {
+                "id": "EVT_QUOTE_1",
+                "content": "这句是什么意思",
+                "message_type": 103,
+                "author": {"user_openid": USER_OPENID, "username": ""},
+                "message_scene": {
+                    "ext": [
+                        "msg_idx=REFIDX_new",
+                        "ref_msg_idx=REFIDX_old",
+                    ]
+                },
+                "msg_elements": [
+                    {
+                        "content": "之前说过的话",
+                        "message_type": 103,
+                        "msg_idx": "REFIDX_old",
+                    }
+                ],
+            },
+        }
+        event = convert_message_event(payload)
+        segments = event.message.segments
+        self.assertEqual(segments[0].type, "reply")
+        self.assertEqual(segments[0].data["id"], "REFIDX_old")
+        self.assertIn("之前说过的话", segments[0].data["content"])
+        self.assertEqual(event.message.get_plaintext(), "这句是什么意思")
+
+    def test_plain_event_has_no_reply_segment(self):
+        event = convert_message_event(C2C_EVENT)
+        self.assertEqual([seg.type for seg in event.message.segments], ["text"])
 
     def test_bare_payload_without_wrapper(self):
         event = convert_message_event(C2C_EVENT["d"])
@@ -297,6 +331,26 @@ class TestMessageBuilders(unittest.TestCase):
         self.assertEqual(outgoing_message_to_text(message), "hi[图片]")
         self.assertEqual(
             first_media_url(message), "https://example.com/a.png"
+        )
+
+    def test_mface_degrades_to_summary_text(self):
+        message = OutgoingMessage(
+            segments=[
+                OutgoingSegment(
+                    type="mface",
+                    data={"summary": "[开心]", "emoji_id": "1"},
+                ),
+                OutgoingSegment(type="face", data={"id": "14"}),
+            ]
+        )
+        self.assertEqual(outgoing_message_to_text(message), "[开心][表情]")
+
+    def test_local_path_counts_as_media(self):
+        message = OutgoingMessage(
+            segments=[OutgoingSegment.image("data/memes/x.gif")]
+        )
+        self.assertEqual(
+            first_media_segment(message), ("data/memes/x.gif", 1)
         )
 
 

@@ -31,7 +31,10 @@ def outgoing_message_to_text(message: OutgoingMessage | str) -> str:
         elif seg.type == "image":
             parts.append("[图片]")
         elif seg.type in ("face", "mface"):
-            parts.append("[表情]")
+            # 官方发送接口没有表情段；mface 自带 summary（如「[开心]」），
+            # 用它作为可读文本，避免统一降级成「[表情]」。
+            summary = str(seg.data.get("summary") or "").strip()
+            parts.append(summary or "[表情]")
         elif seg.type == "record":
             parts.append("[语音]")
         elif seg.type == "video":
@@ -62,8 +65,10 @@ _MEDIA_FILE_TYPES = {
 def first_media_segment(
     message: OutgoingMessage | str,
 ) -> tuple[str, int]:
-    """返回 (可上传 URL, 平台 file_type)；没有富媒体时为 ("", 0)。
+    """返回 (上传位置, 平台 file_type)；没有富媒体时为 ("", 0)。
 
+    上传位置可能是 http(s) URL，也可能是本地文件路径（表情包/Mermaid
+    渲染结果）——由调用方决定用 ``url`` 还是 ``file_data`` 上传。
     file_type：1 图片 / 2 视频 / 3 语音 / 4 文件。
     """
     if isinstance(message, str):
@@ -74,9 +79,9 @@ def first_media_segment(
         file_type = _MEDIA_FILE_TYPES.get(seg.type, 0)
         if not file_type:
             continue
-        url = str(seg.data.get("url") or seg.data.get("file") or "")
-        if url.startswith(("http://", "https://")):
-            return url, file_type
+        location = str(seg.data.get("url") or seg.data.get("file") or "")
+        if location:
+            return location, file_type
     return "", 0
 
 
