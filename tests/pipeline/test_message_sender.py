@@ -275,6 +275,23 @@ class TestSendReplyForward(unittest.IsolatedAsyncioTestCase):
 
         bot_adapter.send_message.assert_called()
 
+    @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG_FORWARD)
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_forward_skipped_when_protocol_has_no_capability(
+        self, mock_log, mock_cfg,
+    ):
+        """协议未声明 CAP_SEND_FORWARD 时不尝试合并转发，直接分段。"""
+        from base.bot_protocol import CAP_SEND_TEXT
+
+        sender, bot_adapter = _make_sender()
+        bot_adapter.capabilities = frozenset({CAP_SEND_TEXT})
+        send_func = AsyncMock()
+
+        await sender.send_reply("很长" * 60, send_func)
+
+        bot_adapter.send_forward.assert_not_called()
+        bot_adapter.send_message.assert_called()
+
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
     async def test_short_text_no_forward(self, mock_log, mock_cfg):

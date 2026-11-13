@@ -186,6 +186,54 @@ class TestEventBindingsCapabilities(unittest.TestCase):
 
 
 class TestQqBotBridgeHook(unittest.IsolatedAsyncioTestCase):
+    async def test_group_command_sends_to_group_target(self):
+        """群聊命令必须用群 openid 作发送目标（修复 400 11255）。"""
+        import handlers.qqbot_bridge as bridge
+        from base.message import OutgoingMessage
+
+        adapter = SimpleNamespace(
+            capabilities=frozenset({CAP_SEND_TEXT}),
+            send_message=AsyncMock(),
+        )
+        event = _event("#测试")
+
+        async def _fake_dispatch(_event, _adapter, send, finish):
+            await send(OutgoingMessage.text("ok"))
+            return True
+
+        with patch.object(bridge, "dispatch_command", _fake_dispatch):
+            await bridge._on_qqbot_base_event(event, adapter)
+
+        kwargs = adapter.send_message.await_args.kwargs
+        self.assertEqual(kwargs["target"], "qqbot:g:g_opaque")
+        self.assertTrue(kwargs["is_group"])
+
+    async def test_private_command_sends_to_user_target(self):
+        import handlers.qqbot_bridge as bridge
+        from base.message import OutgoingMessage
+
+        adapter = SimpleNamespace(
+            capabilities=frozenset({CAP_SEND_TEXT}),
+            send_message=AsyncMock(),
+        )
+        event = SimpleNamespace(
+            user_id="qqbot:u:u_opaque",
+            group_id=None,
+            is_group=False,
+            get_plaintext=lambda: "#测试",
+        )
+
+        async def _fake_dispatch(_event, _adapter, send, finish):
+            await send(OutgoingMessage.text("ok"))
+            return True
+
+        with patch.object(bridge, "dispatch_command", _fake_dispatch):
+            await bridge._on_qqbot_base_event(event, adapter)
+
+        kwargs = adapter.send_message.await_args.kwargs
+        self.assertEqual(kwargs["target"], "qqbot:u:u_opaque")
+        self.assertFalse(kwargs["is_group"])
+
     async def test_command_hook_short_circuits_pipeline(self):
         import handlers.qqbot_bridge as bridge
 

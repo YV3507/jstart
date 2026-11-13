@@ -362,8 +362,14 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
         return True
 
     async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
-        from base.bot_protocol import ForwardNode
+        from base.bot_protocol import CAP_SEND_FORWARD, ForwardNode, supports
         from base.message import OutgoingMessage, OutgoingSegment
+
+        # 协议不支持合并转发（如官方 QQ Bot）时直接走分段降级，避免每次
+        # 都尝试后打一条误导性 warning。
+        if not supports(self._bot_adapter, CAP_SEND_FORWARD):
+            logger.debug("当前协议不支持合并转发，按分段发送处理")
+            return False
 
         cfg = _get_cfg()
         MAX_LENGTH = cfg.max_message_length

@@ -30,8 +30,14 @@ from utils.state import bg_tasks
 
 async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
     """官方 QQ Bot 消息到达 → 命令分发 / MessageContext → 公共管线。"""
-    target = str(event.user_id)
     is_group = bool(event.is_group)
+    # 群消息的发送目标是群 openid（不是成员 openid，否则官方会返回
+    # 400 11255「请求的资源不存在(用户/群已注销)」）；单聊才是用户 openid。
+    target = (
+        str(event.group_id)
+        if is_group and getattr(event, "group_id", None)
+        else str(event.user_id)
+    )
 
     def _qqbot_send_func(message: OutgoingMessage):
         return adapter.send_message(
