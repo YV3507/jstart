@@ -135,6 +135,13 @@ class _BaseSendStrategy(ABC):
         """
         ...
 
+    async def _try_text_card(self, resolved: list, is_parallel: bool) -> bool:
+        """合并转发不可用时的降级：把长文本渲染为图片卡片发送。
+
+        默认不支持（返回 False），由具体协议策略覆写。
+        """
+        return False
+
     # ── 分段发送模板方法 ──────────────────────────────────────
 
     async def send_segments(
@@ -187,12 +194,16 @@ class _BaseSendStrategy(ABC):
         """
         try:
             success = await self._do_send_forward(resolved, is_parallel)
-            if not success:
-                return await self.send_segments(resolved, send_func, is_parallel)
-            return True
         except Exception:
             logger.warning("合并转发失败，降级为分段发送")
-            return await self.send_segments(resolved, send_func, is_parallel)
+            success = False
+        if success:
+            return True
+        # 协议不支持合并转发时，优先尝试「文字卡片」降级（长文本渲染为图片），
+        # 避免把超长回复拆成多条消息刷屏。
+        if await self._try_text_card(resolved, is_parallel):
+            return True
+        return await self.send_segments(resolved, send_func, is_parallel)
 
 
 # ════════════════════════════════════════════════════════════
@@ -360,6 +371,68 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
                 logger.debug(f"face 发送失败，静默跳过: {seg_desc}")
             return True
         return True
+
+    async def _try_text_card(self, resolved: list, is_parallel: bool) -> bool:
+        """协议不支持合并转发时，把长回复渲染为单张图片发送。
+
+        触发条件：无合并转发能力 + 有媒体能力 + 开关开启 + 文本超过阈值。
+        渲染失败/发送失败返回 False，由调用方继续分段降级。
+        """
+        from base.bot_protocol import CAP_SEND_FORWARD, CAP_SEND_MEDIA, supports
+        from base.message import OutgoingMessage
+
+        if supports(self._bot_adapter, CAP_SEND_FORWARD):
+            return False
+        if not supports(self._bot_adapter, CAP_SEND_MEDIA):
+            return False
+        cfg = _get_cfg()
+        if not getattr(cfg, "text_image_fallback", False):
+            return False
+        threshold = int(getattr(cfg, "text_image_threshold", 0) or 0)
+        text_len = sum(len(s["content"]) for s in resolved if s["type"] == "text")
+        if threshold <= 0 or text_len < threshold:
+            return False
+
+        blocks: list[dict] = []
+        for seg in resolved:
+            seg_type = seg.get("type")
+            if seg_type == "text":
+                blocks.append({"type": "text", "content": seg["content"]})
+            elif seg_type == "image":
+                path = seg.get("host_path") or seg.get("content")
+                if path:
+                    blocks.append({"type": "image", "path": str(path)})
+        if not any(block["type"] == "text" for block in blocks):
+            return False
+
+        try:
+            from utils.text.text_card import render_text_card, save_card
+
+            width = int(getattr(cfg, "text_image_width", 720) or 720)
+            font_path = str(getattr(cfg, "text_image_font_path", "") or "")
+            data = await asyncio.to_thread(
+                render_text_card, blocks, width=width, font_path=font_path,
+            )
+            if not data:
+                return False
+            cache_dir = str(getattr(cfg, "text_image_cache_dir", "") or "data/text_card_cache")
+            cache_key = "\n".join(
+                str(block.get("content") or block.get("path") or "") for block in blocks
+            )
+            card_path = await asyncio.to_thread(
+                save_card, data, cache_dir=cache_dir, key=cache_key,
+            )
+            if card_path is None:
+                return False
+            ok = await self._send_with_retry(
+                OutgoingMessage.image(str(card_path)), "text-card", is_parallel,
+            )
+            if ok:
+                logger.info(f"已降级为文字卡片发送（{text_len} 字 / {len(data)} 字节）")
+            return ok
+        except Exception:
+            logger.warning("文字卡片渲染失败，降级为分段发送", exc_info=True)
+            return False
 
     async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
         from base.bot_protocol import CAP_SEND_FORWARD, ForwardNode, supports

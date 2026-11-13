@@ -6,6 +6,21 @@
 FORWARD_THRESHOLD = 150
 """合并转发阈值（字符数）。当消息文本长度超过此值时，自动转为合并转发消息发送，避免单条消息过长。"""
 
+TEXT_IMAGE_FALLBACK = True
+"""文字卡片降级。协议不支持合并转发时，把超长文本渲染为图片卡片发送，避免刷屏。"""
+
+TEXT_IMAGE_THRESHOLD = 600
+"""文字卡片触发阈值（字符数）。协议不支持合并转发且文本超过此值时，改为渲染图片卡片。"""
+
+TEXT_IMAGE_WIDTH = 720
+"""文字卡片宽度（像素）。仅影响降级图片的排版宽度。"""
+
+TEXT_IMAGE_FONT_PATH = ""
+"""文字卡片字体路径。留空则自动探测常见中文字体（文泉驿/Noto/微软雅黑等）。"""
+
+TEXT_IMAGE_CACHE_DIR = "data/text_card_cache"
+"""文字卡片图片缓存目录。按内容哈希缓存，同一回复不会重复渲染。"""
+
 MESSAGE_DEDUP_TTL = 60
 """消息去重窗口（秒）。在此时间窗口内收到相同消息内容视为重复，跳过处理。"""
 
@@ -122,6 +137,11 @@ MESSAGE_AGGREGATION_SEPARATOR = "\n"
 
 FIELD_META = {
     "forward_threshold": {"label": "合并转发阈值", "section": "message/processing"},
+    "text_image_fallback": {"label": "文字卡片降级", "section": "message/processing"},
+    "text_image_threshold": {"label": "文字卡片阈值", "section": "message/processing"},
+    "text_image_width": {"label": "文字卡片宽度", "section": "message/processing"},
+    "text_image_font_path": {"label": "文字卡片字体路径", "section": "message/processing"},
+    "text_image_cache_dir": {"label": "文字卡片缓存目录", "section": "message/processing"},
     "message_dedup_ttl": {"label": "去重窗口(秒)", "section": "message/processing"},
     "message_dedup_maxsize": {"label": "去重缓存容量", "section": "message/processing"},
     "enable_reply_context": {"label": "解析引用消息", "section": "message/processing"},

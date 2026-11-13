@@ -159,6 +159,8 @@ class ContextConfig(ConfigViewBase):
         "enable_reply_context", "enable_forward_context",
         "forward_threshold", "max_message_length",
         "enable_mermaid_render", "mermaid_cache_dir",
+        "text_image_fallback", "text_image_threshold", "text_image_width",
+        "text_image_font_path", "text_image_cache_dir",
     ]
 
 

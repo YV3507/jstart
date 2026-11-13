@@ -635,5 +635,127 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class TestTextCardFallback(unittest.IsolatedAsyncioTestCase):
+    """协议不支持合并转发时，长回复降级为「文字卡片」图片（避免刷屏）。"""
+
+    def setUp(self):
+        self._sleep_patcher = patch("asyncio.sleep", AsyncMock())
+        self._sleep_patcher.start()
+        self.tmpdir = Path(tempfile.mkdtemp())
+        self.card_path = self.tmpdir / "card.png"
+        self.card_path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        self.cfg = ContextConfig(
+            max_message_length=4000,
+            forward_threshold=100,
+            parse_cache_size=200,
+            parse_cache_ttl=300,
+            max_context_length=4000,
+            reply_max_depth=3,
+            enable_reply_context=True,
+            enable_forward_context=False,
+            text_image_fallback=True,
+            text_image_threshold=100,
+            text_image_width=720,
+            text_image_font_path="",
+            text_image_cache_dir=str(self.tmpdir / "cards"),
+        )
+
+    def tearDown(self):
+        self._sleep_patcher.stop()
+
+    def _make_no_forward_adapter(self):
+        from base.bot_protocol import CAP_SEND_MEDIA, CAP_SEND_TEXT
+
+        sender, bot_adapter = _make_sender()
+        bot_adapter.capabilities = frozenset({CAP_SEND_TEXT, CAP_SEND_MEDIA})
+        return sender, bot_adapter
+
+    @patch("utils.text.text_card.save_card")
+    @patch("utils.text.text_card.render_text_card", return_value=b"\x89PNG\r\n\x1a\ncard")
+    @patch("pipeline.message_sender._get_cfg")
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_long_reply_sent_as_single_text_card(
+        self, mock_log, mock_cfg, mock_render, mock_save,
+    ):
+        """无合并转发能力 + 有媒体能力 + 超过阈值 → 只发一条图片，不分段。"""
+        mock_cfg.return_value = self.cfg
+        mock_save.return_value = self.card_path
+        sender, bot_adapter = self._make_no_forward_adapter()
+        send_func = AsyncMock()
+
+        ok = await sender.send_reply("长文本" * 60, send_func)
+
+        self.assertTrue(ok)
+        mock_render.assert_called_once()
+        bot_adapter.send_forward.assert_not_called()
+        bot_adapter.send_message.assert_awaited_once()
+        message = bot_adapter.send_message.await_args.args[1]
+        self.assertEqual(message.segments[0].type, "image")
+
+    @patch("utils.text.text_card.render_text_card")
+    @patch("pipeline.message_sender._get_cfg")
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_short_reply_skips_text_card(self, mock_log, mock_cfg, mock_render):
+        """未超过阈值 → 不渲染卡片，走普通分段发送。"""
+        mock_cfg.return_value = ContextConfig(
+            max_message_length=4000,
+            forward_threshold=0,
+            parse_cache_size=200,
+            parse_cache_ttl=300,
+            max_context_length=4000,
+            reply_max_depth=3,
+            enable_reply_context=True,
+            enable_forward_context=False,
+            text_image_fallback=True,
+            text_image_threshold=600,
+        )
+        sender, bot_adapter = self._make_no_forward_adapter()
+        send_func = AsyncMock()
+
+        await sender.send_reply("短消息" * 5, send_func)
+
+        mock_render.assert_not_called()
+        bot_adapter.send_message.assert_awaited_once()
+
+    @patch("utils.text.text_card.render_text_card")
+    @patch("pipeline.message_sender._get_cfg")
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_no_media_capability_falls_back_to_segments(
+        self, mock_log, mock_cfg, mock_render,
+    ):
+        """协议没有媒体能力 → 不使用文字卡片，按分段文本发送。"""
+        from base.bot_protocol import CAP_SEND_TEXT
+
+        mock_cfg.return_value = self.cfg
+        sender, bot_adapter = _make_sender()
+        bot_adapter.capabilities = frozenset({CAP_SEND_TEXT})
+        send_func = AsyncMock()
+
+        await sender.send_reply("长文本" * 60, send_func)
+
+        mock_render.assert_not_called()
+        bot_adapter.send_message.assert_awaited()
+
+    @patch("utils.text.text_card.save_card", return_value=None)
+    @patch("utils.text.text_card.render_text_card", return_value=b"\x89PNG\r\n\x1a\ncard")
+    @patch("pipeline.message_sender._get_cfg")
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_card_save_failure_falls_back_to_segments(
+        self, mock_log, mock_cfg, mock_render, mock_save,
+    ):
+        """卡片落盘失败 → 静默回退到普通分段发送。"""
+        mock_cfg.return_value = self.cfg
+        sender, bot_adapter = self._make_no_forward_adapter()
+        send_func = AsyncMock()
+
+        ok = await sender.send_reply("长文本" * 60, send_func)
+
+        self.assertTrue(ok)
+        mock_render.assert_called_once()
+        bot_adapter.send_message.assert_awaited()
+        first_message = bot_adapter.send_message.await_args_list[0].args[1]
+        self.assertEqual(first_message.segments[0].type, "text")
+
+
 if __name__ == "__main__":
     unittest.main()
