@@ -53,12 +53,37 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _MAX_MEDIA_BYTES = 10 * 1024 * 1024
 
 
+def _resolve_local_media_path(location: str) -> Path | None:
+    """把富媒体路径解析为宿主机真实文件路径。
+
+    业务层（表情包/Mermaid）给的是「容器映射路径」（如 ``/host/jstart/...``，
+    供 NapCat 容器读取）；官方 QQ Bot 与服务端同机，需要按
+    ``container_host_home_map`` 反解回宿主机路径才能读到文件。
+    """
+    candidates = [Path(location), _PROJECT_ROOT / location]
+    try:
+        from core.config_view import NetworkConfig
+
+        mapping = str(
+            getattr(NetworkConfig.from_global(), "container_host_home_map", "") or ""
+        )
+    except Exception:
+        mapping = ""
+    text = str(location)
+    if mapping and text.startswith(mapping):
+        suffix = text[len(mapping):].lstrip("/")
+        if suffix:
+            candidates.append(Path.home() / suffix)
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
 def _read_local_media_b64(location: str) -> str:
     """读取本地富媒体文件并 base64 编码（官方上传接口的 ``file_data``）。"""
-    path = Path(location)
-    if not path.is_file():
-        path = _PROJECT_ROOT / location
-    if not path.is_file():
+    path = _resolve_local_media_path(location)
+    if path is None:
         return ""
     data = path.read_bytes()
     if not data or len(data) > _MAX_MEDIA_BYTES:

@@ -408,3 +408,28 @@ class TestQQBotBridge(unittest.TestCase):
 
         with patch.object(qqbot_bridge, "Services", _FakeServices):
             assert qqbot_bridge.setup_qqbot_bridge() == []
+
+
+class TestLocalMediaPathResolution(unittest.TestCase):
+    """表情包/图片指令传的是容器映射路径（/host/...），需反解回宿主机路径。"""
+
+    def test_resolves_container_mapped_path(self) -> None:
+        from adapters.qqbot import bot as qqbot_bot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "jstart/data/memes/x.jpg"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"IMG")
+            cfg = SimpleNamespace(container_host_home_map="/host")
+            with (
+                patch(
+                    "core.config_view.NetworkConfig.from_global",
+                    return_value=cfg,
+                ),
+                patch.object(Path, "home", return_value=root),
+            ):
+                data = qqbot_bot._read_local_media_b64(
+                    "/host/jstart/data/memes/x.jpg"
+                )
+        self.assertEqual(base64.b64decode(data), b"IMG")
