@@ -2,6 +2,7 @@
 """官方 QQ Bot WebSocket 网关客户端测试（注入假连接，不访问网络）。"""
 
 import asyncio
+import contextlib
 import json
 import unittest
 from typing import Any
@@ -112,14 +113,15 @@ class TestGatewayClient(unittest.IsolatedAsyncioTestCase):
     async def _shutdown(self) -> None:
         with self.suppress_errors():
             await asyncio.wait_for(self.client.stop(), timeout=1.0)
-        self.task.cancel()
-        with self.suppress_errors():
-            await asyncio.wait_for(self.task, timeout=1.0)
+        # 取消挂起的网关任务；等待其结束时必须吞掉 CancelledError
+        # （BaseException 子类，不能只 suppress Exception）。
+        if not self.task.done():
+            self.task.cancel()
+        with contextlib.suppress(BaseException):
+            await self.task
 
     @staticmethod
     def suppress_errors():
-        import contextlib
-
         return contextlib.suppress(Exception)
 
     async def _wait_for(self, predicate, timeout: float = 2.0) -> Any:
