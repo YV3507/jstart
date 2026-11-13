@@ -281,7 +281,7 @@ class TestMediaSending(unittest.IsolatedAsyncioTestCase):
         _, payload = self.api.calls[-1]
         assert payload["msg_type"] == 7
 
-    async def test_missing_local_image_falls_back_to_text(self) -> None:
+    async def test_missing_local_image_is_skipped_silently(self) -> None:
         message = OutgoingMessage(
             segments=[
                 OutgoingSegment(
@@ -289,13 +289,14 @@ class TestMediaSending(unittest.IsolatedAsyncioTestCase):
                 )
             ]
         )
-        await self.adapter.send_message(
+        result = await self.adapter.send_message(
             f"qqbot:u:{USER_OPENID}", message, is_group=False
         )
+        # 富媒体不可读 → 静默跳过（不发 “[图片]” 占位文本）；整条为空则不调用 API。
+        # 返回空串（而非 None）以免发送层把它当成限流失败而重试。
+        assert result == ""
         assert self.api.uploads == []
-        _, payload = self.api.calls[-1]
-        assert payload["msg_type"] == 0
-        assert payload["content"] == "[图片]"
+        assert self.api.calls == []
 
     async def test_host_path_preferred_over_container_path(self) -> None:
         raw = b"\x89PNG\r\n\x1a\n" + b"1" * 16

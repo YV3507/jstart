@@ -37,6 +37,8 @@ DEFAULT_GATEWAY_URL = "wss://api.sgroup.qq.com/websocket"
 
 # 心跳周期下限（秒）：避免异常 Hello 值导致忙等。
 _MIN_HEARTBEAT_INTERVAL = 0.05
+# 连续多少个心跳周期收不到 ACK 才判定连接失效并重连（容忍偶发丢包/抖动）
+_MAX_MISSED_HEARTBEATS = 2
 
 
 class GatewayError(RuntimeError):
@@ -102,6 +104,7 @@ class GatewayClient:
         self._heartbeat_interval = 41.0
         self._heartbeat_task: asyncio.Task | None = None
         self._ack_pending = False
+        self._missed_acks = 0
 
     # ── 对外 API ────────────────────────────────────────────────────
 
@@ -164,6 +167,7 @@ class GatewayClient:
                 self._stop_heartbeat()
                 self._ws = None
                 self._ack_pending = False
+        self._missed_acks = 0
 
     async def _resolve_gateway_url(self) -> str:
         data = await self._api.request("GET", "/gateway/bot")
@@ -202,6 +206,7 @@ class GatewayClient:
         op = payload.get("op")
         if op == OP_HEARTBEAT_ACK:
             self._ack_pending = False
+            self._missed_acks = 0
             return
         if op == OP_HELLO:
             self._apply_interval((payload.get("d") or {}).get("heartbeat_interval"))
@@ -242,6 +247,7 @@ class GatewayClient:
     def _start_heartbeat(self) -> None:
         self._stop_heartbeat()
         self._ack_pending = False
+        self._missed_acks = 0
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
     def _stop_heartbeat(self) -> None:
@@ -257,10 +263,23 @@ class GatewayClient:
             if self._stopping:
                 return
             if self._ack_pending:
-                logger.warning("QQBot 心跳未收到 ACK，主动断开以触发重连")
-                with contextlib.suppress(Exception):
-                    await ws.close()
-                return
+                # 容忍偶发丢包：连续多个周期未收到 ACK 才判定连接失效，
+                # 避免单次抖动就断线重连（会导致消息处理窗口被重置）。
+                self._missed_acks += 1
+                if self._missed_acks >= _MAX_MISSED_HEARTBEATS:
+                    logger.warning(
+                        "QQBot 心跳连续 %d 个周期未收到 ACK，主动断开以触发重连",
+                        self._missed_acks,
+                    )
+                    with contextlib.suppress(Exception):
+                        await ws.close()
+                    return
+                logger.debug(
+                    "QQBot 心跳未收到 ACK（%d/%d），继续等待",
+                    self._missed_acks, _MAX_MISSED_HEARTBEATS,
+                )
+            else:
+                self._missed_acks = 0
             self._ack_pending = True
             try:
                 await ws.send(json.dumps({"op": OP_HEARTBEAT, "d": self._seq}))

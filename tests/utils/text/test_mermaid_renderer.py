@@ -17,6 +17,7 @@ from utils.text.mermaid_renderer import (
     get_mermaid_image_path,
     mermaid_tags_to_code,
     process_mermaid_blocks,
+    wait_mermaid_image,
 )
 
 
@@ -118,6 +119,35 @@ class TestProcessMermaidBlocks:
         )
         # 代码不应出现在最终结果中（已被占位符替换）
         assert code not in result
+
+    @pytest.mark.asyncio
+    async def test_pending_render_not_registered_until_file_exists(self):
+        """缓存未命中时不能提前登记 _cache，否则发送侧会误判“文件不可读”。"""
+        _cache.clear()
+        code = "graph LR; P-->Q;"
+        result = await process_mermaid_blocks(
+            f"```mermaid\n{code}\n```",
+            enabled=True,
+            render_service="http://localhost:1/nonexistent",
+            timeout=1,
+        )
+        uuid = _mermaid_code_to_uuid(code)
+        assert f"[mermaid:{uuid}]" in result
+        assert get_mermaid_image_path(uuid) is None
+
+    @pytest.mark.asyncio
+    async def test_wait_mermaid_image_returns_none_when_render_fails(self):
+        _cache.clear()
+        code = "graph LR; R-->S;"
+        await process_mermaid_blocks(
+            f"```mermaid\n{code}\n```",
+            enabled=True,
+            render_service="http://localhost:1/nonexistent",
+            timeout=1,
+        )
+        uuid = _mermaid_code_to_uuid(code)
+        assert await wait_mermaid_image(uuid, timeout=3) is None
+        assert get_mermaid_image_path(uuid) is None
 
     @pytest.mark.asyncio
     async def test_multiple_blocks_disabled(self):

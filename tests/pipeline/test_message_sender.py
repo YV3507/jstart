@@ -402,8 +402,8 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
-    async def test_mface_failure_rate_limit_still_retries(self, mock_log, mock_cfg):
-        """mface 段发送失败：重试 3 次后降级为文本补发，异常不向外传播。"""
+    async def test_mface_failure_is_skipped_silently(self, mock_log, mock_cfg):
+        """mface 段重试 3 次仍失败 → 静默跳过，不降级成“[表情]”文本。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
@@ -413,12 +413,18 @@ class TestSendMfaceFallback(unittest.IsolatedAsyncioTestCase):
         ]
         bot_adapter.send_message.side_effect = Exception("err")
 
-        # 不应抛出异常
-        await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
+        # 不应抛出异常，且全段视为已处理（装饰性内容失败不计整条回复失败）
+        ok = await sender._strategy.send_segments(resolved, send_func, is_parallel=False)
 
-        # 新行为：mface 重试 3 次失败 → 降级为文本段（"开心"）再重试 3 次 → 共 6 次
-        self.assertEqual(bot_adapter.send_message.call_count, 6,
-                         "mface 3 次失败后应降级为文本补发（再试 3 次）")
+        self.assertTrue(ok)
+        # 只重试 mface 本体 3 次，不再补发文本
+        self.assertEqual(bot_adapter.send_message.call_count, 3,
+                         "mface 重试 3 次失败后应静默跳过，不应补发文本")
+        last_message = bot_adapter.send_message.call_args.args[1]
+        self.assertEqual(
+            [seg.type for seg in last_message.segments], ["mface"],
+            "最后一次发送不应是文本补发",
+        )
 
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
@@ -569,24 +575,24 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
             "长文本+Mermaid图片应触发合并转发",
         )
 
+    @patch("utils.text.mermaid_renderer.wait_mermaid_image",
+           new_callable=AsyncMock, return_value=None)
     @patch("pipeline.message_sender.get_mermaid_image_path", return_value=None)
     @patch("pipeline.message_sender._find_mermaid_cache_file", return_value=None)
     @patch("pipeline.message_sender._get_cfg", return_value=_MOCK_CTX_CFG)
     @patch("pipeline.message_sender.log_sent_message")
-    async def test_mermaid_cache_miss_falls_back_to_text(
-        self, mock_log, mock_cfg, mock_find, mock_mermaid,
+    async def test_mermaid_cache_miss_skips_silently(
+        self, mock_log, mock_cfg, mock_find, mock_mermaid, mock_wait,
     ):
-        """Mermaid 缓存未命中 → 降级为文本占位"""
+        """Mermaid 渲染失败/缓存缺失 → 静默跳过，不发 “[Mermaid: uuid]” 文本。"""
         sender, bot_adapter = _make_sender()
         send_func = AsyncMock()
 
-        await sender.send_reply("[表情:mermaid:nonexistent]", send_func)
+        ok = await sender.send_reply("[表情:mermaid:nonexistent]", send_func)
 
-        bot_adapter.send_message.assert_called_once()
-        called_msg = bot_adapter.send_message.call_args[0][1]  # OutgoingMessage
-        called_text = str(called_msg) if called_msg else ""
-        # 降级文本中包含 uuid 标识
-        self.assertIn("nonexistent", str(called_text))
+        self.assertFalse(ok)
+        bot_adapter.send_message.assert_not_called()
+        mock_wait.assert_awaited_once()
 
     @patch("pipeline.message_sender.get_mermaid_image_path")
     @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)

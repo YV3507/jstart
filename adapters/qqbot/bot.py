@@ -185,7 +185,12 @@ class QQBotAdapter:
                 openid, message, is_group, msg_id, msg_seq, reference
             )
             if payload is None:
-                return None
+                # 富媒体不可读且无剩余文本：静默跳过（返回空串视为已处理，
+                # 避免发送层把 None 当作限流失败而重试 45 秒）。
+                logger.debug(
+                    "QQBot 无有效内容可发送，已跳过: %s", short_id(target)
+                )
+                return ""
 
             if is_group:
                 response = await self._api.send_group_message(openid, payload)
@@ -244,7 +249,7 @@ class QQBotAdapter:
                     msg_seq=msg_seq,
                     reference=reference,
                 )
-        text = outgoing_message_to_text(message)
+        text = outgoing_message_to_text(message, include_media_placeholders=False)
         if not text:
             return None
         if msg_id is None and not bool(
@@ -275,7 +280,9 @@ class QQBotAdapter:
             else:
                 file_data = _read_local_media_b64(location)
                 if not file_data:
-                    logger.warning(f"QQBot 富媒体文件不可读，降级为文本: {location}")
+                    # 图片可能还在后台渲染（Mermaid）或已被清理：静默跳过，
+                    # 由调用方决定是否发送剩余文本，不降级成 “[图片]” 占位。
+                    logger.debug(f"QQBot 富媒体本地文件不可读，跳过: {location}")
                     return ""
                 upload = (
                     self._api.upload_group_media(
@@ -289,7 +296,7 @@ class QQBotAdapter:
             uploaded = await upload
             return str(uploaded.get("file_info") or "")
         except (OSError, ValueError, QQBotAPIError) as exc:
-            logger.warning(f"QQBot 富媒体上传失败，降级为文本: {location}: {exc}")
+            logger.debug(f"QQBot 富媒体上传失败，跳过: {location}: {exc}")
             return ""
 
     # ── 不支持的能力（官方无对应 OpenAPI） ──────────────────────────

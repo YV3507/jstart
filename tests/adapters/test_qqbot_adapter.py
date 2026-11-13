@@ -345,6 +345,26 @@ class TestMessageBuilders(unittest.TestCase):
         )
         self.assertEqual(outgoing_message_to_text(message), "[开心][表情]")
 
+    def test_outgoing_message_to_text_can_drop_media_placeholders(self):
+        """富媒体降级兜底时不能把 “[图片]”“[表情]” 当正文发给用户。"""
+        message = OutgoingMessage(segments=[
+            OutgoingSegment.text("hi"),
+            OutgoingSegment.image("https://example.com/a.png"),
+            OutgoingSegment(type="face", data={"id": "14"}),
+            OutgoingSegment(
+                type="mface", data={"summary": "[开心]", "emoji_id": "1"}
+            ),
+        ])
+        self.assertEqual(
+            outgoing_message_to_text(message), "hi[图片][表情][开心]"
+        )
+        self.assertEqual(
+            outgoing_message_to_text(
+                message, include_media_placeholders=False
+            ),
+            "hi",
+        )
+
     def test_local_path_counts_as_media(self):
         message = OutgoingMessage(
             segments=[OutgoingSegment.image("data/memes/x.gif")]

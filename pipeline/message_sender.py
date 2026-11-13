@@ -346,20 +346,19 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             )
             if ok:
                 return True
-            # 降级：mface 发送失败时以文本补发表情描述，避免整条回复静默丢失
-            fallback_text = (seg.get("summary") or seg.get("key") or "").strip("[]").strip()
-            if fallback_text:
-                logger.warning(f"mface 发送失败，降级为文本: {seg_desc} → {fallback_text}")
-                return await self._send_with_retry(
-                    OutgoingMessage.text(fallback_text), f"text:{fallback_text}", is_first,
-                )
-            return False
+            # 表情属于装饰性内容：发送失败时静默跳过，不再降级成 “[表情]” 文本
+            logger.debug(f"mface 发送失败，静默跳过: {seg_desc}")
+            return True
         if seg_type == "face":
             seg_desc = f"face:{seg.get('id', '')}"
-            return await self._send_with_retry(
+            ok = await self._send_with_retry(
                 OutgoingMessage(segments=[OutgoingSegment.face(seg["id"])]),
                 seg_desc, is_first,
             )
+            if not ok:
+                # 表情发送失败同样静默跳过，避免把 “[[表情]]” 文本发给用户
+                logger.debug(f"face 发送失败，静默跳过: {seg_desc}")
+            return True
         return True
 
     async def _do_send_forward(self, resolved: list, is_parallel: bool) -> bool:
@@ -555,30 +554,30 @@ class MessageSender:
                 if seg["content"].startswith("mermaid:"):
                     uuid = seg["content"][8:]  # after "mermaid:"
                     img_path = get_mermaid_image_path(uuid)
-                    if img_path:
-                        abs_path = Path(img_path).absolute()
-                        resolved.append({
-                            "type": "image",
-                            "content": str(get_container_path(abs_path)),
-                            "host_path": str(abs_path),
-                        })
-                    else:
+                    if img_path is None:
+                        # 后台渲染可能尚未落盘：短暂等待，避免把“未完成”误判为
+                        # “文件不可读”并降级出无意义的占位文本。
+                        from utils.text.mermaid_renderer import wait_mermaid_image
+                        cfg = _get_cfg()
+                        timeout = min(
+                            float(getattr(cfg, "mermaid_render_timeout", 8) or 8), 8.0
+                        )
+                        img_path = await wait_mermaid_image(uuid, timeout=timeout)
+                    if img_path is None:
                         # 缓存未命中 → 尝试从磁盘恢复路径
                         disk_path = _find_mermaid_cache_file(uuid)
                         if disk_path:
-                            resolved.append({
-                                "type": "image",
-                                "content": str(get_container_path(disk_path)),
-                                "host_path": str(disk_path),
-                            })
-                            logger.debug(f"Mermaid 磁盘恢复: {uuid}")
-                        else:
-                            # 完全找不到图片 → 降级为文本，至少用户能看到
-                            logger.warning(f"Mermaid 缓存未命中: {uuid}，降级为文本")
-                            resolved.append({
-                                "type": "text",
-                                "content": f"\n[Mermaid: {uuid}]\n",
-                            })
+                            img_path = str(disk_path)
+                    if img_path is None:
+                        # 渲染失败/超时：静默跳过该图表，不发 [Mermaid: uuid] 文本
+                        logger.debug(f"Mermaid 图片不可用，跳过: {uuid}")
+                        continue
+                    abs_path = Path(img_path).absolute()
+                    resolved.append({
+                        "type": "image",
+                        "content": str(get_container_path(abs_path)),
+                        "host_path": str(abs_path),
+                    })
                     continue
 
                 seg_type, seg_data = await resolve_meme_tag(seg["content"], meme_service)

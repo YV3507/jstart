@@ -18,6 +18,7 @@ Mermaid 图表渲染模块
 """
 
 import asyncio
+import contextlib
 import hashlib
 import re
 from pathlib import Path
@@ -55,10 +56,15 @@ _MERMAID_TAG_RE = re.compile(r"\[mermaid:([a-f0-9]{16})\]")
 _cache: dict[str, str] = {}
 # UUID → 原始 mermaid 代码（用于记忆系统回填文本）
 _code_cache: dict[str, str] = {}
+# UUID → 进行中的渲染任务（发送侧可在画像前短暂等待渲染完成）
+_pending: dict[str, asyncio.Task] = {}
 
 
 def _clear_cache() -> None:
     """清空运行时缓存（热重载时调用）。磁盘缓存与 _code_cache 一致，无需清理。"""
+    for task in _pending.values():
+        task.cancel()
+    _pending.clear()
     _cache.clear()
     _code_cache.clear()
 
@@ -185,11 +191,13 @@ async def process_mermaid_blocks(
             _cache[uuid] = str(cached_file.absolute())
             logger.debug(f"Mermaid 缓存命中: {uuid}")
         else:
-            # 缓存未命中：注册路径，后台异步渲染
-            _cache[uuid] = str(cached_file.absolute())
+            # 缓存未命中：后台异步渲染。注意这里**不**提前登记 _cache，
+            # 否则发送侧会在图片尚未落盘时误判“文件不可读”。
             task = asyncio.create_task(
                 _render_and_cache(uuid, mermaid_code, cached_file, render_service, timeout)
             )
+            _pending[uuid] = task
+            task.add_done_callback(lambda _t, _u=uuid: _pending.pop(_u, None))
             # 持有强引用防 GC 回收；渲染失败已由 _render_and_cache 内部处理
             bg_tasks.track(task)
 
@@ -235,7 +243,28 @@ async def _render_and_cache(
         cached_file.write_bytes(img_data)
         logger.success(f"Mermaid 渲染成功: {uuid} ({len(img_data)} bytes)")
     except Exception as e:
-        logger.warning(f"Mermaid 渲染失败 (uuid={uuid}): {e}")
+        detail = str(e).strip() or "(无异常信息)"
+        logger.warning(f"Mermaid 渲染失败 (uuid={uuid}): {type(e).__name__}: {detail}")
         # 移除缓存条目，send_reply 检查 get_mermaid_image_path() 返回 None 时回退为文本
         _cache.pop(uuid, None)
         _code_cache.pop(uuid, None)
+
+
+async def wait_mermaid_image(uuid: str, timeout: float = 8.0) -> str | None:
+    """等待某个 Mermaid 图片渲染完成，返回可用的绝对路径（失败/超时返回 None）。
+
+    发送侧在 ``get_mermaid_image_path()`` 未命中时调用：缓存未命中说明
+    后台渲染还在进行或已失败，短暂等待可避免把“尚未落盘”误判为
+    “文件不可读”并降级出占位文本。
+    """
+    path = _cache.get(uuid)
+    if path and Path(path).exists():
+        return path
+    task = _pending.get(uuid)
+    if task is not None:
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    path = _cache.get(uuid)
+    if path and Path(path).exists():
+        return path
+    return None

@@ -17,8 +17,15 @@ from typing import Any
 from base.message import OutgoingMessage, OutgoingSegment
 
 
-def outgoing_message_to_text(message: OutgoingMessage | str) -> str:
-    """把协议无关出站消息降级为纯文本（官方纯文本通道用）。"""
+def outgoing_message_to_text(
+    message: OutgoingMessage | str, *, include_media_placeholders: bool = True
+) -> str:
+    """把协议无关出站消息降级为纯文本（官方纯文本通道用）。
+
+    ``include_media_placeholders`` 为 False 时，图片/表情/语音等无法随
+    文本发送的富媒体段会被直接丢弃（静默），只保留文本段。QQBot 在
+    富媒体上传失败时用它做兜底，避免把 “[图片]”“[表情]” 当正文发出。
+    """
     if isinstance(message, str):
         return message.strip()
     parts: list[str] = []
@@ -29,23 +36,29 @@ def outgoing_message_to_text(message: OutgoingMessage | str) -> str:
         if seg.type == "text":
             parts.append(str(seg.data.get("text") or ""))
         elif seg.type == "image":
-            parts.append("[图片]")
+            if include_media_placeholders:
+                parts.append("[图片]")
         elif seg.type in ("face", "mface"):
-            # 官方发送接口没有表情段；mface 自带 summary（如「[开心]」），
-            # 用它作为可读文本，避免统一降级成「[表情]」。
-            summary = str(seg.data.get("summary") or "").strip()
-            parts.append(summary or "[表情]")
+            if include_media_placeholders:
+                # 官方发送接口没有表情段；mface 自带 summary（如「[开心]」），
+                # 用它作为可读文本，避免统一降级成「[表情]」。
+                summary = str(seg.data.get("summary") or "").strip()
+                parts.append(summary or "[表情]")
         elif seg.type == "record":
-            parts.append("[语音]")
+            if include_media_placeholders:
+                parts.append("[语音]")
         elif seg.type == "video":
-            parts.append("[视频]")
+            if include_media_placeholders:
+                parts.append("[视频]")
         elif seg.type == "file":
-            parts.append("[文件]")
+            if include_media_placeholders:
+                parts.append("[文件]")
         elif seg.type == "at":
             # 官方发送接口无 mentions 字段，出站 @ 直接丢弃
             continue
         else:
-            parts.append(f"[{seg.type}]")
+            if include_media_placeholders:
+                parts.append(f"[{seg.type}]")
     return "".join(parts).strip()
 
 
