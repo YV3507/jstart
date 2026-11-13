@@ -654,7 +654,6 @@ class TestTextCardFallback(unittest.IsolatedAsyncioTestCase):
             enable_reply_context=True,
             enable_forward_context=False,
             text_image_fallback=True,
-            text_image_threshold=100,
             text_image_width=720,
             text_image_font_path="",
             text_image_cache_dir=str(self.tmpdir / "cards"),
@@ -692,14 +691,17 @@ class TestTextCardFallback(unittest.IsolatedAsyncioTestCase):
         message = bot_adapter.send_message.await_args.args[1]
         self.assertEqual(message.segments[0].type, "image")
 
-    @patch("utils.text.text_card.render_text_card")
+    @patch("utils.text.text_card.save_card")
+    @patch("utils.text.text_card.render_text_card", return_value=b"\x89PNG\r\n\x1a\ncard")
     @patch("pipeline.message_sender._get_cfg")
     @patch("pipeline.message_sender.log_sent_message")
-    async def test_short_reply_skips_text_card(self, mock_log, mock_cfg, mock_render):
-        """未超过阈值 → 不渲染卡片，走普通分段发送。"""
+    async def test_card_triggers_at_forward_threshold(
+        self, mock_log, mock_cfg, mock_render, mock_save,
+    ):
+        """卡片与合并转发共用阈值：刚超过 forward_threshold 即触发卡片。"""
         mock_cfg.return_value = ContextConfig(
             max_message_length=4000,
-            forward_threshold=0,
+            forward_threshold=100,
             parse_cache_size=200,
             parse_cache_ttl=300,
             max_context_length=4000,
@@ -707,7 +709,32 @@ class TestTextCardFallback(unittest.IsolatedAsyncioTestCase):
             enable_reply_context=True,
             enable_forward_context=False,
             text_image_fallback=True,
-            text_image_threshold=600,
+        )
+        mock_save.return_value = self.card_path
+        sender, bot_adapter = self._make_no_forward_adapter()
+
+        await sender.send_reply("字" * 120, AsyncMock())
+
+        mock_render.assert_called_once()
+        bot_adapter.send_message.assert_awaited_once()
+        message = bot_adapter.send_message.await_args.args[1]
+        self.assertEqual(message.segments[0].type, "image")
+
+    @patch("utils.text.text_card.render_text_card")
+    @patch("pipeline.message_sender._get_cfg")
+    @patch("pipeline.message_sender.log_sent_message")
+    async def test_short_reply_skips_text_card(self, mock_log, mock_cfg, mock_render):
+        """未超过阈值 → 不渲染卡片，走普通分段发送。"""
+        mock_cfg.return_value = ContextConfig(
+            max_message_length=4000,
+            forward_threshold=150,
+            parse_cache_size=200,
+            parse_cache_ttl=300,
+            max_context_length=4000,
+            reply_max_depth=3,
+            enable_reply_context=True,
+            enable_forward_context=False,
+            text_image_fallback=True,
         )
         sender, bot_adapter = self._make_no_forward_adapter()
         send_func = AsyncMock()

@@ -375,7 +375,8 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
     async def _try_text_card(self, resolved: list, is_parallel: bool) -> bool:
         """协议不支持合并转发时，把长回复渲染为单张图片发送。
 
-        触发条件：无合并转发能力 + 有媒体能力 + 开关开启 + 文本超过阈值。
+        触发条件：无合并转发能力 + 有媒体能力 + 开关开启（调用方已先按
+        合并转发阈值判定，本方法不再单独设阈值，保持两种形态行为一致）。
         渲染失败/发送失败返回 False，由调用方继续分段降级。
         """
         from base.bot_protocol import CAP_SEND_FORWARD, CAP_SEND_MEDIA, supports
@@ -388,10 +389,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
         cfg = _get_cfg()
         if not getattr(cfg, "text_image_fallback", False):
             return False
-        threshold = int(getattr(cfg, "text_image_threshold", 0) or 0)
         text_len = sum(len(s["content"]) for s in resolved if s["type"] == "text")
-        if threshold <= 0 or text_len < threshold:
-            return False
 
         blocks: list[dict] = []
         for seg in resolved:
