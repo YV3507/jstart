@@ -79,7 +79,7 @@ QQBOT_SEND_QUEUE_SIZE = 100
 # =============================================================================
 
 FIELD_META = {
-    "qqbot_enable": {"visibility": "read_only", "restart_required": True,
+    "qqbot_enable": {"visibility": "read_write", "restart_required": True,
                      "label": "启用官方 QQ Bot", "section": "qqbot/qqbot_general"},
     "qqbot_app_id": {"label": "AppID", "section": "qqbot/qqbot_access"},
     "qqbot_app_secret": {"visibility": "write_only",
