@@ -288,7 +288,7 @@ class MemeService(Protocol):
         """
         ...
 
-    async def add_meme(self, file_hash: str, file_path: str, source: str, group_id: int | None = None, user_id: int | None = None, tags: list[str] | None = None) -> int:
+    async def add_meme(self, file_hash: str, file_path: str, source: str, group_id: str | int | None = None, user_id: str | int | None = None, tags: list[str] | None = None) -> int:
         """添加表情包记录。
 
         Args:
@@ -364,8 +364,8 @@ class MemeService(Protocol):
         """
         ...
 
-    async def add_meme_from_url(self, url: str, source: str, user_id: int | None = None,
-                                 group_id: int | None = None, tags: list[str] | None = None) -> int:
+    async def add_meme_from_url(self, url: str, source: str, user_id: str | int | None = None,
+                                 group_id: str | int | None = None, tags: list[str] | None = None) -> int:
         """从 URL 下载并添加表情包。
 
         Args:

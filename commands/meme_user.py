@@ -81,14 +81,16 @@ async def handle_send_meme(
     纯标签消息对所有白名单用户开放。
     包含文本的消息仅限管理员。
     """
-    from base.identity import raw_id
+    from base.identity import normalize_group_id, normalize_user_id
     from core.config_view import ContextConfig, EntryConfig
 
-    try:
-        user_id = int(raw_id(event.user_id))
-        group_id = int(raw_id(event.group_id)) if event.group_id and event.is_group else None
-    except (TypeError, ValueError):
-        # 与 meme_admin._safe_user_id 一致：非数字 ID 直接拒绝，避免 int() 异常炸命令
+    user_id = normalize_user_id(event.user_id)
+    group_id = (
+        normalize_group_id(event.group_id)
+        if event.group_id and event.is_group
+        else None
+    )
+    if not user_id:
         await finish_func("无法识别你的用户ID")
         return
 

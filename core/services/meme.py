@@ -29,13 +29,32 @@
 
 import asyncio
 import random
+import re
+import shutil
+from datetime import datetime
 from pathlib import Path
 
 import aiosqlite
 
+from base.identity import normalize_group_id, normalize_user_id
 from utils.infra.logger import logger
 from utils.media import download_image
 from utils.text.meme_utils import calculate_file_hash
+
+_MEMES_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS memes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_hash TEXT UNIQUE NOT NULL,
+        file_path TEXT NOT NULL,
+        source TEXT,
+        group_id TEXT,
+        user_id TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        usage_count INTEGER DEFAULT 0,
+        last_used TIMESTAMP
+    )
+"""
+"""表情包主表建表语句（group_id/user_id 为协议无关的命名空间字符串）。"""
 
 
 class MemeService:
@@ -91,19 +110,7 @@ class MemeService:
             conn.execute(f"PRAGMA cache_size = -{_cfg.sqlite_cache_size_kb}")
             conn.execute(f"PRAGMA temp_store = {_cfg.sqlite_temp_store}")
             cursor = conn.cursor()
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS memes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    file_hash TEXT UNIQUE NOT NULL,
-                    file_path TEXT NOT NULL,
-                    source TEXT,
-                    group_id INTEGER,
-                    user_id INTEGER,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    usage_count INTEGER DEFAULT 0,
-                    last_used TIMESTAMP
-                )
-            """)
+            cursor.execute(_MEMES_TABLE_DDL)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS tags (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,11 +128,77 @@ class MemeService:
                 )
             """)
             conn.commit()
+            # 旧版 group_id/user_id 为 INTEGER（OneBot 纯数字 ID），
+            # 现已统一为命名空间字符串（qq:u: / qqbot:u: / wechat:u: …），
+            # 启动时自动做一次幂等的表结构迁移（含数据库文件备份）。
+            self._migrate_ids_to_text(conn)
         finally:
             conn.close()
 
+    def _migrate_ids_to_text(self, conn) -> None:
+        """把 memes 表的 group_id/user_id 从 INTEGER 迁移为 TEXT。
+
+        迁移前会把数据库文件复制为 ``memes.db.pre-id-migration-<时间>.bak``，
+        迁移后旧值按 :func:`base.identity.normalize_*` 规则转换为命名空间 ID
+        （纯数字 → ``qq:u:<数字>`` / ``qq:g:<数字>``；已命名空间的值原样保留）。
+        已是 TEXT 列时直接返回（幂等，可安全重复启动）。
+        """
+        columns = {
+            row[1]: (row[2] or "").upper()
+            for row in conn.execute("PRAGMA table_info(memes)").fetchall()
+        }
+        if "TEXT" in columns.get("group_id", "") and "TEXT" in columns.get(
+            "user_id", ""
+        ):
+            return
+
+        backup_path = self.db_path.with_name(
+            f"{self.db_path.name}.pre-id-migration-{datetime.now():%Y%m%d-%H%M%S}.bak"
+        )
+        shutil.copy2(self.db_path, backup_path)
+        logger.info(f"表情包库 ID 列迁移：已备份数据库到 {backup_path}")
+
+        rows = conn.execute(
+            "SELECT id, file_hash, file_path, source, group_id, user_id, "
+            "created_at, usage_count, last_used FROM memes"
+        ).fetchall()
+
+        def _convert(value, normalizer):
+            if value is None or str(value) == "":
+                return None
+            return normalizer(value) or None
+
+        converted = [
+            (
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                _convert(row[4], normalize_group_id),
+                _convert(row[5], normalize_user_id),
+                row[6],
+                row[7],
+                row[8],
+            )
+            for row in rows
+        ]
+
+        conn.execute("BEGIN")
+        conn.execute("ALTER TABLE memes RENAME TO memes_legacy_ids")
+        conn.execute(_MEMES_TABLE_DDL)
+        conn.executemany(
+            "INSERT INTO memes (id, file_hash, file_path, source, group_id, "
+            "user_id, created_at, usage_count, last_used) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            converted,
+        )
+        conn.execute("DROP TABLE memes_legacy_ids")
+        conn.commit()
+        logger.info(f"表情包库 ID 列迁移完成：{len(converted)} 条记录转为命名空间 TEXT")
+
     async def add_meme(self, file_hash: str, file_path: str, source: str,
-                    group_id: int | None = None, user_id: int | None = None,
+                    group_id: str | int | None = None,
+                    user_id: str | int | None = None,
                     tags: list[str] | None = None) -> int:
         """
         添加一条表情包记录到数据库。
@@ -138,20 +211,22 @@ class MemeService:
             file_hash: 文件 SHA256 哈希值（唯一约束，用于去重）
             file_path: 表情包文件的存储路径
             source: 来源标识（如 "auto_collect"、"manual_add"）
-            group_id: 来源群号（私聊时为 None）
-            user_id: 上传用户 QQ 号
+            group_id: 来源群 ID（命名空间字符串如 ``qq:g:123``；旧纯数字自动转换）
+            user_id: 上传用户 ID（命名空间字符串如 ``qq:u:123``；旧纯数字自动转换）
             tags: 关联标签名称列表（自动去重并转小写）
 
         Returns:
             新增表情包的 ID，失败（哈希重复或异常）时返回 -1
         """
+        group_val = normalize_group_id(group_id) or None if group_id else None
+        user_val = normalize_user_id(user_id) or None if user_id else None
         async with aiosqlite.connect(self.db_path) as conn:
             try:
                 await conn.execute("BEGIN")
                 cursor = await conn.execute("""
                     INSERT INTO memes (file_hash, file_path, source, group_id, user_id)
                     VALUES (?, ?, ?, ?, ?)
-                """, (file_hash, file_path, source, group_id, user_id))
+                """, (file_hash, file_path, source, group_val, user_val))
                 meme_id = cursor.lastrowid
                 if meme_id is None:
                     await conn.rollback()
@@ -174,8 +249,10 @@ class MemeService:
                 await conn.rollback()
                 raise
 
-    async def add_meme_from_url(self, url: str, source: str, user_id: int | None = None,
-                                    group_id: int | None = None, tags: list[str] | None = None) -> int:
+    async def add_meme_from_url(self, url: str, source: str,
+                                    user_id: str | int | None = None,
+                                    group_id: str | int | None = None,
+                                    tags: list[str] | None = None) -> int:
         """
         从 URL 下载图片并添加为表情包。
 
@@ -190,8 +267,8 @@ class MemeService:
         Args:
             url: 图片下载 URL
             source: 来源标识
-            user_id: 上传用户 QQ 号
-            group_id: 来源群号
+            user_id: 上传用户 ID（命名空间字符串；旧纯数字自动转换）
+            group_id: 来源群 ID（命名空间字符串；旧纯数字自动转换）
             tags: 关联标签列表
 
         Returns:
@@ -203,9 +280,12 @@ class MemeService:
             logger.error("添加表情包：图片下载失败")
             return -1
 
-        # 保存到临时文件（UUID 避免同用户/群并发收集时互相覆盖）
+        # 保存到临时文件（UUID 避免同用户/群并发收集时互相覆盖；
+        # 命名空间 ID 含 ":" 等字符，先转成文件名安全字符）
         import uuid as _uuid
-        temp_path = self.storage_path / f"temp_{user_id or group_id or 'unknown'}_{_uuid.uuid4().hex}.jpg"
+        owner = str(user_id or group_id or "unknown")
+        safe_owner = re.sub(r"[^0-9A-Za-z_.-]+", "_", owner)[:48]
+        temp_path = self.storage_path / f"temp_{safe_owner}_{_uuid.uuid4().hex}.jpg"
         try:
             # 写盘 + 读盘哈希放入线程池，避免事件循环内同步 IO 阻塞消息热路径
             def _write_and_hash() -> str | None:
@@ -369,8 +449,8 @@ class MemeService:
 
         Returns:
             包含 id, file_hash, file_path, source, group_id, user_id,
-            created_at, usage_count, last_used, tags 的字典，
-            不存在时返回 None
+            created_at, usage_count, last_used, tags 的字典（group_id/user_id
+            为命名空间字符串），不存在时返回 None
         """
         async with aiosqlite.connect(self.db_path) as conn:
             cursor = await conn.execute("""

@@ -106,6 +106,12 @@ _MODULES_TO_MOCK = {
 with patch.dict("sys.modules", _MODULES_TO_MOCK, clear=False):
     from core.services.meme import MemeService
 
+# 该模块在 mock 环境下 import 时会把 mock 的 aiosqlite/utils.media 缓存进模块
+# 全局，若不驱逐，后续测试文件（如真实 sqlite3 迁移测试）导入到的是被污染的
+# 模块，add_meme 等工作会命中 AsyncMock。弹出后本文件的 MemeService 引用不受
+# 影响，其他测试文件会重新加载真实模块。
+sys.modules.pop("core.services.meme", None)
+
 
 class TestMemeService(unittest.IsolatedAsyncioTestCase):
 

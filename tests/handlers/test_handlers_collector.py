@@ -80,8 +80,8 @@ class TestHandleCollectMeme(unittest.IsolatedAsyncioTestCase):
         mock_service.add_meme_from_url.assert_awaited_once_with(
             url="http://example.com/img.jpg",
             source="group",
-            group_id=88888,
-            user_id=12345,
+            group_id="qq:g:88888",
+            user_id="qq:u:12345",
             tags=[],
         )
 
