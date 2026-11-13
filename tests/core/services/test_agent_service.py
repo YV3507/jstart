@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # tests/core/test_agent_service.py
 """
 测试 Agent 服务核心功能（core/services/agent.py）。
@@ -189,6 +189,46 @@ class TestAgentService(unittest.IsolatedAsyncioTestCase):
         service = AgentService(cfg=_MOCK_AGENT_CFG)
         service.get_tools()
         self._mock_registry.to_openai_functions.assert_called_once()
+
+
+class TestToolImageHelpers(unittest.TestCase):
+    """工具返回图片的多模态消息构造。"""
+
+    def test_mime_detection(self):
+        from core.services.agent import _image_mime_type
+
+        self.assertEqual(_image_mime_type(b"\x89PNG\r\n\x1a\nrest"), "image/png")
+        self.assertEqual(_image_mime_type(b"GIF89a..."), "image/gif")
+        self.assertEqual(_image_mime_type(b"RIFF\x00\x00\x00\x00WEBP...."), "image/webp")
+        self.assertEqual(_image_mime_type(b"\xff\xd8\xff\xe0"), "image/jpeg")
+
+    def test_build_message_contains_base64_image(self):
+        from core.services.agent import _build_tool_image_message
+
+        msg = _build_tool_image_message([b"\x89PNG\r\n\x1a\nfake"])
+        self.assertEqual(msg["role"], "user")
+        parts = msg["content"]
+        self.assertEqual(parts[0]["type"], "text")
+        self.assertEqual(parts[1]["type"], "image_url")
+        self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+
+    def test_build_message_limits_count_and_size(self):
+        from core.services.agent import (
+            _TOOL_IMAGE_MAX_BYTES,
+            _TOOL_IMAGE_MAX_COUNT,
+            _build_tool_image_message,
+        )
+
+        images = [b"a"] * (_TOOL_IMAGE_MAX_COUNT + 2)
+        images.append(b"x" * (_TOOL_IMAGE_MAX_BYTES + 1))
+        msg = _build_tool_image_message(images)
+        image_parts = [p for p in msg["content"] if p["type"] == "image_url"]
+        self.assertEqual(len(image_parts), _TOOL_IMAGE_MAX_COUNT)
+
+    def test_emit_outside_collect_is_ignored(self):
+        from base.tool_base import emit_tool_image
+
+        emit_tool_image(b"not-collected")  # 不应抛异常
 
 
 if __name__ == "__main__":

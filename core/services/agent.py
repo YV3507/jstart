@@ -28,6 +28,7 @@ Agent 服务 — 工具调用循环与多步推理引擎。
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from pathlib import (
@@ -40,12 +41,14 @@ from openai._exceptions import OpenAIError
 
 from base.configurable import Configurable
 from base.service_registry import Services
-from base.tool_base import BaseTool, ToolRegistry
+from base.tool_base import BaseTool, ToolRegistry, collect_tool_images
 from core.config_view import AgentServiceConfig, ToolConfig
 from core.tools import (
     FetchUrlTool,
     GetFriendMsgHistoryTool,
     GetGroupMsgHistoryTool,
+    GetMemeImageTool,
+    ListMemesTool,
     OniWikiTool,
     SearchMemoryTool,
     SystemTimeTool,
@@ -87,6 +90,51 @@ if TYPE_CHECKING:
 #   GetGroupMsgHistoryTool — 查询指定群的近期聊天记录
 #   GetFriendMsgHistoryTool— 查询与指定好友的近期聊天记录
 #   SkillExecutionTool     — 执行用户自定义 Skills（沙箱隔离）
+# ── 工具返回图片（视觉识别）────────────────────────────────
+# 工具结果只能是文本；开启主模型视觉识别后，工具可通过 emit_tool_image()
+# 附带原图，由这里以多模态 user 消息注入后续 LLM 请求。
+_TOOL_IMAGE_MAX_COUNT = 4
+_TOOL_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _image_mime_type(image_data: bytes) -> str:
+    """按文件头推断图片 MIME 类型（无法识别时默认 image/jpeg）。"""
+    if image_data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if image_data[:4] == b"RIFF" and image_data[8:12] == b"WEBP":
+        return "image/webp"
+    if image_data.startswith(b"BM"):
+        return "image/bmp"
+    return "image/jpeg"
+
+
+def _build_tool_image_message(images: list[bytes]) -> dict:
+    """构造携带工具返回图片的多模态 user 消息。
+
+    Args:
+        images: 工具通过 emit_tool_image() 发出的图片数据
+
+    Returns:
+        {"role": "user", "content": [text, image_url, ...]}
+    """
+    parts: list[dict[str, Any]] = [
+        {"type": "text", "text": "（工具返回的图片如下，请结合图片内容回答）"}
+    ]
+    for image_data in images[:_TOOL_IMAGE_MAX_COUNT]:
+        if not image_data or len(image_data) > _TOOL_IMAGE_MAX_BYTES:
+            continue
+        encoded = base64.b64encode(image_data).decode("ascii")
+        parts.append({
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:{_image_mime_type(image_data)};base64,{encoded}"
+            },
+        })
+    return {"role": "user", "content": parts}
+
+
 _tool_registry = ToolRegistry()
 _tool_registry.register(SearchMemoryTool())
 _tool_registry.register(WebSearchTool())
@@ -95,6 +143,8 @@ _tool_registry.register(FetchUrlTool())
 _tool_registry.register(SystemTimeTool())
 _tool_registry.register(GetGroupMsgHistoryTool())
 _tool_registry.register(GetFriendMsgHistoryTool())
+_tool_registry.register(ListMemesTool())
+_tool_registry.register(GetMemeImageTool())
 _tool_registry.register(SkillExecutionTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
@@ -127,6 +177,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "execute_skill":    cfg.enable_skill_execution,
             "get_group_msg_history":  cfg.enable_get_group_msg_history,
             "get_friend_msg_history": cfg.enable_get_friend_msg_history,
+            "list_memes":             cfg.enable_list_memes,
+            "get_meme_image":         cfg.enable_get_meme_image,
         }
         return [
             func for func in self.tool_registry.to_openai_functions()
@@ -489,6 +541,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         """
         tool_responses = []
         total_result_chars = 0
+        collected_images: list[bytes] = []
         for tool_call in actual_calls:
             tool_name = tool_call.function.name
             try:
@@ -508,7 +561,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 插件钩子：工具执行前
             await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
 
-            raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+            with collect_tool_images() as tool_images:
+                raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+            collected_images.extend(tool_images)
 
             # 插件钩子：工具执行后
             raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)
@@ -534,6 +589,10 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         )
 
         messages.extend(tool_responses)
+
+        # 工具返回图片（仅视觉识别开启时工具才会 emit）：注入多模态 user 消息
+        if collected_images:
+            messages.append(_build_tool_image_message(collected_images))
 
         # 工具结果注入量大时异步预热缓存
         if total_result_chars > warm_chars_threshold:

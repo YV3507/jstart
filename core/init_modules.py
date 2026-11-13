@@ -37,6 +37,7 @@ from base.service_registry import Services, registry
 from core.config_view import (
     AuditServiceConfig,
     MemoryServiceConfig,
+    MessageContextConfig,
     OCRServiceConfig,
     QQBotConfig,
     WeChatConfig,
@@ -124,7 +125,14 @@ def _meme_factory():
 
 
 def _image_caption_factory():
-    """创建图像描述服务实例，条件不满足时返回 None。"""
+    """创建图像描述服务实例，条件不满足时返回 None。
+
+    图像描述是「主模型视觉识别」的下位替代：开启 enable_vision 后主模型
+    直接读图，不再创建独立的图像描述服务（避免重复请求、费用与图片外发）。
+    """
+    if MessageContextConfig.from_global().enable_vision:
+        logger.debug("主模型视觉识别已开启，跳过图像描述服务初始化")
+        return None
     from core.services.image_caption import create_image_caption_service
     return create_image_caption_service()
 

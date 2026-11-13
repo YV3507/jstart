@@ -11,6 +11,8 @@ Agent 工具包 — 每个文件严格对应一个 agent 可调用工具。
   - SystemTimeTool           : 服务器系统时间查询
   - GetGroupMsgHistoryTool   : 群聊历史消息查询
   - GetFriendMsgHistoryTool  : 好友历史消息查询
+  - ListMemesTool            : 表情包图片表查询（分页 / 标签过滤）
+  - GetMemeImageTool         : 按表情包 ID 查看图片视觉特征
   - SkillExecutionTool       : Skill 执行（沙箱隔离）
   - AdjustEffortTool         : Agent 循环内动态调整 effort（非独立注册，_run_loop 注入）
 
@@ -22,6 +24,8 @@ from .adjust_effort import AdjustEffortTool
 from .fetch_url import FetchUrlTool
 from .get_friend_msg_history import GetFriendMsgHistoryTool
 from .get_group_msg_history import GetGroupMsgHistoryTool
+from .get_meme_image import GetMemeImageTool
+from .list_memes import ListMemesTool
 from .oni_wiki import OniWikiTool
 from .search_memory import SearchMemoryTool
 from .skill_execution import SkillExecutionTool, skill_execution_tool
@@ -33,6 +37,8 @@ __all__ = [
     "FetchUrlTool",
     "GetFriendMsgHistoryTool",
     "GetGroupMsgHistoryTool",
+    "GetMemeImageTool",
+    "ListMemesTool",
     "OniWikiTool",
     "SearchMemoryTool",
     "SkillExecutionTool",

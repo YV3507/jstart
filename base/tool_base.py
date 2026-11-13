@@ -39,9 +39,50 @@ Agent 工具框架（BaseTool + ToolRegistry）。
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from utils.text.rtk_filter import rtk_filter
+
+# 工具执行期间的图片收集通道。
+# 工具结果本身只能是文本；当主模型开启视觉识别时，工具可通过
+# emit_tool_image() 附带原图，由 Agent 循环以多模态 user 消息注入 LLM。
+_TOOL_IMAGE_SINK: ContextVar[list[bytes] | None] = ContextVar(
+    "tool_image_sink", default=None
+)
+
+
+def emit_tool_image(image_data: bytes) -> None:
+    """在工具执行过程中附带一张图片给 Agent（仅在视觉识别开启时使用）。
+
+    图片会被 Agent 循环收集并以 ``image_url`` 形式注入后续 LLM 请求；
+    不在收集上下文（如直接调用工具、单元测试）中调用时静默忽略。
+
+    Args:
+        image_data: 图片二进制数据
+    """
+    if not image_data:
+        return
+    sink = _TOOL_IMAGE_SINK.get()
+    if sink is not None:
+        sink.append(image_data)
+
+
+@contextmanager
+def collect_tool_images() -> Iterator[list[bytes]]:
+    """收集工具执行期间通过 emit_tool_image() 发出的图片。
+
+    Yields:
+        收集列表（工具执行结束后由调用方读取）
+    """
+    sink: list[bytes] = []
+    token = _TOOL_IMAGE_SINK.set(sink)
+    try:
+        yield sink
+    finally:
+        _TOOL_IMAGE_SINK.reset(token)
 
 
 class BaseTool(ABC):

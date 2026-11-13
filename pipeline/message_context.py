@@ -361,6 +361,9 @@ class MessageContext:
 
     @property
     def image_caption_service(self):
+        # 图像描述是主模型视觉识别的下位替代：视觉开启时不启用该服务。
+        if self._cfg.enable_vision:
+            return None
         if self._image_caption_service is None:
             self._image_caption_service = Services.image_caption()
         return self._image_caption_service

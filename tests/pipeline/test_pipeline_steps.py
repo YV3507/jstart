@@ -358,6 +358,45 @@ class TestMemorySteps(unittest.IsolatedAsyncioTestCase):
             await store_memories(self.ctx, "回复")
         self.ctx.memory_service.add.assert_not_called()
 
+    async def test_store_images_skipped_when_vision_enabled(self):
+        """开启主模型视觉识别时，不再调用图像描述、不存图片描述记忆。"""
+        self.ctx._cfg.enable_vision = True
+        self.ctx.images_data = [b"image-bytes"]
+        self.ctx.memory_service = MagicMock()
+        self.ctx.memory_service.add = AsyncMock()
+        self.ctx.memory_service.append_user_fact = AsyncMock()
+        caption = MagicMock()
+        caption.caption_image = AsyncMock(return_value="描述")
+        self.ctx.image_caption_service = caption
+
+        from pipeline.steps.memory_steps import store_memories
+        with (
+            patch("pipeline.steps.memory_steps.update_context", AsyncMock()),
+            patch(
+                "pipeline.steps.memory_steps.store_images_as_memory", AsyncMock()
+            ) as store,
+        ):
+            await store_memories(self.ctx, "回复")
+
+        import asyncio
+        await asyncio.sleep(0)
+        store.assert_not_awaited()
+        caption.caption_image.assert_not_awaited()
+
+
+class TestImageCaptionServiceProperty(unittest.TestCase):
+    """MessageContext.image_caption_service 在视觉开启时不应启用。"""
+
+    def test_disabled_when_vision_enabled(self):
+        from types import SimpleNamespace
+
+        from pipeline.message_context import MessageContext
+
+        ctx = MessageContext.__new__(MessageContext)
+        ctx._cfg = SimpleNamespace(enable_vision=True)
+        ctx._image_caption_service = None
+        self.assertIsNone(ctx.image_caption_service)
+
 
 if __name__ == "__main__":
     unittest.main()

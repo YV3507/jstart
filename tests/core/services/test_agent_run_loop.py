@@ -174,6 +174,30 @@ class TestAgentRunLoop(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tool_msgs), 1)
         self.assertEqual(tool_msgs[0]["content"], "工具结果")
 
+    async def test_tool_images_injected_as_user_message(self):
+        """工具通过 emit_tool_image 附带的图片应作为多模态 user 消息注入。"""
+        from base.tool_base import emit_tool_image
+
+        async def _tool_with_image(*args, **kwargs):
+            emit_tool_image(b"\x89PNG\r\n\x1a\nfake")
+            return "工具结果"
+
+        self.execute_tool_mock.side_effect = _tool_with_image
+        self.llm_service.call_with_tools.side_effect = [
+            _make_msg(tool_calls=[_make_tool_call("get_meme_image", '{"meme_id":1}', "c1")]),
+            _make_msg(content="答案"),
+        ]
+        result = await self._run()
+        self.assertEqual(result, "答案")
+        second_msgs = self.llm_service.call_with_tools.await_args_list[1].kwargs["messages"]
+        image_msgs = [
+            m for m in second_msgs
+            if m.get("role") == "user" and isinstance(m.get("content"), list)
+        ]
+        self.assertEqual(len(image_msgs), 1)
+        url = image_msgs[0]["content"][1]["image_url"]["url"]
+        self.assertTrue(url.startswith("data:image/png;base64,"))
+
     async def test_tool_invalid_json_degrades(self):
         """工具参数非法 JSON 时降级为错误结果，循环继续而非整轮失败。"""
         self.llm_service.call_with_tools.side_effect = [

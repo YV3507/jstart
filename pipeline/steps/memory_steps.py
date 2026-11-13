@@ -297,7 +297,13 @@ async def store_memories(ctx: "MessageContext", reply: str) -> None:
     except Exception as e:
         logger.error(f"短期上下文更新失败: {e}")
 
-    if ctx.images_data and ctx.memory_service and ctx.image_caption_service:
+    # 图片描述记忆仅在未启用主模型视觉识别时生成（图像描述是视觉的下位替代）。
+    if (
+        ctx.images_data
+        and ctx.memory_service
+        and ctx.image_caption_service
+        and not ctx._cfg.enable_vision
+    ):
         async def _safe_store_images():
             try:
                 await store_images_as_memory(
