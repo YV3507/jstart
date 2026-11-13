@@ -37,6 +37,9 @@ class CommandDef:
     aliases: set[str] = field(default_factory=set)
     priority: int = 10
     block: bool = True
+    # 命令依赖的协议能力（如 send_poke / emoji_reaction），空集表示协议无关。
+    # 非 NoneBot 通道由 core/command_dispatch.py 在分发前检查并阻断缺少能力的命令。
+    required_capabilities: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -81,6 +84,7 @@ class EventDispatcher:
         aliases: set[str] | None = None,
         priority: int = 10,
         block: bool = True,
+        required_capabilities: set[str] | frozenset[str] | None = None,
     ) -> CommandDef:
         """注册一个命令处理器。"""
         defn = CommandDef(
@@ -89,6 +93,7 @@ class EventDispatcher:
             aliases=aliases or set(),
             priority=priority,
             block=block,
+            required_capabilities=frozenset(required_capabilities or ()),
         )
         if name in self._commands:
             # 同名重复注册会静默覆盖旧处理器，属于配置错误，记录告警便于排查

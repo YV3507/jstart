@@ -17,6 +17,7 @@ from typing import Any
 
 from base.message import OutgoingMessage
 from base.service_registry import Services
+from core.command_dispatch import dispatch_command
 from core.config_view import MessageContextConfig
 from pipeline import MessageContext
 from pipeline.runner import run_message_pipeline
@@ -25,8 +26,7 @@ from utils.state import bg_tasks
 
 
 async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
-    """微信消息到达 → 创建 MessageContext → 执行消息处理管线（公共编排见 pipeline/runner.py）。"""
-    ctx_cfg = MessageContextConfig.from_global()
+    """微信消息到达 → 命令分发 / MessageContext → 消息处理管线。"""
 
     def _wechat_send_func(message: OutgoingMessage):
         return adapter.send_message(
@@ -44,6 +44,11 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
                 is_group=False,
             )
 
+    # 协议层命令识别：命中命令（包括被能力阻断）后不再进入普通消息管线。
+    if await dispatch_command(event, adapter, _wechat_send_func, _wechat_finish):
+        return
+
+    ctx_cfg = MessageContextConfig.from_global()
     try:
         ctx = MessageContext.from_base(event, adapter, ctx_cfg)
         await run_message_pipeline(

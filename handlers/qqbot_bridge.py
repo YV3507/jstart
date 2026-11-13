@@ -20,6 +20,7 @@ from typing import Any
 
 from base.message import OutgoingMessage
 from base.service_registry import Services
+from core.command_dispatch import dispatch_command
 from core.config_view import MessageContextConfig, QQBotConfig
 from pipeline import MessageContext
 from pipeline.runner import run_message_pipeline
@@ -28,8 +29,7 @@ from utils.state import bg_tasks
 
 
 async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
-    """官方 QQ Bot 消息到达 → MessageContext → 公共管线。"""
-    ctx_cfg = MessageContextConfig.from_global()
+    """官方 QQ Bot 消息到达 → 命令分发 / MessageContext → 公共管线。"""
     target = str(event.user_id)
     is_group = bool(event.is_group)
 
@@ -46,6 +46,12 @@ async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
                 is_group=is_group,
             )
 
+    # 协议层命令识别：命中命令（包括被能力阻断）后不再进入普通消息管线，
+    # 避免 "#指令" 被当作聊天内容交给 LLM。
+    if await dispatch_command(event, adapter, _qqbot_send_func, _qqbot_finish):
+        return
+
+    ctx_cfg = MessageContextConfig.from_global()
     try:
         # original_event 传协议无关 MessageEvent：其 message 段已含内联引用内容，
         # 供 parser 在官方无 get_msg 的情况下解析引用/转发上下文。

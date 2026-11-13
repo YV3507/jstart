@@ -27,6 +27,12 @@ from adapters.onebot_v11.event import (
     notice_event_from_onebot,
 )
 from adapters.onebot_v11.message import outgoing_to_onebot
+from base.bot_protocol import (
+    CAP_EMOJI_REACTION,
+    CAP_GROUP_SIGN,
+    CAP_ONLINE_STATUS,
+    CAP_SEND_POKE,
+)
 from base.message import OutgoingMessage
 from commands.actions import handle_poke
 
@@ -84,7 +90,10 @@ dispatcher.register_command("发", handle_send_meme,
                             priority=10, block=True)
 
 # ── 用户动作命令（actions） ──
-dispatcher.register_command("戳", handle_poke, priority=10, block=True)
+dispatcher.register_command(
+    "戳", handle_poke, priority=10, block=True,
+    required_capabilities={CAP_SEND_POKE},
+)
 
 # ── 管理员系统命令（others_admin） ──
 dispatcher.register_command("测试", handle_test, priority=5, block=True)
@@ -94,12 +103,21 @@ dispatcher.register_command("重载服务", handle_reload_config,
                             aliases={"热重载"}, priority=5, block=True)
 
 # ── 管理员 NapCat 命令 ──
-dispatcher.register_command("贴表情", handle_emoji_like,
-                            aliases={"表情回应", "表情回复"}, priority=10, block=True)
-dispatcher.register_command("签到", handle_group_sign,
-                            aliases={"群签到"}, priority=10, block=True)
-dispatcher.register_command("在线状态", handle_set_online_status,
-                            aliases={"状态设置", "在线"}, priority=10, block=True)
+dispatcher.register_command(
+    "贴表情", handle_emoji_like,
+    aliases={"表情回应", "表情回复"}, priority=10, block=True,
+    required_capabilities={CAP_EMOJI_REACTION},
+)
+dispatcher.register_command(
+    "签到", handle_group_sign,
+    aliases={"群签到"}, priority=10, block=True,
+    required_capabilities={CAP_GROUP_SIGN},
+)
+dispatcher.register_command(
+    "在线状态", handle_set_online_status,
+    aliases={"状态设置", "在线"}, priority=10, block=True,
+    required_capabilities={CAP_ONLINE_STATUS},
+)
 
 # ── 消息处理器 ──
 dispatcher.register_message_handler(handle_collect_meme, priority=99, block=False)

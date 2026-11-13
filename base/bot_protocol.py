@@ -187,6 +187,9 @@ CAP_SEND_POKE = "send_poke"
 CAP_GET_MESSAGE = "get_message"
 CAP_GET_FORWARD = "get_forward_message"
 CAP_MSG_HISTORY = "get_msg_history"
+CAP_EMOJI_REACTION = "emoji_reaction"
+CAP_GROUP_SIGN = "group_sign"
+CAP_ONLINE_STATUS = "online_status"
 
 
 def supports(bot: Any, capability: str) -> bool:
