@@ -208,5 +208,56 @@ class TestQqBotBridgeHook(unittest.IsolatedAsyncioTestCase):
         adapter.send_message.assert_not_awaited()
 
 
+class TestBridgeFinishFuncAcceptsOutgoingMessage(unittest.IsolatedAsyncioTestCase):
+    """finish_func 需与 NoneBot 通道一致：同时接受 str 与 OutgoingMessage。
+
+    回归 #发：表情包指令通过 finish_func(OutgoingMessage.image(...)) 发送，
+    旧实现把这个对象当字符串包成 text，用户收到的是 OutgoingMessage(...) 的 repr。
+    """
+
+    async def test_qqbot_finish_sends_outgoing_message(self):
+        import handlers.qqbot_bridge as bridge
+        from base.message import OutgoingMessage
+
+        adapter = SimpleNamespace(
+            capabilities=frozenset({CAP_SEND_TEXT}),
+            send_message=AsyncMock(),
+        )
+        sent = OutgoingMessage.image("data/memes/x.jpg")
+
+        async def _fake_dispatch(_event, _adapter, _send, finish):
+            await finish(sent)
+            return True
+
+        with patch.object(bridge, "dispatch_command", _fake_dispatch):
+            await bridge._on_qqbot_base_event(_event("#发"), adapter)
+
+        adapter.send_message.assert_awaited_once()
+        kwargs = adapter.send_message.await_args.kwargs
+        self.assertIs(kwargs["message"], sent)
+        self.assertEqual(kwargs["message"].segments[0].type, "image")
+
+    async def test_wechat_finish_sends_outgoing_message(self):
+        import handlers.wechat_bridge as bridge
+        from base.message import OutgoingMessage
+
+        adapter = SimpleNamespace(
+            capabilities=frozenset({CAP_SEND_TEXT}),
+            send_message=AsyncMock(),
+        )
+        sent = OutgoingMessage.image("data/memes/x.jpg")
+
+        async def _fake_dispatch(_event, _adapter, _send, finish):
+            await finish(sent)
+            return True
+
+        with patch.object(bridge, "dispatch_command", _fake_dispatch):
+            await bridge._on_wechat_base_event(_event("#发"), adapter)
+
+        adapter.send_message.assert_awaited_once()
+        kwargs = adapter.send_message.await_args.kwargs
+        self.assertIs(kwargs["message"], sent)
+
+
 if __name__ == "__main__":
     unittest.main()

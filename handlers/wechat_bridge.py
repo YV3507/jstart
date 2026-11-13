@@ -35,14 +35,20 @@ async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
             is_group=False,
         )
 
-    async def _wechat_finish(message: str | None = None):
-        """trigger_injection_response 的结束回调：有文本时发送给用户，否则静默。"""
-        if message:
-            await adapter.send_message(
-                target=str(event.user_id),
-                message=OutgoingMessage.text(message),
-                is_group=False,
-            )
+    async def _wechat_finish(message: str | OutgoingMessage | None = None):
+        """trigger_injection_response 的结束回调：接受文本或富消息，空则静默。"""
+        if not message:
+            return
+        outgoing = (
+            message
+            if isinstance(message, OutgoingMessage)
+            else OutgoingMessage.text(message)
+        )
+        await adapter.send_message(
+            target=str(event.user_id),
+            message=outgoing,
+            is_group=False,
+        )
 
     # 协议层命令识别：命中命令（包括被能力阻断）后不再进入普通消息管线。
     if await dispatch_command(event, adapter, _wechat_send_func, _wechat_finish):

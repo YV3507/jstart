@@ -38,13 +38,20 @@ async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
             target=target, message=message, is_group=is_group
         )
 
-    async def _qqbot_finish(message: str | None = None):
-        if message:
-            await adapter.send_message(
-                target=target,
-                message=OutgoingMessage.text(message),
-                is_group=is_group,
-            )
+    async def _qqbot_finish(message: str | OutgoingMessage | None = None):
+        """结束回调：接受纯文本或富消息（与 NoneBot 通道语义一致）。"""
+        if not message:
+            return
+        outgoing = (
+            message
+            if isinstance(message, OutgoingMessage)
+            else OutgoingMessage.text(message)
+        )
+        await adapter.send_message(
+            target=target,
+            message=outgoing,
+            is_group=is_group,
+        )
 
     # 协议层命令识别：命中命令（包括被能力阻断）后不再进入普通消息管线，
     # 避免 "#指令" 被当作聊天内容交给 LLM。
