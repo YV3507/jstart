@@ -158,14 +158,14 @@ class TestAuthCreateToken(_WebUIMockMixin, unittest.TestCase):
     def test_create_token_returns_string(self):
         from webui.api.auth import create_token
         with patch("webui.api.auth.jwt.encode", return_value="real_token_string"):
-            token = create_token(123456)
+            token = create_token("admin")
             self.assertIsInstance(token, str)
             self.assertTrue(len(token) > 0)
 
     def test_create_token_calls_jwt_encode(self):
         from webui.api.auth import create_token
         with patch("webui.api.auth.jwt.encode", return_value="fake_token") as mock_encode:
-            create_token(123456)
+            create_token("admin")
             args, kwargs = mock_encode.call_args
             self.assertEqual(kwargs["algorithm"], "HS256")
 
@@ -238,30 +238,53 @@ class TestAuthVerifyAdmin(_WebUIMockMixin, unittest.TestCase):
     def tearDown(self):
         self._cfg_patcher.stop()
 
-    def test_admin_id_in_list_passes(self):
+    def test_non_empty_sub_is_returned(self):
+        """任意非空 sub（即 WebUI 账号）都通过校验，不再与平台管理员列表比较。"""
         from webui.api.auth import verify_admin
-        mock_cfg = MagicMock()
-        mock_cfg.admin_ids = (123456, 789012)
-        self.mock_cfg_func.return_value = mock_cfg
         credentials = MagicMock()
         credentials.credentials = "valid_token"
 
         with patch("webui.api.auth.jwt.decode", return_value={"sub": "123456"}):
-            user_id = verify_admin(credentials)
-            self.assertEqual(user_id, 123456)
+            self.assertEqual(verify_admin(credentials), "123456")
 
-    def test_admin_id_not_in_list_raises(self):
+    def test_non_admin_username_also_passes(self):
+        """WebUI 账号与平台 QQ 号解耦：不在 admin_ids 里的账号名同样有效。"""
         from webui.api.auth import verify_admin
-        mock_cfg = MagicMock()
-        mock_cfg.admin_ids = (789012,)
-        self.mock_cfg_func.return_value = mock_cfg
         credentials = MagicMock()
         credentials.credentials = "valid_token"
 
-        with patch("webui.api.auth.jwt.decode", return_value={"sub": "123456"}):
+        with patch("webui.api.auth.jwt.decode", return_value={"sub": "some_webui_user"}):
+            self.assertEqual(verify_admin(credentials), "some_webui_user")
+
+    def test_empty_sub_raises_401(self):
+        from webui.api.auth import verify_admin
+        credentials = MagicMock()
+        credentials.credentials = "valid_token"
+
+        with patch("webui.api.auth.jwt.decode", return_value={"sub": ""}):
             with self.assertRaises(self.fastapi_exc) as ctx:
                 verify_admin(credentials)
-            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_missing_sub_raises_401(self):
+        from webui.api.auth import verify_admin
+        credentials = MagicMock()
+        credentials.credentials = "valid_token"
+
+        with patch("webui.api.auth.jwt.decode", return_value={}):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                verify_admin(credentials)
+            self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_non_string_sub_raises_401(self):
+        from webui.api.auth import verify_admin
+        credentials = MagicMock()
+        credentials.credentials = "valid_token"
+
+        with patch("webui.api.auth.jwt.decode", return_value={"sub": 123}):
+            with self.assertRaises(self.fastapi_exc) as ctx:
+                verify_admin(credentials)
+            self.assertEqual(ctx.exception.status_code, 401)
 
     def test_expired_token_raises_401(self):
         from webui.api.auth import verify_admin
@@ -287,7 +310,7 @@ class TestAuthVerifyAdmin(_WebUIMockMixin, unittest.TestCase):
 
 
 class TestAuthLogin(_WebUIMockMixin, unittest.TestCase):
-    """测试登录逻辑"""
+    """测试登录逻辑（WebUI 账号 + 密码，与平台身份解耦）"""
 
     def setUp(self):
         self._cfg_patcher = patch("webui.api.auth._get_cfg")
@@ -295,16 +318,57 @@ class TestAuthLogin(_WebUIMockMixin, unittest.TestCase):
         self.mock_cfg = MagicMock()
         self.mock_cfg.webui_token_expire_hours = 24
         self.mock_cfg.webui_secret_key = "test-secret-key"
+        self.mock_cfg.webui_username = "admin"
+        self.mock_cfg.webui_password = "secret"
+        self.mock_cfg.webui_max_login_attempts = 5
         self.mock_cfg_func.return_value = self.mock_cfg
+        from webui.api import auth as auth_mod
+        auth_mod._failure_counts.clear()
 
     def tearDown(self):
+        from webui.api import auth as auth_mod
+        auth_mod._failure_counts.clear()
         self._cfg_patcher.stop()
 
-    def test_blank_password_allows_token_creation(self):
-        from webui.api.auth import create_token
+    def _request(self):
+        request = MagicMock()
+        request.client.host = "127.0.0.1"
+        request.headers.get.return_value = "test-agent"
+        return request
+
+    def test_login_success_returns_token(self):
+        from webui.api.auth import authenticate
         with patch("webui.api.auth.jwt.encode", return_value="new_token"):
-            token = create_token(123456)
-            self.assertEqual(token, "new_token")
+            result = asyncio.run(authenticate("admin", "secret", "127.0.0.1"))
+        self.assertEqual(result, {"access_token": "new_token", "token_type": "bearer"})
+
+    def test_login_unconfigured_returns_503(self):
+        from webui.api.auth import authenticate
+        self.mock_cfg.webui_username = ""
+        self.mock_cfg.webui_password = ""
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            asyncio.run(authenticate("admin", "x", "127.0.0.1"))
+        self.assertEqual(ctx.exception.status_code, 503)
+
+    def test_login_wrong_password_returns_401(self):
+        from webui.api.auth import authenticate
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            asyncio.run(authenticate("admin", "nope", "127.0.0.1"))
+        self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_login_wrong_username_returns_401(self):
+        from webui.api.auth import authenticate
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            asyncio.run(authenticate("root", "secret", "127.0.0.1"))
+        self.assertEqual(ctx.exception.status_code, 401)
+
+    def test_login_locked_returns_401(self):
+        from webui.api import auth as auth_mod
+        from webui.api.auth import authenticate
+        auth_mod._failure_counts["admin_127.0.0.1"] = (5, auth_mod.time.monotonic())
+        with self.assertRaises(self.fastapi_exc) as ctx:
+            asyncio.run(authenticate("admin", "secret", "127.0.0.1"))
+        self.assertEqual(ctx.exception.status_code, 401)
 
 
 # =============================================================================

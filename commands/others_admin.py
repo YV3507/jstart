@@ -35,7 +35,7 @@ async def handle_test(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """测试命令。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
     logger.debug("测试命令被触发")
     await finish_func("测试成功")
@@ -53,7 +53,7 @@ async def handle_hot_reload(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """重启机器人进程。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
 
     await send_func("机器人将重启，请稍候...")
@@ -94,7 +94,7 @@ async def handle_reload_config(
     finish_func: Callable[..., Awaitable[None]],
 ) -> None:
     """热重载配置文件和核心服务。"""
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
 
     raw_text = event.get_plaintext()

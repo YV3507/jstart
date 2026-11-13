@@ -39,9 +39,11 @@ async def handle_poke_notice(
     )
 
     try:
-        # 只处理戳机器人自己的事件
-        target_id = int(event.target_id) if event.target_id else None
-        self_id = int(event.self_id) if event.self_id else None
+        from base.identity import normalize_group_id, normalize_user_id
+
+        # 只处理戳机器人自己的事件（比较规范化后的 ID，跨平台一致）
+        target_id = normalize_user_id(event.target_id) if event.target_id else None
+        self_id = normalize_user_id(event.self_id) if event.self_id else None
         if target_id != self_id:
             logger.debug("戳一戳目标不是自己，忽略")
             return
@@ -49,8 +51,8 @@ async def handle_poke_notice(
         from core.config_view import HandlerConfig
         cfg = HandlerConfig.from_global()
 
-        user_id = int(event.user_id) if event.user_id else None
-        group_id = int(event.group_id) if event.group_id else None
+        user_id = normalize_user_id(event.user_id) if event.user_id else None
+        group_id = normalize_group_id(event.group_id) if event.group_id else None
 
         if user_id is None:
             logger.debug("戳一戳: event.user_id 为空，跳过")

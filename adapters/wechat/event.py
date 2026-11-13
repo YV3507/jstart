@@ -29,10 +29,16 @@ import hashlib
 import threading
 
 from base.events import MessageEvent
+from base.identity import make_bot_id, make_user_id
 from base.message import IncomingMessage, IncomingSegment
 from utils.infra.cache_registry import register_cache_cleaner
 
 from .message import wechat_to_text
+
+
+def bot_user_id() -> str:
+    """微信桥接机器人自身的命名空间 ID：wechat:bot。"""
+    return make_bot_id("wechat")
 
 # =============================================================================
 # 微信用户 ↔ 伪 QQ 号映射
@@ -210,36 +216,31 @@ def _next_message_id() -> int:
 
 def wechat_message_to_base_event(
     msg,
-    fake_qq: int,
+    wx_user_id: str,
     *,
-    bot_fake_qq: int | None = None,
+    user_name: str | None = None,
 ) -> MessageEvent:
     """
-    微信 SDK 消息 → base.events.MessageEvent。
+    微信 SDK 消息 → base.events.MessageEvent（平台前缀命名空间 ID）。
 
-    这是"协议前置"架构在微信端的核心转换函数。
-    与 adapters/onebot_v11/event.py 中的 message_event_from_onebot() 同层。
+    身份约定见 base/identity.py：
+    - user_id = "wechat:u:<wx_user_id>"
+    - self_id = "wechat:bot"
 
-    转换说明：
-    - 微信消息只有纯文本 + 媒体类型（图片/语音/文件），无消息段概念
-    - 所有媒体内容通过 wechat_to_text() 降级为文本标签（"[图片]"等）
-    - 消息 ID 由自增计数器生成，不保证跨进程持久
-    - user_name 从 SDK 对象中提取，不可用时 fallback 为 "微信用户{ID尾号}"
-    - 消息始终标记为 is_group=False（微信桥接仅支持私聊）
+    伪 QQ 号（compute_fake_qq 等）仅保留给 WebUI 展示/兼容旧数据，
+    不再参与事件身份、发送寻址、会话键或权限判定。
 
     Args:
         msg: WeChatBot SDK IncomingMessage 对象
-        fake_qq: 发送此消息的微信用户的伪 QQ 号
-        bot_fake_qq: 机器人自身的伪 QQ 号，不传则使用全局 _BOT_FAKE_QQ
+        wx_user_id: 发送此消息的微信原始用户 ID
+        user_name: 显示昵称，不传则从 SDK 消息或 ID 尾号推导
 
     Returns:
         协议无关的 MessageEvent 实例，可直接用于 MessageContext
     """
-    wx_user_id = getattr(msg, "user_id", "unknown")
-    nickname = getattr(msg, "sender_name", "") or f"微信用户{wx_user_id[-4:]}"
+    wx_user_id = str(wx_user_id or getattr(msg, "user_id", "unknown"))
+    nickname = user_name or getattr(msg, "sender_name", "") or f"微信用户{wx_user_id[-4:]}"
     text_content = wechat_to_text(msg)
-
-    self_id = str(bot_fake_qq or _BOT_FAKE_QQ)
 
     message = IncomingMessage(segments=[
         IncomingSegment(type="text", data={"text": text_content}),
@@ -247,8 +248,8 @@ def wechat_message_to_base_event(
 
     return MessageEvent(
         message_id=_next_message_id(),
-        user_id=str(fake_qq),
-        self_id=self_id,
+        user_id=make_user_id("wechat", wx_user_id),
+        self_id=make_bot_id("wechat"),
         is_group=False,
         message=message,
         group_id=None,
@@ -256,7 +257,6 @@ def wechat_message_to_base_event(
         user_name=nickname,
         extra={
             "platform": "wechat",
-            "original_wx_user_id": wx_user_id,
-            "fake_qq": fake_qq,
+            "wx_user_id": wx_user_id,
         },
     )

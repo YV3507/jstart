@@ -169,3 +169,35 @@ class BotProtocol(Protocol):
             API 返回结果，格式取决于具体平台
         """
         ...
+
+
+# =============================================================================
+# 能力声明（可选扩展点）
+# =============================================================================
+# 不同平台的能力差异很大（微信只有纯文本、官方 QQ Bot 无历史消息查询等）。
+# 适配器通过 `capabilities: frozenset[str]` 属性声明自身支持的能力，
+# 业务层用 supports() 判定，避免散落的 `if platform == ...` 分支。
+
+CAP_SEND_TEXT = "send_text"
+CAP_SEND_AT = "send_at"
+CAP_SEND_REPLY = "send_reply"
+CAP_SEND_FORWARD = "send_forward"
+CAP_SEND_POKE = "send_poke"
+CAP_GET_MESSAGE = "get_message"
+CAP_GET_FORWARD = "get_forward_message"
+CAP_MSG_HISTORY = "get_msg_history"
+
+
+def supports(bot: Any, capability: str) -> bool:
+    """判断 bot 适配器是否支持某能力。
+
+    约定：
+      - 适配器声明 ``capabilities: frozenset[str]`` 时，按声明精确判定；
+      - 未声明（旧适配器 / 测试替身）时视为全支持，保持向后兼容。
+
+    能力受限的适配器（如微信仅纯文本）应显式列出所支持的能力。
+    """
+    caps = getattr(bot, "capabilities", None)
+    if not isinstance(caps, (set, frozenset)):
+        return True
+    return capability in caps

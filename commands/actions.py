@@ -52,10 +52,14 @@ async def handle_poke(
     因为此 handler 需要直接访问 bot.call_api 来执行戳操作。
     """
     # ── 权限检查 ──
+    from base.identity import normalize_group_id, normalize_user_id, raw_id
+
     try:
-        user_id = int(event.user_id)
-        group_id = int(event.group_id) if event.group_id and event.is_group else None
-        self_id = int(event.self_id)
+        # 命令解析仍用平台原始数字 ID（parse_poke_targets 的入参约定），
+        # 发送边界再转回命名空间 ID。
+        user_id = int(raw_id(event.user_id))
+        group_id = int(raw_id(event.group_id)) if event.group_id and event.is_group else None
+        self_id = int(raw_id(event.self_id))
     except (TypeError, ValueError):
         await finish_func("无法识别你的用户ID")
         return
@@ -95,8 +99,12 @@ async def handle_poke(
     for target in target_ids:
         try:
             await adapter.send_poke(
-                target=str(group_id) if event.is_group else str(event.user_id),
-                user_id=str(target),
+                target=(
+                    normalize_group_id(event.group_id)
+                    if event.is_group
+                    else normalize_user_id(event.user_id)
+                ),
+                user_id=normalize_user_id(target),
                 is_group=event.is_group,
             )
             logger.info(f"用户 {mask_qq(event.user_id)} 戳了 {mask_qq(target)}")

@@ -50,6 +50,8 @@ async def handle_collect_meme(
         logger.debug("collector: 表情包服务未注册，跳过收集")
         return
 
+    from base.identity import raw_id
+
     for seg in event.message.segments:
         if seg.type == "image":
             img_url = seg.data.get("url")
@@ -60,8 +62,8 @@ async def handle_collect_meme(
                 meme_id = await meme_service.add_meme_from_url(
                     url=img_url,
                     source="group",
-                    group_id=int(event.group_id) if event.group_id else None,
-                    user_id=int(event.user_id) if event.user_id else None,
+                    group_id=int(raw_id(event.group_id)) if event.group_id else None,
+                    user_id=int(raw_id(event.user_id)) if event.user_id else None,
                     tags=[],
                 )
                 if meme_id != -1:

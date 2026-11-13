@@ -100,6 +100,15 @@ register_cache_cleaner(_clear_global_requests)
 # ==================== 用户级限流 ====================
 
 
+def _is_admin_user(user_id: int | str) -> bool:
+    """判断用户是否在管理员名单中（两侧规范化为命名空间 ID 后比较）。"""
+    from base.identity import normalize_user_id
+
+    cfg = _get_cfg()
+    normalized = normalize_user_id(user_id)
+    return any(normalize_user_id(item) == normalized for item in cfg.admin_ids)
+
+
 async def is_rate_limited(user_id: int) -> bool:
     """用户级限流检查：超限返回 True；未启用/管理员豁免时返回 False。
 
@@ -109,7 +118,7 @@ async def is_rate_limited(user_id: int) -> bool:
     cfg = _get_cfg()
     if not cfg.enable_ratelimit:
         return False
-    if cfg.admin_ratelimit_exemption and user_id in cfg.admin_ids:
+    if cfg.admin_ratelimit_exemption and _is_admin_user(user_id):
         return False
     _maybe_sweep_user_records(user_id, time.time(), cfg.ratelimit_window)
     limiter = _user_limiters[user_id]
@@ -134,7 +143,7 @@ async def wait_for_capacity(user_id: int) -> None:
     cfg = _get_cfg()
     if not cfg.enable_ratelimit:
         return
-    if cfg.admin_ratelimit_exemption and user_id in cfg.admin_ids:
+    if cfg.admin_ratelimit_exemption and _is_admin_user(user_id):
         return
     await _user_limiters[user_id].wait_acquire(
         window_seconds=cfg.ratelimit_window,

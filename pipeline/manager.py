@@ -15,6 +15,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+from base.identity import normalize_group_id, normalize_user_id
 from base.service_registry import Services
 from core.config_view import ContextManagerConfig
 from utils.infra.cache_registry import register_cache_cleaner
@@ -123,15 +124,15 @@ def get_conversation_id(user_id: int | str, group_id: int | str | None = None) -
     """根据用户 ID 和可选的群组 ID 生成唯一会话 ID。
 
     Args:
-        user_id: 用户 ID
+        user_id: 用户 ID（纯数字或命名空间格式，命名空间格式原样使用）
         group_id: 群组 ID（私聊时为 None）
 
     Returns:
         会话唯一标识，格式为 'private_{user_id}' 或 'group_{group_id}'
     """
     if group_id:
-        return f"group_{group_id}"
-    return f"private_{user_id}"
+        return f"group_{normalize_group_id(group_id)}"
+    return f"private_{normalize_user_id(user_id)}"
 
 
 async def get_context_messages(

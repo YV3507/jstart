@@ -310,18 +310,24 @@ class TestWechatEvent(unittest.TestCase):
 
     def test_basic_conversion(self):
         msg = _make_msg(text="Hello", user_id="wx_001", sender_name="Alice")
-        event = _wechat_event.wechat_message_to_base_event(
-            msg, fake_qq=800001234,
-            bot_fake_qq=800000000,
-        )
-        self.assertEqual(event.user_id, "800001234")
-        self.assertEqual(event.self_id, "800000000")
+        event = _wechat_event.wechat_message_to_base_event(msg, "wx_001")
+        self.assertEqual(event.user_id, "wechat:u:wx_001")
+        self.assertEqual(event.self_id, "wechat:bot")
         self.assertEqual(event.raw_text, "Hello")
         self.assertEqual(event.user_name, "Alice")
         self.assertFalse(event.is_group)
         self.assertIsNone(event.group_id)
-        self.assertIn("wechat", event.extra.get("platform", ""))
-        self.assertEqual(event.extra.get("original_wx_user_id"), "wx_001")
+        self.assertEqual(event.extra.get("platform"), "wechat")
+        self.assertEqual(event.extra.get("wx_user_id"), "wx_001")
+
+    def test_bot_user_id(self):
+        self.assertEqual(_wechat_event.bot_user_id(), "wechat:bot")
+
+    def test_wechat_protocol_adapter_converts_event(self):
+        from adapters.wechat.adapter import WeChatProtocolAdapter
+        msg = _make_msg(text="hi", user_id="wx_9")
+        event = WeChatProtocolAdapter().convert_message_event(msg, self_id="wechat:bot")
+        self.assertEqual(event.user_id, "wechat:u:wx_9")
 
     def test_get_or_create_fake_qq_deterministic(self):
         qq1 = _wechat_event.get_or_create_fake_qq("wx_abc", 800000000)
@@ -334,16 +340,6 @@ class TestWechatEvent(unittest.TestCase):
         qq1 = _wechat_event.get_or_create_fake_qq("wx_001", 800000000)
         qq2 = _wechat_event.get_or_create_fake_qq("wx_002", 800000000)
         self.assertNotEqual(qq1, qq2)
-
-    def test_set_bot_fake_qq_affects_event(self):
-        _wechat_event.set_bot_fake_qq(800000001)
-        try:
-            msg = _make_msg(text="test", user_id="wx_003")
-            event = _wechat_event.wechat_message_to_base_event(
-                msg, fake_qq=800001234)
-            self.assertEqual(event.self_id, "800000001")
-        finally:
-            _wechat_event.set_bot_fake_qq(800000000)
 
 
 # =============================================================================

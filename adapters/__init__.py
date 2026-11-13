@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -68,3 +69,42 @@ def get_adapter() -> ProtocolAdapter:
             "Protocol adapter not set — call adapters.set_adapter() during startup"
         )
     return _current_adapter
+
+
+# ── 适配器工厂注册表（扩展点） ───────────────────────────────────
+
+AdapterFactory = Callable[[Any], ProtocolAdapter]
+
+_ADAPTER_FACTORIES: dict[str, AdapterFactory] = {}
+
+
+def register_adapter(name: str, factory: AdapterFactory) -> None:
+    """注册协议适配器工厂（扩展点）。
+
+    新的平台适配器（如官方 QQ Bot）只需实现 ProtocolAdapter，
+    然后在启动阶段注册，核心管线无需改动。
+    """
+    _ADAPTER_FACTORIES[name] = factory
+
+
+def registered_adapters() -> tuple[str, ...]:
+    """返回已注册的适配器名称（按注册顺序）。"""
+    return tuple(_ADAPTER_FACTORIES)
+
+
+def create_adapter(name: str, cfg: Any) -> ProtocolAdapter:
+    """按名称创建协议适配器实例。
+
+    Args:
+        name: 注册时使用的适配器名称（如 ``onebot_v11`` / ``wechat``）。
+        cfg: 全局配置对象，交给工厂自行取用。
+
+    Raises:
+        RuntimeError: 名称未注册时抛出（附带已注册列表）。
+    """
+    factory = _ADAPTER_FACTORIES.get(name)
+    if factory is None:
+        raise RuntimeError(
+            f"未知的协议适配器: {name!r}（已注册: {sorted(_ADAPTER_FACTORIES)}）"
+        )
+    return factory(cfg)

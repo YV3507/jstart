@@ -213,7 +213,7 @@ const WeChatManage: React.FC = () => {
         </Col>
         <Col span={6}>
           <Card>
-            <Statistic title="伪 QQ 号" value={status.bot_fake_qq} prefix={<WechatOutlined />} />
+            <Statistic title="机器人 ID" value={status.self_id} prefix={<WechatOutlined />} />
           </Card>
         </Col>
       </Row>
@@ -391,7 +391,7 @@ const WeChatManage: React.FC = () => {
                 <tr key={u.wx_user_id} style={{ borderBottom: i < status.known_users.length - 1 ? '1px solid #f0f0f0' : 'none' }}>
                   <td style={{ padding: '8px 16px', fontSize: 13 }}>{u.wx_user_id}</td>
                   <td style={{ padding: '8px 16px', fontSize: 13 }}>
-                    <Tag color="blue">{u.fake_qq}</Tag>
+                    <Tag color="blue">{u.user_id ?? String(u.fake_qq)}</Tag>
                     <span style={{ fontSize: 12, color: '#888', marginLeft: 8 }}>
                       可填入 ALLOWED_FRIEND_IDS、ADMIN_IDS
                     </span>

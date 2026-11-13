@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from utils.infra.logger import logger
+from base.identity import make_conversation_id, normalize_group_id, normalize_user_id
 
 if TYPE_CHECKING:
     from base.bot_protocol import BotProtocol
@@ -53,17 +53,17 @@ class MessageContextData:
     """原始平台 Bot 实例，用于引用/转发消息解析"""
 
     # ── 事件基本信息 ─────────────────────────────────────────────
-    user_id: int = 0
-    """消息发送者的 QQ 号（int 保持向后兼容）"""
+    user_id: str = ""
+    """消息发送者 ID，命名空间格式（如 qq:u:123 / wechat:u:wxid）"""
 
     is_group: bool = False
     """是否为群聊消息"""
 
-    group_id: int | None = None
-    """群号，私聊时为 None"""
+    group_id: str | None = None
+    """群组 ID，命名空间格式；私聊时为 None"""
 
-    message_id: int = 0
-    """消息 ID，用于去重和回复引用"""
+    message_id: str | int = 0
+    """消息 ID，用于去重和回复引用（OneBot 为 int，微信/官方为 str）"""
 
     # ── 用户与会话信息 ────────────────────────────────────────────
     user_name: str = ""
@@ -120,26 +120,16 @@ class MessageContextData:
             original_event: 原始平台事件（用于引用/转发消息解析）
             original_bot: 原始平台 Bot 实例（用于引用/转发消息解析）
         """
-        user_id_val = int(event.user_id) if isinstance(event.user_id, (int, str)) and str(event.user_id).isdigit() else 0
-        group_id_val = int(event.group_id) if event.group_id and str(event.group_id).isdigit() else None
-        msg_id_val = int(event.message_id) if isinstance(event.message_id, (int, str)) and str(event.message_id).isdigit() else 0
+        # 统一为 "{platform}:u:{raw}" / "{platform}:g:{raw}" 命名空间字符串：
+        # 微信 wxid、官方 openid 均非数字，不能再 int() 归零（否则权限/限流/记忆串桶）。
+        user_id_val = normalize_user_id(event.user_id)
+        group_id_val = normalize_group_id(event.group_id) if event.group_id else None
+        # message_id 保留平台原始类型：OneBot 为 int，微信/官方为不透明字符串，
+        # 直接作为 reply_to 交给适配器处理，不做数值化。
+        msg_id_val = event.message_id if event.message_id is not None else 0
 
-        # 非数字 ID（如未来第三方平台的 "wx_abc123"）会被归 0/None：
-        # user_id=0 会让权限、限流、记忆全部串扰到同一用户，必须告警便于排查。
-        if user_id_val == 0 and event.user_id not in (None, "", 0, "0"):
-            logger.warning(
-                f"无法解析 user_id={event.user_id!r}（非数字），已归 0——"
-                f"权限/限流/记忆将共享同一桶，请检查平台事件转换"
-            )
-        if group_id_val is None and event.group_id:
-            logger.warning(
-                f"无法解析 group_id={event.group_id!r}（非数字），已置 None——"
-                f"群消息可能被当作私聊处理"
-            )
-
-        conversation_id = (
-            f"group_{event.group_id}" if event.is_group and event.group_id
-            else f"private_{event.user_id}"
+        conversation_id = make_conversation_id(
+            user_id_val, group_id_val if event.is_group else None
         )
 
         return cls(
@@ -151,7 +141,7 @@ class MessageContextData:
             is_group=event.is_group,
             group_id=group_id_val,
             message_id=msg_id_val,
-            user_name=event.user_name or str(event.user_id),
+            user_name=event.user_name or user_id_val,
             conversation_id=conversation_id,
             raw_text=event.get_plaintext(),
             user_text=event.get_plaintext(),

@@ -40,7 +40,7 @@ async def handle_emoji_like(
       2. 回复+表情：回复目标消息 + 发送 /贴表情 [附带一个表情]
          示例：回复一条消息，发送 "/贴表情" + 小黄豆表情
     """
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
 
     parts = event.get_plaintext().split(maxsplit=2)
@@ -149,7 +149,7 @@ async def handle_group_sign(
 
     用法：/签到 [群号]  — 不指定群号时默认当前群
     """
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
 
     parts = event.get_plaintext().split(maxsplit=1)
@@ -184,7 +184,7 @@ async def handle_set_online_status(
     状态码：10=在线, 20=离开, 30=忙碌, 40=请勿打扰, 50=隐身
     示例：/在线状态 10
     """
-    if not await check_admin(int(event.user_id), finish_func):
+    if not await check_admin(event.user_id, finish_func):
         return
 
     parts = event.get_plaintext().split(maxsplit=1)

@@ -260,10 +260,10 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
         bot = self._create_mock_bot()
         ctx = MessageContext.from_base(event, bot)
 
-        self.assertEqual(ctx.user_id, 555555)
+        self.assertEqual(ctx.user_id, "qq:u:555555")
         self.assertTrue(ctx.is_group)
-        self.assertEqual(ctx.group_id, 88888)
-        self.assertEqual(ctx.conversation_id, "group_88888")
+        self.assertEqual(ctx.group_id, "qq:g:88888")
+        self.assertEqual(ctx.conversation_id, "group_qq:g:88888")
 
     def test_from_base_permission_check(self):
         from core.config_view import MessageContextConfig
@@ -278,7 +278,7 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
         ctx = MessageContext.from_base(event, bot, cfg)
 
         self.assertIsNotNone(ctx)
-        self.assertEqual(ctx.user_id, 555555)
+        self.assertEqual(ctx.user_id, "qq:u:555555")
 
     def test_from_base_private_chat(self):
         from pipeline.message_context import MessageContext
@@ -289,14 +289,15 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
 
         self.assertFalse(ctx.is_group)
         self.assertIsNone(ctx.group_id)
-        self.assertEqual(ctx.conversation_id, "private_555555")
+        self.assertEqual(ctx.conversation_id, "private_qq:u:555555")
 
     def test_base_event_adapter_type(self):
         from adapters.onebot_v11.bot import OneBotBotAdapter
 
         bot = MagicMock()
+        bot.self_id = "123456"
         adapter = OneBotBotAdapter(bot)
-        self.assertEqual(adapter.self_id, str(bot.self_id))
+        self.assertEqual(adapter.self_id, "qq:u:123456")
 
     def test_bot_protocol_has_required_interface(self):
         from adapters.onebot_v11.bot import OneBotBotAdapter
@@ -305,7 +306,7 @@ class TestMessageContextFromBaseE2E(unittest.TestCase):
         mock_onebot.self_id = "123456"
         adapter = OneBotBotAdapter(mock_onebot)
 
-        self.assertEqual(adapter.self_id, "123456")
+        self.assertEqual(adapter.self_id, "qq:u:123456")
         self.assertTrue(hasattr(adapter, "send_message"))
         self.assertTrue(hasattr(adapter, "send_forward"))
         self.assertTrue(hasattr(adapter, "send_poke"))

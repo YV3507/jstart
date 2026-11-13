@@ -55,7 +55,9 @@ async def check_permission(ctx: "MessageContext") -> bool:
         True = 权限通过，False = 拒绝响应
     """
     cfg = ctx._cfg
-    if ctx.user_id in cfg.blacklist_user_ids:
+    from base.identity import normalize_user_id
+
+    if any(normalize_user_id(item) == normalize_user_id(ctx.user_id) for item in cfg.blacklist_user_ids):
         logger.info(f"用户 {mask_qq(ctx.user_id)} 在黑名单中，拒绝响应")
         return False
 

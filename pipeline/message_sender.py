@@ -204,7 +204,7 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
 
     def __init__(
         self, bot_adapter: "BotProtocol", is_group: bool,
-        group_id: int | None, user_id: int, message_id: int,
+        group_id: str | None, user_id: str, message_id: str | int,
         bot_nickname: str,
     ):
         self._bot_adapter = bot_adapter
@@ -223,11 +223,11 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
         return self._is_group_val
 
     @property
-    def _user_id(self) -> int:
+    def _user_id(self) -> str:
         return self._user_id_val
 
     @property
-    def _message_id(self) -> int:
+    def _message_id(self) -> str | int:
         return self._message_id_val
 
     @property
@@ -458,8 +458,8 @@ class MessageSender:
     """
 
     def __init__(
-        self, is_group: bool = False, group_id: int | None = None, user_id: int = 0,
-        message_id: int = 0, bot_nickname: str = "",
+        self, is_group: bool = False, group_id: str | None = None, user_id: str = "",
+        message_id: str | int = 0, bot_nickname: str = "",
         bot_adapter: Optional["BotProtocol"] = None,
     ):
         if bot_adapter is None:
@@ -473,14 +473,18 @@ class MessageSender:
     @classmethod
     def from_base(
         cls, target_id: str, is_group: bool, nickname: str,
-        bot_adapter: "BotProtocol", message_id: int | None = None,
+        bot_adapter: "BotProtocol", message_id: str | int | None = None,
     ) -> "MessageSender":
-        """从协议前置模式参数构造 MessageSender。"""
+        """从协议前置模式参数构造 MessageSender。
+
+        target_id 为命名空间 ID（qq:u:123 / qq:g:456 / wechat:u:wxid），
+        直接透传，由适配器在发送边界拆出平台原始 ID。
+        """
         return cls(
             bot_adapter=bot_adapter,
             is_group=is_group,
-            group_id=int(target_id) if is_group and target_id.isdigit() else None,
-            user_id=int(target_id) if not is_group and target_id.isdigit() else 0,
+            group_id=target_id if is_group else None,
+            user_id="" if is_group else target_id,
             message_id=message_id or 0,
             bot_nickname=nickname,
         )

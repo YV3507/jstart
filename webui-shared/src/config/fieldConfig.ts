@@ -191,6 +191,7 @@ export const FIELD_TOOLTIPS: Record<string, string> = {
   onichat_auto_select: '模糊匹配时是否自动选择第一个结果',
   one_bot_api_base: 'OneBot HTTP API基地址',
   webui_enabled: '是否启用 WebUI 管理后台',
+  webui_username: 'WebUI 登录账号（与平台账号解耦，需与登录密码一起配置）',
   webui_mount_path: 'WebUI 挂载路径前缀',
   webui_token_expire_hours: 'WebUI登录后JWT token的有效时长',
   webui_max_login_attempts: '同用户+IP短时间内允许的最大登录失败次数',

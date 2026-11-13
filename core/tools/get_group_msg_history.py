@@ -6,6 +6,7 @@ QQ 群聊消息历史查询工具（Agent 可调用）。
 
 from typing import Any
 
+from base.bot_protocol import CAP_MSG_HISTORY, supports
 from base.service_registry import Services
 from base.tool_base import BaseTool
 from utils.infra.errors import is_api_error
@@ -47,7 +48,7 @@ class GetGroupMsgHistoryTool(BaseTool):
             格式化后的消息列表文本；查询失败或协议不支持时返回错误提示
         """
         adapter = Services.bot()
-        if adapter is None:
+        if adapter is None or not supports(adapter, CAP_MSG_HISTORY):
             return "错误：当前协议不支持查询群消息历史"
 
         count = min(max(1, count), 40)

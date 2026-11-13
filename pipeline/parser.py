@@ -17,6 +17,7 @@ from typing import Any
 
 from cachetools import TTLCache
 
+from base.bot_protocol import CAP_GET_MESSAGE, supports
 from base.config_view_base import get_config_view
 from core.config_view import ContextConfig
 from utils.infra.cache_registry import register_cache_cleaner
@@ -164,6 +165,11 @@ async def _fetch_msg_with_semaphore(bot_adapter: Any, message_id: int) -> dict:
     使用 _state 封装的可变状态，替代模块级全局变量。
     """
     s = _state
+
+    # 能力门控：适配器未声明 get_msg 能力时直接返回空结果，
+    # 由调用方降级为「无法获取消息内容」，避免向不支持的平台盲目发请求。
+    if not supports(bot_adapter, CAP_GET_MESSAGE):
+        return {}
 
     # 请求合并：相同 message_id 的并发调用复用同一个 Future
     if message_id in s.pending_get_msg:

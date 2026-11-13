@@ -12,21 +12,32 @@ handlers.poke），收敛到本模块后保证群白名单与私聊名单模式�
 
 from __future__ import annotations
 
+from base.identity import normalize_group_id, normalize_user_id
 
-def is_group_allowed(group_id: int | None, allowed_group_ids: set[int]) -> bool:
-    """群号是否在允许群列表内（group_id 为空时拒绝）。"""
-    return group_id is not None and group_id in allowed_group_ids
+
+def is_group_allowed(group_id: int | str | None, allowed_group_ids: set[int] | set[str]) -> bool:
+    """群组是否在允许群列表内（group_id 为空时拒绝）。
+
+    两侧都先规范化为命名空间 ID，兼容旧配置里的纯数字群号。
+    """
+    if group_id is None or group_id == "":
+        return False
+    normalized = normalize_group_id(group_id)
+    return any(normalize_group_id(item) == normalized for item in allowed_group_ids)
 
 
 def is_private_chat_allowed(
-    user_id: int, allowed_friend_ids: set[int], mode: str
+    user_id: int | str, allowed_friend_ids: set[int] | set[str], mode: str
 ) -> bool:
     """私聊是否放行。
 
     - mode == "whitelist": 仅好友列表内的用户可交互
     - mode == "blacklist": 好友列表内的用户被禁止，其他用户可交互
+
+    两侧都先规范化为命名空间 ID，兼容旧配置里的纯数字 QQ 号。
     """
-    in_list = user_id in allowed_friend_ids
+    normalized = normalize_user_id(user_id)
+    in_list = any(normalize_user_id(item) == normalized for item in allowed_friend_ids)
     if mode == "blacklist":
         return not in_list
     return in_list

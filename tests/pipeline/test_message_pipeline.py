@@ -191,7 +191,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(has_rate_limit)
         # 自校验：patch 必须真正命中（若运行环境存在陈旧模块缓存导致
         # patch 失效，此处会先失败并给出明确诊断，而非含糊的 assertFalse）
-        mock_rate_limited.assert_awaited_once_with(555555)
+        mock_rate_limited.assert_awaited_once_with("qq:u:555555")
         self.assertTrue(ctx._is_rate_limited)
 
     async def test_pipeline_rate_limit_passed(self):
@@ -248,7 +248,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         ) as mock_rate_limited:
             has_rate_limit = await ctx.check_rate_limit()
         self.assertTrue(has_rate_limit)
-        mock_rate_limited.assert_awaited_once_with(555555)
+        mock_rate_limited.assert_awaited_once_with("qq:u:555555")
         self.assertFalse(ctx._is_rate_limited)
 
     async def test_pipeline_blacklist_user_blocked(self):

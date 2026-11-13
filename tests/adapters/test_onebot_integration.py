@@ -118,9 +118,9 @@ class TestOneBotBotAdapter(unittest.IsolatedAsyncioTestCase):
         adapter = OneBotBotAdapter(mock_bot)
 
         info = await adapter.get_self_info()
-        self.assertEqual(info.user_id, "10086")
+        self.assertEqual(info.user_id, "qq:u:10086")
         self.assertEqual(info.nickname, "TestBot")
-        self.assertEqual(adapter.self_id, "10086")
+        self.assertEqual(adapter.self_id, "qq:u:10086")
 
     async def test_send_group_message(self):
         mock_bot = self._create_mock_bot()

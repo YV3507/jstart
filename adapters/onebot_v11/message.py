@@ -35,6 +35,7 @@ from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 
 from base.bot_protocol import ForwardNode
+from base.identity import raw_id
 from base.message import (
     IncomingMessage,
     IncomingSegment,
@@ -158,7 +159,8 @@ def segment_to_onebot(seg: OutgoingSegment) -> OneBotMessageSegment:
         # OneBot v11 标准：qq="all" 表示 @全体成员，不能走 int() 转换
         if qq == "all":
             return OneBotMessageSegment("at", {"qq": "all"})  # type: ignore[call-arg]
-        return OneBotMessageSegment.at(int(qq))
+        # 业务层使用命名空间 ID，OneBot 协议只接受平台原始 QQ 号
+        return OneBotMessageSegment.at(int(raw_id(qq)))
     if seg.type == "reply":
         return OneBotMessageSegment.reply(int(seg.data.get("id", "0")))
     if seg.type == "face":

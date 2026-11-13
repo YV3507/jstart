@@ -46,9 +46,11 @@ def _parse_plaintext(event: "MessageEvent") -> tuple[str, list[str]]:
 
 
 def _safe_user_id(event: "MessageEvent") -> int | None:
-    """将事件用户 ID 安全转换为 int（兼容 str/int，失败返回 None）。"""
+    """将事件用户 ID 安全转换为平台原始数字 ID（失败返回 None）。"""
+    from base.identity import raw_id
+
     try:
-        return int(event.user_id)
+        return int(raw_id(event.user_id))
     except (TypeError, ValueError):
         logger.warning(f"无法解析用户 ID: {event.user_id!r}")
         return None

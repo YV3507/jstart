@@ -51,10 +51,16 @@ def _get_meme_service():
     return Services.meme()
 
 
-def _is_admin(user_id: int) -> bool:
+def _is_admin(user_id: int | str) -> bool:
     """检查用户是否为管理员（user_id 是否在 admin_ids 配置中）。"""
+    from base.identity import normalize_user_id
     from core.config_view import EntryConfig
-    return user_id in EntryConfig.from_global().admin_ids
+
+    normalized = normalize_user_id(user_id)
+    return any(
+        normalize_user_id(item) == normalized
+        for item in EntryConfig.from_global().admin_ids
+    )
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -75,11 +81,12 @@ async def handle_send_meme(
     纯标签消息对所有白名单用户开放。
     包含文本的消息仅限管理员。
     """
+    from base.identity import raw_id
     from core.config_view import ContextConfig, EntryConfig
 
     try:
-        user_id = int(event.user_id)
-        group_id = int(event.group_id) if event.group_id and event.is_group else None
+        user_id = int(raw_id(event.user_id))
+        group_id = int(raw_id(event.group_id)) if event.group_id and event.is_group else None
     except (TypeError, ValueError):
         # 与 meme_admin._safe_user_id 一致：非数字 ID 直接拒绝，避免 int() 异常炸命令
         await finish_func("无法识别你的用户ID")

@@ -828,7 +828,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 熔断器 | [`utils/infra/circuit_breaker.py`](../utils/infra/circuit_breaker.py) | `{name: CircuitBreaker}` 字典 + `asyncio.Lock` | `get_breakers().clear()` 清空字典 |
 | 缓存注册表 API | [`utils/infra/cache_registry.py`](../utils/infra/cache_registry.py) | 将各域清理器注册为统一回调，对外暴露 `clear_all_caches()` | 各注册的 cleaner 按序执行 |
 | 后台任务追踪 | [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py) | fire-and-forget 后台任务集合（模块级全局容器，支持自定义容器）：强引用防 GC 提前回收、done 自动移除、异常安全消费（检查 cancelled 再取异常） | `cancel_all()` 取消并清空（已注册 cache_cleaner，热重载自动清理） |
-| 微信伪 QQ 映射 | [`adapters/wechat/event.py`](../adapters/wechat/event.py) | `user_to_fake_qq` / `fake_qq_to_user` 双向映射缓存 | `clear_mappings()` 清空，伪 QQ 号可确定性重建 |
+| 微信伪 QQ 映射（仅展示/兼容） | [`adapters/wechat/event.py`](../adapters/wechat/event.py) | 用户 ID 已改为命名空间字符串 `wechat:u:<wxid>`；伪 QQ 只用于旧版展示与诊断预览 | `clear_mappings()` 清空，伪 QQ 号可确定性重建 |
 | Mermaid 渲染缓存 | [`utils/text/mermaid_renderer.py`](../utils/text/mermaid_renderer.py) | 渲染结果 + 代码缓存字典 | `_cache`/`_code_cache` 清空 |
 | 表情映射表 | [`utils/text/meme_utils.py`](../utils/text/meme_utils.py) | `_TAG_EMOJI_MAP` / `_TAG_FACE_ID_MAP` / `_TAG_MFACE_MAP`（JSON 持久化源） | `reload_meme_maps()` 从磁盘重载（保留 WebUI 运行时编辑） |
 

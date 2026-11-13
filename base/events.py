@@ -26,6 +26,7 @@
 
 from dataclasses import dataclass, field
 
+from .identity import ALL_AT_TARGET, same_id
 from .message import GroupId, IncomingMessage, MessageId, UserId
 
 
@@ -73,7 +74,9 @@ class MessageEvent:
         for seg in self.message.segments:
             if seg.type == "at":
                 target = seg.data.get("qq", "")
-                if target == "all" or str(target) == str(self.self_id):
+                if target == ALL_AT_TARGET:
+                    return True
+                if same_id(target, self.self_id):
                     return True
         return False
 

@@ -18,10 +18,10 @@
   - 配置驱动：所有可调参数来自 WeChatConfig，用户通过 .env 或 WebUI 配置
   - 渐进集成：on_message_callback 由 init 代码注入，WeChatBotAdapter 本身不关心管线细节
 
-身份映射（方案 A — 伪 QQ）：
-  WeChatBotAdapter 内部处理 fake_qq ←→ wx_user_id 的双向转换。
-  外部（主管线）看到的 user_id 始终是伪 QQ 号——这是有意的设计权衡，
-  详见 adapters/wechat/event.py 中的详尽注释。
+身份映射（平台前缀命名空间）：
+  微信用户 ID 统一为 `wechat:u:<wx_user_id>`，机器人自身为 `wechat:bot`
+  （见 base/identity.py）。伪 QQ 号仅保留给 WebUI 展示/兼容旧数据，
+  不再参与事件身份、发送寻址、会话键或权限判定。
 """
 
 import asyncio
@@ -33,6 +33,13 @@ from typing import TYPE_CHECKING, Any
 from cachetools import TTLCache
 
 from base.bot_protocol import BotSelf, ForwardNode
+from base.identity import (
+    KIND_USER,
+    PLATFORM_WECHAT,
+    is_namespaced,
+    make_user_id,
+    split_id,
+)
 from base.message import MessageId, OutgoingMessage
 from utils.infra.logger import logger
 from utils.throttle import common_retry_with_5xx
@@ -42,10 +49,8 @@ from . import message as _wechat_message
 from .degrade import degrade_reply
 from .event import (
     _next_message_id,
-    _user_to_fake_qq,
-    get_or_create_fake_qq,
-    get_wx_user_id,
-    set_bot_fake_qq,
+    bot_user_id,
+    compute_fake_qq,
     wechat_message_to_base_event,
 )
 from .heartbeat import (
@@ -60,6 +65,20 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from base.events import MessageEvent
+
+
+def _wx_user_id_from_target(target: MessageId) -> str | None:
+    """从命名空间 ID 还原微信用户 ID。
+
+    仅接受 `wechat:u:<wx_user_id>` 形式；旧版伪 QQ 号（纯数字）无法反查，
+    返回 None，按 BotProtocol 契约由调用方处理为「目标不可达」。
+    """
+    if not is_namespaced(target):
+        return None
+    platform, kind, raw = split_id(target)
+    if platform == PLATFORM_WECHAT and kind == KIND_USER:
+        return raw
+    return None
 
 
 class WeChatBotAdapter:
@@ -172,7 +191,6 @@ class WeChatBotAdapter:
             cred_path=str(self._cred_path),
             on_qr_url=lambda url: self._on_qr_url(url),
         )
-        set_bot_fake_qq(self._cfg.wechat_fake_qq_base)
 
         @self._bot.on_message
         async def _on_wechat_message(msg):
@@ -183,7 +201,7 @@ class WeChatBotAdapter:
             try:
                 await self._bot.login()
                 self._logged_in = True
-                logger.success(f"微信桥接 已连接 (伪QQ号段: {self._cfg.wechat_fake_qq_base})")
+                logger.success("微信桥接 已连接")
             except Exception as e:
                  err_msg = str(e)
                  self._login_error = err_msg
@@ -230,8 +248,15 @@ class WeChatBotAdapter:
 
     @property
     def self_id(self) -> str:
-        """返回机器人自身的伪 QQ 号（字符串形式）。"""
-        return str(self._cfg.wechat_fake_qq_base)
+        """返回机器人自身的命名空间 ID（wechat:bot）。"""
+        return bot_user_id()
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        """微信桥接仅支持纯文本发送。"""
+        from base.bot_protocol import CAP_SEND_TEXT
+
+        return frozenset({CAP_SEND_TEXT})
 
     # ────────────────────────── BotProtocol ──────────────────────────
 
@@ -240,13 +265,13 @@ class WeChatBotAdapter:
         返回机器人自身信息（BotProtocol 接口）。
 
         WeChat 桥接没有 QQ 的 get_login_info() 概念，
-        直接返回配置中指定的伪 QQ 号和固定昵称。
+        直接返回固定的命名空间 ID 和固定昵称。
 
         Returns:
-            BotSelf(user_id=fake_qq_base, nickname="微信桥接机器人")
+            BotSelf(user_id="wechat:bot", nickname="微信桥接机器人")
         """
         return BotSelf(
-            user_id=str(self._cfg.wechat_fake_qq_base),
+            user_id=bot_user_id(),
             nickname="微信桥接机器人",
         )
 
@@ -275,9 +300,9 @@ class WeChatBotAdapter:
             伪造的消息 ID（int），或 None（发送失败/用户不存在）
         """
         try:
-            wx_user_id = get_wx_user_id(int(target))
+            wx_user_id = _wx_user_id_from_target(target)
         except (ValueError, TypeError):
-            # target 不是合法伪 QQ 号：按 BotProtocol 契约返回 None，不抛异常
+            # 非法 target：按 BotProtocol 契约返回 None，不抛异常
             return None
         if not wx_user_id:
             return None
@@ -380,7 +405,7 @@ class WeChatBotAdapter:
         """
         if action == "get_login_info":
             return {
-                "user_id": self._cfg.wechat_fake_qq_base,
+                "user_id": bot_user_id(),
                 "nickname": "微信桥接机器人",
             }
         if action == "get_status":
@@ -452,22 +477,15 @@ class WeChatBotAdapter:
         # ── 更新活跃时间 ──────────────────────────────────────────
         await update_last_active(wx_user_id)
 
-        # ── 分配伪 QQ 号 ──────────────────────────────────────────
-        fake_qq = get_or_create_fake_qq(wx_user_id, self._cfg.wechat_fake_qq_base)
-
         # ── 转换为协议无关事件 ────────────────────────────────────
-        event = wechat_message_to_base_event(
-            msg,
-            fake_qq,
-            bot_fake_qq=self._cfg.wechat_fake_qq_base,
-        )
+        event = wechat_message_to_base_event(msg, wx_user_id)
 
         # ── 记录接收日志 ──────────────────────────────────────────
         msg_text = (getattr(msg, "text", "") or "")[:60]
         _quoted = f"'{msg_text}'" if msg_text else ""
         logger.success(
             f"WeChat | [private.message]: Message from "
-            f"{wx_user_id}({fake_qq}) "
+            f"{wx_user_id} "
             f"{_quoted}"
         )
 
@@ -637,6 +655,7 @@ class WeChatBotAdapter:
             "expired_users": expired_users,
             "passive_users": len(_passive_users),
             "bot_fake_qq": self._cfg.wechat_fake_qq_base,
+            "self_id": bot_user_id(),
             "degrade_mode": self._cfg.wechat_degrade_mode,
             "rate_limit": self._cfg.wechat_rate_limit,
             "allow_users": self._cfg.wechat_allow_users or None,
@@ -655,8 +674,12 @@ class WeChatBotAdapter:
             "ratelimit_blocked": self._ratelimit_blocked,
             "dedup_skipped": self._dedup_skipped,
             "known_users": [
-                {"wx_user_id": uid, "fake_qq": fqq}
-                for uid, fqq in _user_to_fake_qq.items()
+                {
+                    "wx_user_id": uid,
+                    "user_id": make_user_id("wechat", uid),
+                    "fake_qq": compute_fake_qq(uid, self._cfg.wechat_fake_qq_base),
+                }
+                for uid in list(_last_active.keys())
             ] if self._logged_in else [],
         }
 

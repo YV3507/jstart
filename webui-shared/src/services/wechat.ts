@@ -21,6 +21,8 @@ export interface WeChatStatus {
   expired_users: number;
   passive_users: number;
   bot_fake_qq: number;
+  /** 机器人自身的命名空间 ID（如 wechat:bot） */
+  self_id: string;
   degrade_mode: 'normal' | 'text_only';
   rate_limit: number;
   allow_users: string | null;
@@ -36,7 +38,7 @@ export interface WeChatStatus {
   callback_last_error: string | null;
   whitelist_blocked: number;
   ratelimit_blocked: number;
-  known_users: { wx_user_id: string; fake_qq: number }[];
+  known_users: { wx_user_id: string; user_id?: string; fake_qq: number }[];
 }
 
 /** 微信操作响应 */

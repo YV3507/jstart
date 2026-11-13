@@ -17,6 +17,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 import config as default_config
+from base.identity import normalize_user_id
 from config.field_registry import (
     DEFAULT_FIELD_NAMES,
     FIELD_VISIBILITY,  # 亦被 webui/api/config.py 经本模块重导出
@@ -227,6 +228,14 @@ class _SettingsMeta(type(BaseSettings)):
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
 
+def _parse_user_id_part(part: str) -> int | str:
+    """配置里的用户 ID：纯数字转 int（兼容旧配置），其余保留命名空间字符串。"""
+    try:
+        return int(part)
+    except ValueError:
+        return normalize_user_id(part)
+
+
 class Settings(BaseSettings, metaclass=_SettingsMeta):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -260,7 +269,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
             return [v]
         if isinstance(v, str):
             parts = [p.strip() for p in v.split(",") if p.strip()]
-            return [int(p) for p in parts]
+            return [_parse_user_id_part(p) for p in parts]
         return v
 
     @field_validator("allowed_group_ids", "allowed_friend_ids", mode="before")
@@ -270,7 +279,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
             return set()
         if isinstance(v, str):
             parts = [p.strip() for p in v.split(",") if p.strip()]
-            return {int(p) for p in parts}
+            return {_parse_user_id_part(p) for p in parts}
         return v
 
     @field_validator("command_start", "command_sep", mode="before")
@@ -292,7 +301,7 @@ class Settings(BaseSettings, metaclass=_SettingsMeta):
             return [v]
         if isinstance(v, str):
             parts = [p.strip() for p in v.split(",") if p.strip()]
-            return [int(p) for p in parts]
+            return [_parse_user_id_part(p) for p in parts]
         return v
 
     @field_validator("rag_multi_recall_topk_list", mode="before")

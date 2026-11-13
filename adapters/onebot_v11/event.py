@@ -32,6 +32,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 
 from base.events import MessageEvent, NoticeEvent
+from base.identity import normalize_group_id, normalize_user_id
 
 from .message import incoming_from_onebot
 
@@ -54,7 +55,7 @@ def message_event_from_onebot(
         协议无关的消息事件
     """
     is_group = isinstance(event, OneBotGroupMessageEvent)
-    group_id = str(event.group_id) if is_group else None
+    group_id = normalize_group_id(event.group_id) if is_group else None
     user_name = _get_user_name(event)
 
     onebot_message = event.get_message()
@@ -62,8 +63,8 @@ def message_event_from_onebot(
 
     return MessageEvent(
         message_id=event.message_id,
-        user_id=str(event.user_id),
-        self_id=self_id,
+        user_id=normalize_user_id(event.user_id),
+        self_id=normalize_user_id(self_id),
         is_group=is_group,
         message=incoming,
         group_id=group_id,
@@ -108,9 +109,9 @@ def notice_event_from_onebot(
     """
     return NoticeEvent(
         notice_type="poke",
-        user_id=str(event.user_id),
-        self_id=self_id,
-        group_id=str(event.group_id) if event.group_id else None,
-        target_id=str(event.target_id),
+        user_id=normalize_user_id(event.user_id),
+        self_id=normalize_user_id(self_id),
+        group_id=normalize_group_id(event.group_id) if event.group_id else None,
+        target_id=normalize_user_id(event.target_id),
         extra={"original_event": event},
     )

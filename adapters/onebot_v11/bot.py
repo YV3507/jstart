@@ -31,6 +31,7 @@ from nonebot.adapters.onebot.v11 import Message as OneBotMessage
 from nonebot.adapters.onebot.v11 import MessageSegment as OneBotMessageSegment
 
 from base.bot_protocol import BotSelf, ForwardNode
+from base.identity import make_user_id, raw_id
 from base.message import IncomingMessage, MessageId, OutgoingMessage, OutgoingSegment
 from utils.infra.logger import logger
 
@@ -72,8 +73,27 @@ class OneBotBotAdapter:
 
     @property
     def self_id(self) -> str:
-        """返回机器人自身的 QQ 号。"""
-        return str(self._bot.self_id)
+        """返回机器人自身的 QQ 号（命名空间格式 qq:u:<QQ号>）。"""
+        return make_user_id("qq", raw_id(self._bot.self_id))
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        """OneBot V11 适配器支持的能力集合。"""
+        from base.bot_protocol import (
+            CAP_GET_FORWARD,
+            CAP_GET_MESSAGE,
+            CAP_MSG_HISTORY,
+            CAP_SEND_AT,
+            CAP_SEND_FORWARD,
+            CAP_SEND_POKE,
+            CAP_SEND_REPLY,
+            CAP_SEND_TEXT,
+        )
+
+        return frozenset({
+            CAP_SEND_TEXT, CAP_SEND_AT, CAP_SEND_REPLY, CAP_SEND_FORWARD,
+            CAP_SEND_POKE, CAP_GET_MESSAGE, CAP_GET_FORWARD, CAP_MSG_HISTORY,
+        })
 
     async def get_self_info(self) -> BotSelf:
         """获取机器人自身信息（QQ 号和昵称）。
@@ -86,13 +106,13 @@ class OneBotBotAdapter:
         try:
             info = await self._bot.get_login_info()
             return BotSelf(
-                user_id=str(info["user_id"]),
+                user_id=make_user_id("qq", info["user_id"]),
                 nickname=info.get("nickname", ""),
             )
         except Exception as e:
             logger.warning(f"获取 Bot 自身信息失败: {e}")
             return BotSelf(
-                user_id=str(self._bot.self_id),
+                user_id=make_user_id("qq", self._bot.self_id),
                 nickname="",
             )
 
@@ -128,12 +148,12 @@ class OneBotBotAdapter:
 
             if is_group:
                 result = await self._bot.send_group_msg(
-                    group_id=int(target),
+                    group_id=int(raw_id(target)),
                     message=onebot_msg,
                 )
             else:
                 result = await self._bot.send_private_msg(
-                    user_id=int(target),
+                    user_id=int(raw_id(target)),
                     message=onebot_msg,
                 )
             return result.get("message_id", 0)
@@ -167,7 +187,7 @@ class OneBotBotAdapter:
 
             if is_group:
                 result = await self._bot.send_forward_msg(
-                    group_id=int(target),
+                    group_id=int(raw_id(target)),
                     messages=onebot_nodes,
                 )
             else:
@@ -175,7 +195,7 @@ class OneBotBotAdapter:
                 # send_private_forward_msg 是 NapCat 私有扩展 action，
                 # go-cqhttp/Lagrange 等标准实现不支持，故统一走标准接口。
                 result = await self._bot.send_forward_msg(
-                    user_id=int(target),
+                    user_id=int(raw_id(target)),
                     messages=onebot_nodes,
                 )
             return result.get("message_id", 0)
@@ -193,7 +213,7 @@ class OneBotBotAdapter:
             协议无关的入站消息，获取失败时返回 None
         """
         try:
-            data = await self._bot.get_msg(message_id=int(message_id))
+            data = await self._bot.get_msg(message_id=int(raw_id(message_id)))
             raw_message = data.get("message", [])
             if raw_message:
                 onebot_msg = OneBotMessage(raw_message)
@@ -292,13 +312,13 @@ class OneBotBotAdapter:
             if is_group:
                 await self._bot.call_api(
                     "group_poke",
-                    group_id=int(target),
-                    user_id=int(user_id),
+                    group_id=int(raw_id(target)),
+                    user_id=int(raw_id(user_id)),
                 )
             else:
                 await self._bot.call_api(
                     "friend_poke",
-                    user_id=int(user_id),
+                    user_id=int(raw_id(user_id)),
                 )
             return True
         except Exception as e:

@@ -96,17 +96,17 @@ class TestContextManager(unittest.IsolatedAsyncioTestCase):
     def test_get_conversation_id_group(self):
         """群聊：get_conversation_id(user_id, group_id) → 'group_{group_id}'"""
         result = get_conversation_id(555, 123456)
-        self.assertEqual(result, "group_123456")
+        self.assertEqual(result, "group_qq:g:123456")
 
     def test_get_conversation_id_private(self):
         """私聊：get_conversation_id(user_id) → 'private_{user_id}'"""
         result = get_conversation_id(789012)
-        self.assertEqual(result, "private_789012")
+        self.assertEqual(result, "private_qq:u:789012")
 
     def test_get_conversation_id_zero_user_id(self):
         """边界：user_id=0 仍返回合法格式"""
         result = get_conversation_id(0)
-        self.assertEqual(result, "private_0")
+        self.assertEqual(result, "private_qq:u:0")
 
 
 class TestCommitAgentHistory(unittest.IsolatedAsyncioTestCase):

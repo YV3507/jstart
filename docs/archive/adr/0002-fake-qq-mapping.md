@@ -2,7 +2,7 @@
 
 - **Date**: 2026-03-01
 - **Last reviewed**: 2026-07-14
-- **Status**: Accepted
+- **Status**: Superseded（2026-11-13 起身份统一为命名空间字符串 `wechat:u:<wxid>`，伪 QQ 仅保留展示/兼容）
 - **Deciders**: Jstart Team
 
 ## Context
@@ -12,6 +12,8 @@
 ## Decision
 
 微信 user_id → hash(wechat_fake_qq_base + hash_offset)。
+
+> **已被取代（2026-11-13）**：平台前缀身份层落地后，业务层身份统一为 `wechat:u:<wx_user_id>`（见 `base/identity.py`），伪 QQ 映射仅保留展示与旧数据兼容。
 
 - **零改动**：无需修改权限、记忆、限流等业务代码
 - **可逆**：映射稳定且可追溯

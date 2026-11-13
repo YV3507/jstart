@@ -1,4 +1,4 @@
-﻿# core/application.py
+# core/application.py
 """
 应用生命周期管理（Application）
 
@@ -103,10 +103,18 @@ class Application:
         self.runtime.init(cfg)
 
         # 注册当前协议适配器（供 handlers/message.py 等使用）
-        from adapters import set_adapter
+        # 扩展点：新平台适配器只需实现 ProtocolAdapter 并在此注册，
+        # 之后可通过 cfg.protocol_adapter 选择（默认 onebot_v11）。
+        from adapters import create_adapter, register_adapter, set_adapter
         from adapters.onebot_v11 import OneBotProtocolAdapter
+        from adapters.wechat.adapter import WeChatProtocolAdapter
 
-        set_adapter(OneBotProtocolAdapter())
+        register_adapter("onebot_v11", lambda _cfg: OneBotProtocolAdapter())
+        register_adapter("wechat", lambda _cfg: WeChatProtocolAdapter())
+        adapter_name = str(
+            getattr(cfg, "protocol_adapter", "") or "onebot_v11"
+        )
+        set_adapter(create_adapter(adapter_name, cfg))
 
         # Bot 连接事件回调（应用层逻辑：去重 + 日志 + 断线告警状态维护）
         self.runtime.on_bot_connect(self._on_bot_connect)

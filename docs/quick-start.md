@@ -115,7 +115,7 @@ MM-DD HH:mm:ss [SUCCESS] jstart | 机器人 123****789 已连接
 python scripts/build_webui.py
 ```
 
-重启 bot 后访问 `http://<服务器IP>:8080/webui`，使用 **管理员 QQ 号** 登录。
+重启 bot 后访问 `http://<服务器IP>:8080/webui`，使用 `.env` 中 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 配置的 **WebUI 账号与密码** 登录（与 QQ / 微信账号无关）。
 
 登录后即可在 WebUI 中完成**绝大多数配置**：
 
@@ -138,7 +138,7 @@ python scripts/build_webui.py
 - `error_code=17/18/19`：QPS 超限，稍后重试或升级配额；`error_code=6`：未开通接口权限；`error_code=216202`：图片过大。
 
 ### WebUI 无法登录
-- 登录的 QQ 号须在 `ADMIN_IDS` 列表中；设置了 `WEBUI_PASSWORD` 则必须输入正确密码。
+- WebUI 登录凭据由 `WEBUI_USERNAME` / `WEBUI_PASSWORD` 决定，与平台账号（QQ / 微信）完全解耦；两者未配置时登录接口返回 503。
 
 ### 修改配置后未生效
 - 大部分字段在 WebUI 保存或 `#重载服务` 后即热重载；`HOST`、`PORT`、`LOG_LEVEL` 及 `CONFIG_PRESET` 需**重启进程**。
@@ -184,7 +184,7 @@ WECHAT_FAKE_QQ_BASE=800000000
 WECHAT_ALLOW_USERS=user_abc123,user_def456
 ```
 
-**注意**：映射后的伪 QQ 号需加入 `ALLOWED_FRIEND_IDS` 才能被机器人响应。伪 QQ 号由 `wechat_fake_qq_base + MD5(wx_user_id)[:8] % 100000`（MD5 十六进制摘要前 8 位）计算得出，确定性映射。
+**注意**：微信用户 ID 现为命名空间字符串 `wechat:u:<wx_user_id>`，白名单（`WECHAT_ALLOW_USERS` / `ALLOWED_FRIEND_IDS`）请填原始 `wx_user_id` 或该命名空间 ID。`WECHAT_FAKE_QQ_BASE` 与伪 QQ 号仅为旧数据展示/诊断兼容保留，不再参与身份判定。
 
 ### 10.3 完整配置项
 

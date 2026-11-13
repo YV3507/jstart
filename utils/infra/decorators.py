@@ -44,8 +44,11 @@ async def check_admin(
     Returns:
         True = 有权限, False = 无权限（已拒绝）
     """
+    from base.identity import normalize_user_id
     from core.config_view import HandlerConfig
-    if user_id not in HandlerConfig.from_global().admin_ids:
+    if normalize_user_id(user_id) not in {
+        normalize_user_id(item) for item in HandlerConfig.from_global().admin_ids
+    }:
         if send_func is not None:
             await send_func("你没有权限执行此操作")
         return False

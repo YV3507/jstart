@@ -1,7 +1,7 @@
 // webui-frontend/src/pages/Login/index.tsx
 /**
  * 管理员登录页
- * - 使用普通 Input 输入 QQ 号，提交时转为数字
+ * - 使用普通 Input 输入 WebUI 账号（WEBUI_USERNAME，与平台账号无关）
  * - 保持 App.useApp() 获取 message 实例
  */
 
@@ -19,16 +19,16 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const { message } = App.useApp();
 
-  const onFinish = async (values: { user_id: string; password: string }) => {
+  const onFinish = async (values: { username: string; password: string }) => {
     setLoading(true);
     try {
-      const userId = Number(values.user_id);
-      if (isNaN(userId)) {
-        message.error('请输入有效的管理员QQ号');
+      const username = values.username.trim();
+      if (!username) {
+        message.error('请输入 WebUI 账号');
         setLoading(false);
         return;
       }
-      const res = await login(userId, values.password);
+      const res = await login(username, values.password);
       localStorage.setItem('token', res.access_token);
       message.success('登录成功');
       navigate('/');
@@ -103,13 +103,13 @@ const Login: React.FC = () => {
           size="large"
         >
           <Form.Item
-            name="user_id"
-            rules={[{ required: true, message: '请输入管理员QQ号' }]}
+            name="username"
+            rules={[{ required: true, message: '请输入 WebUI 账号' }]}
           >
             <Input
               autoComplete="username"
               prefix={<UserOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />}
-              placeholder="管理员QQ号"
+              placeholder="WebUI 账号"
               style={{
                 background: 'rgba(255,255,255,0.1)',
                 border: '1px solid rgba(255,255,255,0.2)',
@@ -118,11 +118,14 @@ const Login: React.FC = () => {
               }}
             />
           </Form.Item>
-          <Form.Item name="password">
+          <Form.Item
+            name="password"
+            rules={[{ required: true, message: '请输入登录密码' }]}
+          >
             <Input.Password
               autoComplete="current-password"
               prefix={<LockOutlined style={{ color: 'rgba(255,255,255,0.5)' }} />}
-              placeholder="密码（可选）"
+              placeholder="登录密码"
               style={{
                 background: 'rgba(255,255,255,0.1)',
                 border: '1px solid rgba(255,255,255,0.2)',

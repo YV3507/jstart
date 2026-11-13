@@ -22,15 +22,20 @@
   - 实现细节不同（微信只有纯文本，QQ 有丰富的消息段类型）
   - MessageContext 对两者完全透明
 
-身份映射（方案 A — 伪 QQ）：
-  微信用户被分配伪 QQ 号，详见 adapters/wechat/event.py 中的详细注释。
+身份与扩展：
+  微信用户 ID 统一为命名空间格式 `wechat:u:<wx_user_id>`，机器人自身为
+  `wechat:bot`（见 base/identity.py）。伪 QQ 号仅保留给 WebUI 展示/兼容旧数据，
+  不再参与事件身份、发送寻址、会话键或权限判定。
+  需要新增平台时，实现一份 BotProtocol + ProtocolAdapter 即可接入主管线。
 """
 
 from utils.throttle.sliding_window import SlidingWindowRateLimiter
 
+from .adapter import WeChatProtocolAdapter
 from .bot import WeChatBotAdapter
 from .degrade import degrade_reply
 from .event import (
+    bot_user_id,
     compute_fake_qq,
     get_or_create_fake_qq,
     get_wx_user_id,
@@ -51,6 +56,8 @@ from .message import (
 __all__ = [
     "SlidingWindowRateLimiter",
     "WeChatBotAdapter",
+    "WeChatProtocolAdapter",
+    "bot_user_id",
     "compute_fake_qq",
     "degrade_reply",
     "get_expired_users",

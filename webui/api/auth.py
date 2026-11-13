@@ -4,12 +4,16 @@ WebUI 认证 API — JWT 登录与会话管理。
 
 职责：
   提供管理员登录认证和令牌验证能力：
-  - POST /login：使用 QQ 号（+ 可选密码）登录，返回 JWT
+  - POST /login：使用 WebUI 账号 + 密码登录，返回 JWT
   - verify_admin 依赖：供其他 API 路由复用
 
+与平台身份的关系：
+  WebUI 登录凭据（WEBUI_USERNAME / WEBUI_PASSWORD）与 QQ / 微信账号完全解耦，
+  不再要求「管理员 QQ 号」；JWT 的 sub 字段是 WebUI 账号名，不是平台用户 ID。
+
 安全设计：
-  - 密码保护：仅当 WEBUI_PASSWORD 设置时需额外密码
-  - HS256 签名：使用 WEBUI_SECRET_KEY（默认从 ADMIN_IDS 派生）
+  - 必须同时配置 WEBUI_USERNAME 与 WEBUI_PASSWORD 才允许登录，否则返回 503
+  - HS256 签名：使用 WEBUI_SECRET_KEY（默认从 WebUI 凭据派生）
   - Token 过期：由 WEBUI_TOKEN_EXPIRE_HOURS 控制
   - 401/403 统一处理为"认证失败"（不区分具体原因）
 
@@ -19,6 +23,7 @@ WebUI 认证 API — JWT 登录与会话管理。
 """
 
 import datetime
+import hmac
 import ipaddress
 import time
 from datetime import timezone
@@ -31,7 +36,6 @@ from pydantic import BaseModel
 from base.config_view_base import get_config_view
 from core.config_view import WebUIConfig
 from utils.infra.logger import logger
-from utils.text.text_utils import mask_qq
 
 
 def _get_cfg() -> WebUIConfig:
@@ -63,37 +67,34 @@ def _warn_weak_secret(secret: str) -> None:
         _secret_warned[0] = True
 
 class LoginRequest(BaseModel):
-    user_id: int
+    username: str = ""
     password: str | None = None
 
-def create_token(user_id: int) -> str:
+def create_token(username: str) -> str:
     cfg = _get_cfg()
     _warn_weak_secret(cfg.webui_secret_key)
     payload = {
-        "sub": str(user_id),
+        "sub": str(username),
         "exp": datetime.datetime.now(timezone.utc) + datetime.timedelta(hours=cfg.webui_token_expire_hours),
         "iat": datetime.datetime.now(timezone.utc),
     }
     return jwt.encode(payload, cfg.webui_secret_key, algorithm=ALGORITHM)
 
-def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) -> int:
-    """验证 JWT 并返回管理员 QQ 号"""
+def verify_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """验证 JWT 并返回 WebUI 登录账号名。
+
+    只校验令牌本身（签名/有效期/非空 sub），不再与平台管理员列表比对：
+    WebUI 的授权边界由 WEBUI_USERNAME / WEBUI_PASSWORD 配置决定。
+    """
     token = credentials.credentials
     cfg = _get_cfg()
     _warn_weak_secret(cfg.webui_secret_key)
     try:
         payload = jwt.decode(token, cfg.webui_secret_key, algorithms=[ALGORITHM])
         sub = payload.get("sub")
-        if sub is None:
+        if not isinstance(sub, str) or not sub.strip():
             raise HTTPException(status_code=401, detail="Invalid token")
-        try:
-            user_id = int(sub)
-        except (ValueError, TypeError):
-            # 恶意构造的 sub 非法数字（如用可推导默认密钥伪造），统一按无效令牌拒绝
-            raise HTTPException(status_code=401, detail="Invalid token") from None
-        if user_id not in cfg.admin_ids:
-            raise HTTPException(status_code=403, detail="Not admin")
-        return user_id
+        return sub
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired") from None
     except jwt.InvalidTokenError:
@@ -141,7 +142,7 @@ def get_real_ip(request: Request) -> str:
     return "unknown"
 
 # 简单的失败计数（内存中，重启丢失；生产环境可用 Redis）
-# 键格式: f"{user_id}_{client_ip}"，值为 [失败次数, 最后失败时间(monotonic)]
+# 键格式: f"{username}_{client_ip}"，值为 [失败次数, 最后失败时间(monotonic)]
 _failure_counts: dict[str, tuple[int, float]] = {}
 _FAILURE_WINDOW_SECONDS = 15 * 60  # 15 分钟滑动窗口
 _FAILURE_MAX_KEYS = 1024  # 内存上限，防止伪造 X-Forwarded-For 导致无界增长
@@ -182,39 +183,63 @@ def _is_locked(key: str) -> bool:
         return False
     return count >= _get_cfg().webui_max_login_attempts
 
+async def authenticate(
+    username: str,
+    password: str | None,
+    client_ip: str,
+    user_agent: str = "unknown",
+) -> dict[str, str]:
+    """校验 WebUI 账号/密码并签发 JWT（与平台用户 ID 无关）。
+
+    独立于 FastAPI 路由，便于单元测试直接调用；未配置凭据时返回 503。
+    """
+    username = (username or "").strip()
+
+    cfg = _get_cfg()
+    expected_username = (cfg.webui_username or "").strip()
+    expected_password = cfg.webui_password or ""
+
+    # 未配置凭据时拒绝登录（避免默认空密码直接进入管理界面）
+    if not expected_username or not expected_password:
+        logger.error(
+            "WebUI 登录被拒绝：未配置 WEBUI_USERNAME / WEBUI_PASSWORD"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="WebUI login is not configured (set WEBUI_USERNAME and WEBUI_PASSWORD)",
+        )
+
+    key = f"{username}_{client_ip}"
+    if _is_locked(key):
+        logger.error(f"WebUI 登录已锁定 - 尝试次数过多: username={username}, IP={client_ip}")
+        raise HTTPException(status_code=401, detail="Too many failed attempts, please try later")
+
+    username_ok = hmac.compare_digest(username, expected_username)
+    password_ok = hmac.compare_digest(password or "", expected_password)
+    if not (username_ok and password_ok):
+        fail_count = _record_login_failure(key)
+        if fail_count >= cfg.webui_max_login_attempts:
+            logger.error(f"WebUI 登录频繁失败 - 已锁定: username={username}, IP={client_ip}, 失败次数={fail_count}")
+        else:
+            logger.warning(f"WebUI 登录失败 - 账号或密码错误: username={username}, IP={client_ip}, UA={user_agent[:50]}")
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    # 成功后清除失败计数
+    _failure_counts.pop(key, None)
+
+    token = create_token(username)
+    logger.success(f"WebUI 登录成功: username={username}, IP={client_ip}, UA={user_agent[:50]}")
+    return {"access_token": token, "token_type": "bearer"}
+
+
 @router.post("/login")
 async def login(request: Request, login_req: LoginRequest = Body(...)):
     """
-    登录接口，记录详细的安全审计信息。
+    WebUI 登录接口，使用独立的 WebUI 账号/密码认证（与平台用户 ID 无关）。
     """
-    user_id = login_req.user_id
-    password = login_req.password
-    client_ip = get_real_ip(request)
-    user_agent = request.headers.get("User-Agent", "unknown")
-
-    # 检查用户是否为管理员
-    cfg = _get_cfg()
-    if user_id not in cfg.admin_ids:
-        logger.warning(f"WebUI 登录失败 - 无效的管理员账号: user_id={user_id}, IP={client_ip}, UA={user_agent[:50]}")
-        raise HTTPException(status_code=401, detail="Invalid user")
-
-    if cfg.webui_password and cfg.webui_password.strip():
-        key = f"{user_id}_{client_ip}"
-        # 先检查锁定状态：达到最大失败次数后直接拒绝，不再校验密码
-        if _is_locked(key):
-            logger.error(f"WebUI 登录已锁定 - 尝试次数过多: user_id={user_id}, IP={client_ip}")
-            raise HTTPException(status_code=401, detail="Too many failed attempts, please try later")
-        if not password or password != cfg.webui_password:
-            fail_count = _record_login_failure(key)
-            if fail_count >= cfg.webui_max_login_attempts:
-                logger.error(f"WebUI 登录频繁失败 - 已锁定: user_id={user_id}, IP={client_ip}, 失败次数={fail_count}")
-            else:
-                logger.warning(f"WebUI 登录失败 - 密码错误: user_id={user_id}, IP={client_ip}, UA={user_agent[:50]}")
-            raise HTTPException(status_code=401, detail="Invalid password")
-        # 成功后清除失败计数
-        _failure_counts.pop(key, None)
-
-    # 登录成功
-    token = create_token(user_id)
-    logger.success(f"WebUI 登录成功: user_id={mask_qq(user_id)}, IP={client_ip}, UA={user_agent[:50]}")
-    return {"access_token": token, "token_type": "bearer"}
+    return await authenticate(
+        login_req.username,
+        login_req.password,
+        get_real_ip(request),
+        request.headers.get("User-Agent", "unknown"),
+    )

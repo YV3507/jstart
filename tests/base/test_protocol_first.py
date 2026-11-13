@@ -161,12 +161,12 @@ class TestMessageContextDataFromBase(unittest.IsolatedAsyncioTestCase):
     def test_from_base_creates_correct_fields(self):
         from pipeline.message_context_data import MessageContextData
         data = MessageContextData.from_base(self.base_event, self.mock_bot)
-        self.assertEqual(data.user_id, 555555)
+        self.assertEqual(data.user_id, "qq:u:555555")
         self.assertEqual(data.is_group, True)
-        self.assertEqual(data.group_id, 99999)
-        self.assertEqual(data.message_id, 2001)
+        self.assertEqual(data.group_id, "qq:g:99999")
+        self.assertEqual(data.message_id, "2001")
         self.assertEqual(data.user_name, "测试用户")
-        self.assertEqual(data.conversation_id, "group_99999")
+        self.assertEqual(data.conversation_id, "group_qq:g:99999")
         self.assertEqual(data.raw_text, "小叽 hello")
         self.assertEqual(data.base_event, self.base_event)
         self.assertEqual(data.bot_adapter, self.mock_bot)
@@ -186,7 +186,7 @@ class TestMessageContextDataFromBase(unittest.IsolatedAsyncioTestCase):
         data = MessageContextData.from_base(private_event, self.mock_bot)
         self.assertEqual(data.is_group, False)
         self.assertIsNone(data.group_id)
-        self.assertEqual(data.conversation_id, "private_777777")
+        self.assertEqual(data.conversation_id, "private_qq:u:777777")
 
     def test_from_base_handles_string_user_id(self):
         from base.events import MessageEvent
@@ -200,8 +200,8 @@ class TestMessageContextDataFromBase(unittest.IsolatedAsyncioTestCase):
             message=IncomingMessage(),
         )
         data = MessageContextData.from_base(ev, self.mock_bot)
-        self.assertEqual(data.user_id, 0)
-        self.assertEqual(data.user_name, "user_abc")
+        self.assertEqual(data.user_id, "qq:u:user_abc")
+        self.assertEqual(data.user_name, "qq:u:user_abc")
 
 
 class TestOneBotAdapterMessageConversion(unittest.IsolatedAsyncioTestCase):
@@ -289,8 +289,8 @@ class TestOneBotAdapterEventConversion(unittest.IsolatedAsyncioTestCase):
 
         result = message_event_from_onebot(mock_event, "123456")
 
-        self.assertEqual(result.user_id, "555555")
-        self.assertEqual(result.self_id, "123456")
+        self.assertEqual(result.user_id, "qq:u:555555")
+        self.assertEqual(result.self_id, "qq:u:123456")
         self.assertEqual(result.raw_text, "test")
         self.assertEqual(result.user_name, "用户A")
 
@@ -339,9 +339,9 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         from pipeline.message_context import MessageContext
         ctx = MessageContext.from_base(self.base_event, self.mock_bot, cfg=self.cfg)
         self.assertIsNotNone(ctx)
-        self.assertEqual(ctx.user_id, 555555)
+        self.assertEqual(ctx.user_id, "qq:u:555555")
         self.assertEqual(ctx.is_group, True)
-        self.assertEqual(ctx.group_id, 99999)
+        self.assertEqual(ctx.group_id, "qq:g:99999")
         self.assertEqual(ctx.base_bot, self.mock_bot)
         self.assertEqual(ctx.base_event, self.base_event)
 

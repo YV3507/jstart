@@ -5,7 +5,7 @@
  *   留空使用默认地址（VITE_API_BASE / 相对路径）。地址保存于 localStorage，
  *   APK 分发场景下每个用户可指向自己的 Jstart 实例。
  * - 支持扫码快速填入服务器地址（桌面端登录页二维码）。
- * - QQ 号 + 可选密码，提交后存入 localStorage。
+ * - WebUI 账号 + 密码，提交后存入 localStorage。
  * - 首次配置服务器地址登录成功后，引导进入连接测试面板做连通性校验。
  */
 
@@ -25,7 +25,7 @@ const Login: React.FC = () => {
   // 首启引导只在"本次实际配置/变更了服务器地址"时弹出一次，避免每次登录打扰
   const guideShownRef = useRef(false);
 
-  const onFinish = async (values: { server_url?: string; user_id: string; password?: string }) => {
+  const onFinish = async (values: { server_url?: string; username: string; password?: string }) => {
     const entered = (values.server_url || '').trim();
     // 格式校验：http:// 或 https:// 且含合法主机名（识别 http;// 之类手误，避免请求静默回退到相对路径）
     if (entered) {
@@ -43,15 +43,15 @@ const Login: React.FC = () => {
     }
     const previous = localStorage.getItem(SERVER_URL_KEY) || '';
     const serverJustChanged = !!entered && previous !== entered;
-    const userId = Number(values.user_id);
-    if (isNaN(userId) || !values.user_id) {
-      Toast.show('请输入有效的管理员QQ号');
+    const username = values.username.trim();
+    if (!username) {
+      Toast.show('请输入 WebUI 账号');
       return;
     }
-    // QQ 号校验通过后再保存服务器地址（saveServerUrl 会清除旧 token，校验失败不应破坏当前登录态）
+    // 账号校验通过后再保存服务器地址（saveServerUrl 会清除旧 token，校验失败不应破坏当前登录态）
     saveServerUrl(values.server_url || '');
     try {
-      const res = await login(userId, values.password);
+      const res = await login(username, values.password);
       localStorage.setItem('token', res.access_token);
       Toast.show({ icon: 'success', content: '登录成功' });
       if (serverJustChanged && !guideShownRef.current) {
@@ -202,16 +202,15 @@ const Login: React.FC = () => {
             />
           </Form.Item>
           <Form.Item
-            name="user_id"
-            rules={[{ required: true, message: '请输入管理员QQ号' }]}
+            name="username"
+            rules={[{ required: true, message: '请输入 WebUI 账号' }]}
             style={{ marginBottom: 12 }}
           >
             <Input
-              name="user_id"
+              name="username"
               autoComplete="username"
               type="text"
-              inputMode="numeric"
-              placeholder="管理员QQ号"
+              placeholder="WebUI 账号"
               clearable
               style={{
                 // 深色半透明凹陷背景：与玻璃卡片区分（移动端 WebView 的 backdrop-filter 支持不稳定，浅白透明会与卡片融为一体）
@@ -225,13 +224,17 @@ const Login: React.FC = () => {
               } as React.CSSProperties}
             />
           </Form.Item>
-          <Form.Item name="password" style={{ marginBottom: 20 }}>
+          <Form.Item
+            name="password"
+            rules={[{ required: true, message: '请输入登录密码' }]}
+            style={{ marginBottom: 20 }}
+          >
             <div style={{ position: 'relative' }}>
               <Input
                 name="password"
                 autoComplete="current-password"
                 type={showPassword ? 'text' : 'password'}
-                placeholder="密码（可选）"
+                placeholder="登录密码"
                 style={{
                   // 深色半透明凹陷背景：与玻璃卡片区分（移动端 WebView 的 backdrop-filter 支持不稳定，浅白透明会与卡片融为一体）
                   background: 'rgba(0, 0, 0, 0.28)',

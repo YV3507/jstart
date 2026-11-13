@@ -161,7 +161,7 @@ const WeChatManage: React.FC = () => {
     { label: '桥接状态', value: status.enabled ? '已启用' : '未启用', ok: status.enabled },
     { label: '登录状态', value: status.logged_in ? '已登录' : '未登录', ok: status.logged_in },
     { label: 'SDK 运行', value: status.bot_online ? '运行中' : '已停止', ok: status.bot_online },
-    { label: '伪 QQ 号', value: String(status.bot_fake_qq), ok: true },
+    { label: '机器人 ID', value: String(status.self_id), ok: true },
   ];
 
   const metricItems = [
@@ -302,7 +302,7 @@ const WeChatManage: React.FC = () => {
                     可填入 ALLOWED_FRIEND_IDS、ADMIN_IDS
                   </span>
                 }
-                extra={<Tag color="primary" fill="outline">{u.fake_qq}</Tag>}
+                extra={<Tag color="primary" fill="outline">{u.user_id ?? String(u.fake_qq)}</Tag>}
               >
                 <div className="break-all" style={{ fontSize: 14 }}>{u.wx_user_id}</div>
               </List.Item>
