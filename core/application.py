@@ -107,10 +107,12 @@ class Application:
         # 之后可通过 cfg.protocol_adapter 选择（默认 onebot_v11）。
         from adapters import create_adapter, register_adapter, set_adapter
         from adapters.onebot_v11 import OneBotProtocolAdapter
+        from adapters.qqbot.adapter import QQBotProtocolAdapter
         from adapters.wechat.adapter import WeChatProtocolAdapter
 
         register_adapter("onebot_v11", lambda _cfg: OneBotProtocolAdapter())
         register_adapter("wechat", lambda _cfg: WeChatProtocolAdapter())
+        register_adapter("qqbot", lambda _cfg: QQBotProtocolAdapter())
         adapter_name = str(
             getattr(cfg, "protocol_adapter", "") or "onebot_v11"
         )

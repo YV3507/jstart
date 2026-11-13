@@ -181,6 +181,7 @@ class BotProtocol(Protocol):
 CAP_SEND_TEXT = "send_text"
 CAP_SEND_AT = "send_at"
 CAP_SEND_REPLY = "send_reply"
+CAP_SEND_MEDIA = "send_media"
 CAP_SEND_FORWARD = "send_forward"
 CAP_SEND_POKE = "send_poke"
 CAP_GET_MESSAGE = "get_message"

@@ -38,7 +38,8 @@ def _to_tuple(value: object) -> tuple:
 # 公开导出：config.field_registry 复用同一列表收集"配置字段全集"。
 FIELD_MODULES: tuple[str, ...] = (
     "access", "agent", "core", "interaction", "llm", "memory",
-    "message", "ratelimit", "security", "vision", "webui", "wechat",
+    "message", "qqbot", "ratelimit", "security", "vision", "webui",
+    "wechat",
 )
 
 

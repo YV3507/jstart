@@ -3,7 +3,7 @@ Jstart 全局默认配置文件
 所有运行参数均在此定义，可通过同级 `.env` 文件或 WebUI 进行覆盖。
 
 模块结构（配置分组按业务域组织，与 WebUI CONFIG_SECTIONS 对齐）：
-  config/fields/*.py（12 个业务域模块）
+  config/fields/*.py（13 个业务域模块）
       配置默认值常量 + 底部 FIELD_META 元数据（见 config/field_meta.py）。
       字段的分组与清单以各模块 FIELD_META 的 section 项为唯一来源，
       并经 config/config_sections.py 的 CONFIG_SECTIONS 呈现于 WebUI，
@@ -36,6 +36,7 @@ from config.fields.interaction import *
 from config.fields.llm import *
 from config.fields.memory import *
 from config.fields.message import *
+from config.fields.qqbot import *
 from config.fields.ratelimit import *
 from config.fields.security import *
 from config.fields.vision import *

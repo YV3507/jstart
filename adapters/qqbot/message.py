@@ -1,0 +1,121 @@
+# adapters/qqbot/message.py
+"""
+官方 QQ Bot 出站消息构造。
+
+开放平台限制：
+  - ``msg_type``：0 文本、2 Markdown、7 富媒体（本阶段只用 0/7）；
+  - 被动回复用事件 id 作 ``msg_id``（5 分钟内有效，同一 msg_id 最多 5 次）；
+  - 引用用 ``message_reference.message_id``，取 ``msg_idx``
+    （用户消息）或发送响应里的 ``ext_info.ref_idx``（机器人自己的消息）；
+  - 发送接口没有 mentions 字段，出站 @ 不支持。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from base.message import OutgoingMessage, OutgoingSegment
+
+
+def outgoing_message_to_text(message: OutgoingMessage | str) -> str:
+    """把协议无关出站消息降级为纯文本（官方纯文本通道用）。"""
+    if isinstance(message, str):
+        return message.strip()
+    parts: list[str] = []
+    segments = getattr(message, "segments", None) or []
+    for seg in segments:
+        if not isinstance(seg, OutgoingSegment):
+            continue
+        if seg.type == "text":
+            parts.append(str(seg.data.get("text") or ""))
+        elif seg.type == "image":
+            parts.append("[图片]")
+        elif seg.type in ("face", "mface"):
+            parts.append("[表情]")
+        elif seg.type == "record":
+            parts.append("[语音]")
+        elif seg.type == "video":
+            parts.append("[视频]")
+        elif seg.type == "file":
+            parts.append("[文件]")
+        elif seg.type == "at":
+            # 官方发送接口无 mentions 字段，出站 @ 直接丢弃
+            continue
+        else:
+            parts.append(f"[{seg.type}]")
+    return "".join(parts).strip()
+
+
+def first_media_url(message: OutgoingMessage | str) -> str:
+    """取消息中第一个可上传的富媒体 URL（http/https）；没有则返回空串。"""
+    if isinstance(message, str):
+        return ""
+    for seg in getattr(message, "segments", None) or []:
+        if not isinstance(seg, OutgoingSegment) or seg.type not in (
+            "image", "record", "video", "file",
+        ):
+            continue
+        url = str(seg.data.get("url") or seg.data.get("file") or "")
+        if url.startswith(("http://", "https://")):
+            return url
+    return ""
+
+
+def build_reference(msg_idx: str) -> dict[str, str]:
+    """构造引用消息的 ``message_reference``（message_id 为 msg_idx）。"""
+    return {"message_id": msg_idx}
+
+
+def build_text_payload(
+    content: str,
+    *,
+    msg_id: str | None = None,
+    msg_seq: int = 1,
+    event_id: str | None = None,
+    reference: dict[str, str] | None = None,
+    is_wakeup: bool = False,
+) -> dict[str, Any]:
+    """构造文本消息载荷。
+
+    ``msg_id``（被动回复）与 ``event_id``（互动召回等事件）二选一；
+    两者都没有时是主动消息，需平台允许。
+    """
+    text = (content or "").strip()
+    if not text:
+        raise ValueError("QQBot 文本消息内容为空")
+    payload: dict[str, Any] = {"content": text, "msg_type": 0}
+    if msg_id:
+        payload["msg_id"] = str(msg_id)
+        payload["msg_seq"] = int(msg_seq)
+    elif event_id:
+        payload["event_id"] = str(event_id)
+    if reference:
+        payload["message_reference"] = reference
+    if is_wakeup:
+        payload["is_wakeup"] = True
+    return payload
+
+
+def build_media_payload(
+    file_info: str,
+    *,
+    msg_id: str | None = None,
+    msg_seq: int = 1,
+) -> dict[str, Any]:
+    """构造富媒体消息载荷（file_info 来自 /files 上传响应）。"""
+    if not file_info:
+        raise ValueError("QQBot 富媒体消息缺少 file_info")
+    payload: dict[str, Any] = {"media": {"file_info": file_info}, "msg_type": 7}
+    if msg_id:
+        payload["msg_id"] = str(msg_id)
+        payload["msg_seq"] = int(msg_seq)
+    return payload
+
+
+__all__ = [
+    "build_media_payload",
+    "build_reference",
+    "build_text_payload",
+    "first_media_url",
+    "outgoing_message_to_text",
+]

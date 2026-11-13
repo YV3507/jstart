@@ -38,6 +38,7 @@ from core.config_view import (
     AuditServiceConfig,
     MemoryServiceConfig,
     OCRServiceConfig,
+    QQBotConfig,
     WeChatConfig,
 )
 from core.services.agent import agent_service as default_agent_service
@@ -149,6 +150,21 @@ def _wechat_factory():
         return None
 
 
+def _qqbot_factory():
+    """创建官方 QQ Bot 适配器实例，条件不满足时返回 None。"""
+    cfg = QQBotConfig.from_global()
+    if not cfg.qqbot_enable:
+        return None
+    try:
+        from adapters.qqbot import QQBotAdapter
+        return QQBotAdapter(cfg)
+    except ImportError:
+        logger.warning(
+            "官方 QQ Bot: 适配器依赖缺失，跳过注册。"
+        )
+        return None
+
+
 # ════════════════════════════════════════════════════════════
 # 服务定义表（单一真实来源）
 # ════════════════════════════════════════════════════════════
@@ -163,6 +179,7 @@ _SERVICE_TABLE: list[tuple[str, Callable[[], Any], str]] = [
     (Services.IMAGE_CAPTION, _image_caption_factory, "图像描述"),
     (Services.AGENT, _agent_factory, "Agent"),
     (Services.WECHAT, _wechat_factory, "微信"),
+    (Services.QQBOT, _qqbot_factory, "官方QQBot"),
 ]
 
 

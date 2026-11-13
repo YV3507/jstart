@@ -140,6 +140,16 @@ _SECTION_SKELETON = [
             {"key": "wechat_meme", "label": "表情包映射"},
         ]
     },
+    {
+        "key": "qqbot",
+        "label": "官方 QQ Bot",
+        "icon": "QqOutlined",
+        "cards": [
+            {"key": "qqbot_general", "label": "基础配置"},
+            {"key": "qqbot_access", "label": "开放平台凭据"},
+            {"key": "qqbot_message", "label": "消息与限流"},
+        ]
+    },
 ]
 
 

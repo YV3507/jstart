@@ -211,6 +211,21 @@ class WeChatConfig(ConfigViewBase):
     ]
 
 
+class QQBotConfig(ConfigViewBase):
+    """官方 QQ Bot 配置视图。
+
+    用于 adapters/qqbot/，控制开放平台 AppID/AppSecret、事件订阅、
+    分片参数、用户/群白名单与消息发送策略。
+    """
+    _FIELD_NAMES = [
+        "qqbot_enable", "qqbot_app_id", "qqbot_app_secret",
+        "qqbot_api_base", "qqbot_intents", "qqbot_shard_index",
+        "qqbot_shard_count", "qqbot_allow_users", "qqbot_allow_groups",
+        "qqbot_passive_reply_max", "qqbot_rate_limit_qpm",
+        "qqbot_active_messages", "qqbot_media_enable",
+    ]
+
+
 class ToolConfig(ConfigViewBase):
     """Agent 工具配置视图。
 

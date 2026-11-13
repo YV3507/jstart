@@ -145,6 +145,7 @@ class Services:
     IMAGE_CAPTION = "image_caption_service"
     AGENT = "agent_service"
     WECHAT = "wechat_bot"
+    QQBOT = "qqbot_bot"
     BOT = "bot_adapter"
 
     # ── 类型化访问器 ────────────────────────────────────────────
@@ -198,6 +199,11 @@ class Services:
     def wechat(cls) -> Any | None:
         """获取微信桥接服务（可选）。"""
         return registry.typed_get_or_none(cls.WECHAT, Any)  # type: ignore[return-value]
+
+    @classmethod
+    def qqbot(cls) -> Any | None:
+        """获取官方 QQ Bot 适配器（可选）。"""
+        return registry.typed_get_or_none(cls.QQBOT, Any)  # type: ignore[return-value]
 
     @classmethod
     def bot(cls) -> Optional["BotProtocol"]:
