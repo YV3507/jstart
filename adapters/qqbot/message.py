@@ -14,7 +14,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from base.message import OutgoingMessage, OutgoingSegment
+from base.message import OutgoingMessage, OutgoingSegment, expand_cq_segments
+
+CQ_NATIVE_PARSERS: dict[str, Any] = {
+    # 官方 QQ Bot 发送接口没有 @ / 表情段 / 消息段形式的引用 / 戳一戳，
+    # 四类 CQ 码均映射为 None → 发送前丢弃（引用由 message_reference 承担，
+    # 出站 @ 在官方协议中无 mentions 字段）。返回 None 不影响其他适配器。
+    "at": lambda _data: None,
+    "face": lambda _data: None,
+    "reply": lambda _data: None,
+    "poke": lambda _data: None,
+}
+"""QQBot 的「CQ 码 → 平台原生」解析字典（无对应能力的类型返回 None）。"""
 
 
 def outgoing_message_to_text(
@@ -29,7 +40,9 @@ def outgoing_message_to_text(
     if isinstance(message, str):
         return message.strip()
     parts: list[str] = []
-    segments = getattr(message, "segments", None) or []
+    segments = expand_cq_segments(
+        list(getattr(message, "segments", None) or []), CQ_NATIVE_PARSERS
+    )
     for seg in segments:
         if not isinstance(seg, OutgoingSegment):
             continue

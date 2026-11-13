@@ -10,6 +10,8 @@
   - 只读：不修改表情包数据库
   - 数据来源：Services.meme()（MemeService.list_memes）
   - 输出为紧凑表格，禁用 RTK（避免裁剪破坏行结构）
+  - 返回的 ID 可交给 get_meme_image_by_id 查看图片真实内容；
+    也可用 get_meme_image_by_keyword 直接按标签查看
 """
 
 from pathlib import Path
@@ -33,7 +35,8 @@ class ListMemesTool(BaseTool):
     description = (
         "查询当前表情包图片表（分页，可按标签过滤），返回表情包 ID、标签、使用次数和文件名。"
         "当需要浏览可用表情包、为回复挑选合适的表情包，或确认某个表情包 ID 时使用。"
-        "返回的 ID 可传给 get_meme_image 查看该表情的视觉特征。"
+        "返回的 ID 可传给 get_meme_image_by_id 查看图片真实内容；"
+        "也可以直接用 get_meme_image_by_keyword 按标签查看某个表情。"
     )
     parameters = {
         "type": "object",

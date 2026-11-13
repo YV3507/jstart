@@ -59,7 +59,7 @@ from .heartbeat import (
     snapshot_stats,
     update_last_active,
 )
-from .message import onebot_message_to_text
+from .message import CQ_NATIVE_PARSERS, onebot_message_to_text
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -94,6 +94,9 @@ class WeChatBotAdapter:
         await adapter.send_message(target, message, ...)
         info = await adapter.get_self_info()
     """
+
+    cq_native_parsers = CQ_NATIVE_PARSERS
+    """CQ 码解析字典：微信无消息段能力，四类 CQ 码统一降级为文本占位。"""
 
     def __init__(self, cfg):
         """

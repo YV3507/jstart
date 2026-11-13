@@ -16,6 +16,7 @@
   - 消息发送策略：pipeline/message_sender.py
 """
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
@@ -82,6 +83,16 @@ class IncomingMessage:
                 if val:
                     result.append(str(val))
         return result
+
+    @classmethod
+    def from_cq_text(cls, text: str) -> "IncomingMessage":
+        """从含 CQ 码的文本构造入站消息。
+
+        文本中形如 ``[CQ:at,qq=123]`` / ``[CQ:face,id=14]`` /
+        ``[CQ:reply,id=456]`` / ``[CQ:poke,qq=123]`` 的片段会解析为
+        对应的消息段，其余文本保留为 text 段。
+        """
+        return cls(segments=parse_cq_codes(text))
 
 
 @dataclass
@@ -185,3 +196,146 @@ class OutgoingMessage:
 
 ReplyFunc = Callable[[OutgoingMessage], Awaitable[None]]
 """异步回复函数类型。接收一个 OutgoingMessage，发送后不返回结果。"""
+
+
+# ── CQ 码（协议无关解析层）─────────────────────────────────────
+#
+# 业务层（命令、工具、LLM 输出）可能产生 CQ 码形式的文本：
+#   [CQ:at,qq=123]、[CQ:face,id=14]、[CQ:reply,id=456]、[CQ:poke,qq=123]
+# 各适配器发送前用本模块解析，再通过自己的「CQ 码 → 平台原生」字典
+# 转换成平台能理解的消息段；平台没有对应能力时解析函数返回 None，
+# 该片段被丢弃，不影响其他适配器的原有行为。
+
+CQ_CODE_RE = re.compile(
+    r"\[CQ:(?P<type>[A-Za-z0-9_.\-]+)(?P<params>(?:,[^\]]*)?)\]"
+)
+
+CQ_SUPPORTED_TYPES = frozenset({"at", "face", "reply", "poke"})
+"""协议无关层内置支持的 CQ 码类型；未列出的 CQ 码按普通文本保留。"""
+
+_CQ_UNESCAPE = (
+    ("&#91;", "["),
+    ("&#93;", "]"),
+    ("&#44;", ","),
+    # &amp; 必须最后还原，否则会把 &amp;#91; 之类的组合误还原成 [
+    ("&amp;", "&"),
+)
+_CQ_ESCAPE = (("&", "&amp;"), ("[", "&#91;"), ("]", "&#93;"), (",", "&#44;"))
+
+
+def _unescape_cq_value(value: str) -> str:
+    for escaped, raw in _CQ_UNESCAPE:
+        value = value.replace(escaped, raw)
+    return value
+
+
+def escape_cq_value(value: str) -> str:
+    """转义放进 CQ 码参数里的值（& [ ] , 四个字符）。"""
+    for raw, escaped in _CQ_ESCAPE:
+        value = value.replace(raw, escaped)
+    return value
+
+
+def parse_cq_params(params: str) -> dict[str, str]:
+    """把 CQ 码参数串（``,key=value,key2=value2``）解析为字典（值反转义）。"""
+    data: dict[str, str] = {}
+    for part in (params or "").lstrip(",").split(","):
+        if not part:
+            continue
+        key, sep, val = part.partition("=")
+        if not sep:
+            continue
+        data[key.strip()] = _unescape_cq_value(val)
+    return data
+
+
+def parse_cq_codes(text: str) -> list[IncomingSegment]:
+    """把含 CQ 码的文本解析为消息段列表。
+
+    - 支持 ``at/face/reply/poke``（见 :data:`CQ_SUPPORTED_TYPES`）；
+    - 其他 CQ 码（如 image/record）无法在协议无关层统一表达，
+      原样保留为文本，避免内容丢失；
+    - 普通文本按位置保留为 text 段。
+    """
+    if not text:
+        return []
+    segments: list[IncomingSegment] = []
+    last = 0
+    for match in CQ_CODE_RE.finditer(text):
+        cq_type = match.group("type").lower()
+        if cq_type not in CQ_SUPPORTED_TYPES:
+            continue
+        if match.start() > last:
+            segments.append(IncomingSegment("text", {"text": text[last:match.start()]}))
+        segments.append(IncomingSegment(cq_type, parse_cq_params(match.group("params"))))
+        last = match.end()
+    if last < len(text):
+        segments.append(IncomingSegment("text", {"text": text[last:]}))
+    return segments
+
+
+def format_cq_code(cq_type: str, data: dict) -> str:
+    """把段数据格式化为 CQ 码文本（主要用于测试与调试）。"""
+    params = "".join(
+        f",{key}={escape_cq_value(str(value))}"
+        for key, value in data.items()
+        if value is not None and value != ""
+    )
+    return f"[CQ:{cq_type}{params}]"
+
+
+def segment_to_cq_text(seg: IncomingSegment) -> str:
+    """把入站段转成 CQ 码文本；不支持的段返回空串。"""
+    if seg.type == "text":
+        return str(seg.data.get("text") or "")
+    if seg.type in CQ_SUPPORTED_TYPES:
+        return format_cq_code(seg.type, seg.data)
+    return ""
+
+
+def get_cq_native_parsers(adapter: object) -> dict[str, Callable[[dict], object]]:
+    """取适配器声明的「CQ 码 → 平台原生」解析字典。
+
+    适配器可用类属性 ``cq_native_parsers`` 声明，例如 OneBot 把
+    ``at`` 映射为 :class:`OutgoingSegment`；没有该属性的适配器返回
+    空字典（所有 CQ 码按普通文本保留）。
+    """
+    parsers = getattr(adapter, "cq_native_parsers", None)
+    return parsers if isinstance(parsers, dict) else {}
+
+
+def expand_cq_segments(
+    segments: list[OutgoingSegment],
+    parsers: dict[str, Callable[[dict], object]],
+) -> list[OutgoingSegment]:
+    """按适配器解析字典展开出站消息文本中的 CQ 码。
+
+    - 文本段里的 CQ 码逐个交给 ``parsers[type]``；
+    - 解析函数返回 :class:`OutgoingSegment` 则替换为对应段，
+      返回 ``str`` 则替换为文本段；
+    - 返回 ``None`` / ``False``（平台无对应能力）时丢弃该片段；
+    - 字典里没有的类型原样保留为文本。
+    """
+    expanded: list[OutgoingSegment] = []
+    for seg in segments:
+        if seg.type != "text":
+            expanded.append(seg)
+            continue
+        text = str(seg.data.get("text") or "")
+        last = 0
+        for match in CQ_CODE_RE.finditer(text):
+            cq_type = match.group("type").lower()
+            parser = parsers.get(cq_type)
+            if parser is None:
+                continue
+            if match.start() > last:
+                expanded.append(OutgoingSegment.text(text[last:match.start()]))
+            result = parser(parse_cq_params(match.group("params")))
+            if isinstance(result, OutgoingSegment):
+                expanded.append(result)
+            elif isinstance(result, str):
+                expanded.append(OutgoingSegment.text(result))
+            last = match.end()
+        if last < len(text):
+            expanded.append(OutgoingSegment.text(text[last:]))
+    return expanded

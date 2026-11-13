@@ -184,7 +184,7 @@ class TestAgentRunLoop(unittest.IsolatedAsyncioTestCase):
 
         self.execute_tool_mock.side_effect = _tool_with_image
         self.llm_service.call_with_tools.side_effect = [
-            _make_msg(tool_calls=[_make_tool_call("get_meme_image", '{"meme_id":1}', "c1")]),
+            _make_msg(tool_calls=[_make_tool_call("get_meme_image_by_id", '{"meme_id":1}', "c1")]),
             _make_msg(content="答案"),
         ]
         result = await self._run()

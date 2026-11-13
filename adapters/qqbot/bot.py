@@ -40,6 +40,7 @@ from .event import (
 )
 from .gateway import GatewayClient
 from .message import (
+    CQ_NATIVE_PARSERS,
     build_media_payload,
     build_reference,
     build_text_payload,
@@ -83,6 +84,9 @@ class QQBotAdapter:
     """
 
     platform = PLATFORM_QQBOT
+
+    cq_native_parsers = CQ_NATIVE_PARSERS
+    """CQ 码解析字典：官方无对应能力的类型返回 None（发送前丢弃）。"""
 
     def __init__(
         self,

@@ -23,7 +23,18 @@
 import re
 from collections.abc import Callable
 
+from base.message import expand_cq_segments
 from utils.infra.logger import logger
+
+CQ_NATIVE_PARSERS = {
+    # 微信通道只有文本：@ / 表情 / 引用 / 戳一戳 均降级为可读文本占位，
+    # 与现有 onebot_message_to_text 的降级口径保持一致。
+    "at": lambda data: f"[@{data.get('qq') or ''}]",
+    "face": lambda _data: "[表情]",
+    "reply": lambda _data: "[引用]",
+    "poke": lambda _data: "[戳一戳]",
+}
+"""微信的「CQ 码 → 平台原生」解析字典（全部降级为文本）。"""
 
 _HASH_PATTERN = re.compile(r"([0-9a-fA-F]{64})")
 
@@ -259,7 +270,10 @@ def onebot_message_to_text(message, use_meme_label: bool = True) -> str:
     from base.message import OutgoingMessage, OutgoingSegment
 
     if isinstance(message, OutgoingMessage):
-        return onebot_message_to_text(message.segments, use_meme_label=use_meme_label)
+        return onebot_message_to_text(
+            expand_cq_segments(message.segments, CQ_NATIVE_PARSERS),
+            use_meme_label=use_meme_label,
+        )
     if isinstance(message, OutgoingSegment):
         return onebot_message_to_text([message], use_meme_label=use_meme_label)
 

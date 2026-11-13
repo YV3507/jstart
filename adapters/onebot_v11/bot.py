@@ -35,7 +35,12 @@ from base.identity import make_user_id, raw_id
 from base.message import IncomingMessage, MessageId, OutgoingMessage, OutgoingSegment
 from utils.infra.logger import logger
 
-from .message import forward_nodes_to_onebot, incoming_from_onebot, outgoing_to_onebot
+from .message import (
+    CQ_NATIVE_PARSERS,
+    forward_nodes_to_onebot,
+    incoming_from_onebot,
+    outgoing_to_onebot,
+)
 
 
 def _segment_to_outgoing(seg: Any) -> OutgoingSegment:
@@ -68,6 +73,10 @@ class OneBotBotAdapter:
         info = await bot_adapter.get_self_info()
         await bot_adapter.send_message("123456", OutgoingMessage.text("你好"))
     """
+
+    cq_native_parsers = CQ_NATIVE_PARSERS
+    """CQ 码 → OneBot 原生段解析字典（发送前展开文本中的 CQ 码）。"""
+
     def __init__(self, bot: OneBotBot):
         self._bot = bot
 

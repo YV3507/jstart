@@ -157,7 +157,10 @@ ENABLE_LIST_MEMES = True
 """是否启用表情包列表工具。启用后 Agent 可分页浏览表情包图片表（可按标签过滤）。"""
 
 ENABLE_GET_MEME_IMAGE = True
-"""是否启用表情包图片查看工具。启用后 Agent 可按表情包 ID 获取图片的视觉特征描述。"""
+"""是否启用按 ID 查看表情包图片工具。启用后 Agent 可按表情包 ID 查看图片真实内容。"""
+
+ENABLE_GET_MEME_IMAGE_BY_KEYWORD = True
+"""是否启用按关键词检索表情包工具。启用后 Agent 可按标签/关键词找到表情包并查看图片。"""
 
 WEB_SEARCH_API_TYPE = "aliyun_iqs"
 """联网搜索 API 类型。可选值: "aliyun_iqs" — 阿里云智能开放搜索；"duckduckgo" — DuckDuckGo；"brave" — Brave Search；"tavily" — Tavily Search。配置为空时回退 duckduckgo。"""
@@ -282,7 +285,8 @@ FIELD_META = {
     "enable_get_group_msg_history": {"label": "群聊历史消息工具", "section": "agent/tool_toggles"},
     "enable_get_friend_msg_history": {"label": "好友历史消息工具", "section": "agent/tool_toggles"},
     "enable_list_memes": {"label": "表情包列表工具", "section": "agent/tool_toggles"},
-    "enable_get_meme_image": {"label": "表情包图片查看工具", "section": "agent/tool_toggles"},
+    "enable_get_meme_image": {"label": "表情包图片查看工具（按 ID）", "section": "agent/tool_toggles"},
+    "enable_get_meme_image_by_keyword": {"label": "表情包图片查看工具（按关键词）", "section": "agent/tool_toggles"},
     "skill_enabled": {"label": "Skills 沙箱执行", "section": "agent/skills_sandbox"},
     "skill_worker_timeout": {"label": "Skill 执行超时(秒)", "section": "agent/skills_sandbox"},
     "skill_worker_memory_mb": {"label": "Worker 内存限制(MB)", "section": "agent/skills_sandbox"},

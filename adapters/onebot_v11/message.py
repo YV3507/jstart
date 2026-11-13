@@ -41,9 +41,21 @@ from base.message import (
     IncomingSegment,
     OutgoingMessage,
     OutgoingSegment,
+    expand_cq_segments,
 )
 
 from . import napcat_compat
+
+CQ_NATIVE_PARSERS = {
+    # CQ 码 → OneBot 原生消息段（OneBot 对四类能力均有原生段）
+    "at": lambda data: OutgoingSegment.at(data.get("qq") or "all"),
+    "face": lambda data: OutgoingSegment.face(str(data.get("id") or "0")),
+    "reply": lambda data: OutgoingSegment("reply", {"id": str(data.get("id") or "0")}),
+    "poke": lambda data: OutgoingSegment(
+        "poke", {"type": "poke", "id": str(data.get("qq") or "0")}
+    ),
+}
+"""OneBot 的「CQ 码 → 平台原生」解析字典（类属性暴露给适配器）。"""
 
 
 def segment_from_onebot(seg: OneBotMessageSegment) -> IncomingSegment:
@@ -277,7 +289,10 @@ def outgoing_to_onebot(message: OutgoingMessage) -> OneBotMessage:
     Returns:
         OneBot V11 消息实例
     """
-    segments = [segment_to_onebot(seg) for seg in message.segments]
+    segments = [
+        segment_to_onebot(seg)
+        for seg in expand_cq_segments(message.segments, CQ_NATIVE_PARSERS)
+    ]
     return OneBotMessage(segments)
 
 

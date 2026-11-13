@@ -47,7 +47,8 @@ from core.tools import (
     FetchUrlTool,
     GetFriendMsgHistoryTool,
     GetGroupMsgHistoryTool,
-    GetMemeImageTool,
+    GetMemeImageByIdTool,
+    GetMemeImageByKeywordTool,
     ListMemesTool,
     OniWikiTool,
     SearchMemoryTool,
@@ -144,7 +145,8 @@ _tool_registry.register(SystemTimeTool())
 _tool_registry.register(GetGroupMsgHistoryTool())
 _tool_registry.register(GetFriendMsgHistoryTool())
 _tool_registry.register(ListMemesTool())
-_tool_registry.register(GetMemeImageTool())
+_tool_registry.register(GetMemeImageByIdTool())
+_tool_registry.register(GetMemeImageByKeywordTool())
 _tool_registry.register(SkillExecutionTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
@@ -178,7 +180,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "get_group_msg_history":  cfg.enable_get_group_msg_history,
             "get_friend_msg_history": cfg.enable_get_friend_msg_history,
             "list_memes":             cfg.enable_list_memes,
-            "get_meme_image":         cfg.enable_get_meme_image,
+            "get_meme_image_by_id":   cfg.enable_get_meme_image,
+            "get_meme_image_by_keyword": cfg.enable_get_meme_image_by_keyword,
         }
         return [
             func for func in self.tool_registry.to_openai_functions()
