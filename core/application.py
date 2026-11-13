@@ -217,13 +217,17 @@ class Application:
     # ════════════════════════════════════════════════════════════
 
     def mount_qqbot(self) -> None:
-        """配置官方 QQ Bot WebSocket 网关启动（可选）。"""
+        """配置官方 QQ Bot 桥接（WebSocket 网关或 Webhook 回调）启动。"""
         try:
-            from handlers.qqbot_bridge import setup_qqbot_bridge
+            from handlers.qqbot_bridge import (
+                mount_qqbot_webhook,
+                setup_qqbot_bridge,
+            )
 
             startup_coros = setup_qqbot_bridge()
             for coro in startup_coros:
                 self.runtime.on_startup(coro)
+            mount_qqbot_webhook(self.runtime.asgi_app)
         except Exception as e:
             logger.error(f"官方 QQ Bot 桥接启动配置失败: {e}")
 

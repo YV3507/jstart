@@ -57,6 +57,18 @@ QQBOT_ACTIVE_MESSAGES = False
 QQBOT_MEDIA_ENABLE = True
 """是否启用富媒体发送（图片/文件，需要先把资源上传到开放平台换取 file_info）。"""
 
+QQBOT_RECEIVE_MODE = "websocket"
+"""事件接收方式：``websocket``（长连接，默认）或 ``webhook``（HTTP 回调）。"""
+
+QQBOT_WEBHOOK_PATH = "/qqbot/webhook"
+"""Webhook 回调路径；需在开放平台管理端配置为同路径的 HTTPS 地址。"""
+
+QQBOT_QUOTE_REPLY = True
+"""被动回复时是否附加 message_reference 引用用户消息（取事件的 msg_idx）。"""
+
+QQBOT_SEND_QUEUE_SIZE = 100
+"""同一会话等待发送的队列上限；超出时拒绝发送，避免消息堆积。"""
+
 
 # =============================================================================
 # 字段元数据（FIELD_META）
@@ -84,4 +96,13 @@ FIELD_META = {
                              "section": "qqbot/qqbot_message"},
     "qqbot_active_messages": {"label": "允许主动消息", "section": "qqbot/qqbot_message"},
     "qqbot_media_enable": {"label": "启用富媒体发送", "section": "qqbot/qqbot_message"},
+    "qqbot_receive_mode": {"visibility": "read_only", "restart_required": True,
+                           "label": "事件接收方式（websocket/webhook）",
+                           "section": "qqbot/qqbot_general"},
+    "qqbot_webhook_path": {"label": "Webhook 回调路径",
+                           "section": "qqbot/qqbot_access"},
+    "qqbot_quote_reply": {"label": "被动回复附带引用",
+                          "section": "qqbot/qqbot_message"},
+    "qqbot_send_queue_size": {"label": "会话发送队列上限",
+                              "section": "qqbot/qqbot_message"},
 }

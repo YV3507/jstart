@@ -83,6 +83,19 @@ def _author_openid(author: Mapping[str, Any]) -> str:
     )
 
 
+def _attachment_meta(attachment: Mapping[str, Any], content_type: str) -> dict[str, Any]:
+    """提取附件通用元数据（文件名/大小/尺寸），供下游落盘或展示。"""
+    meta: dict[str, Any] = {"content_type": content_type}
+    filename = str(attachment.get("filename") or attachment.get("file_name") or "")
+    if filename:
+        meta["filename"] = filename
+    for key in ("size", "width", "height"):
+        value = attachment.get(key)
+        if value not in (None, ""):
+            meta[key] = value
+    return meta
+
+
 def _attachment_segments(attachments: Any) -> list[IncomingSegment]:
     """把附件列表转换为文本之外的入站段（图片/语音/视频/文件）。"""
     segments: list[IncomingSegment] = []
@@ -93,15 +106,26 @@ def _attachment_segments(attachments: Any) -> list[IncomingSegment]:
         url = str(attachment.get("url") or "")
         if not url:
             continue
+        meta = _attachment_meta(attachment, content_type)
         if content_type.startswith("image/"):
-            segments.append(IncomingSegment("image", {"file": url, "url": url}))
+            segments.append(
+                IncomingSegment("image", {"file": url, "url": url, **meta})
+            )
         elif content_type == "voice":
             voice_url = str(attachment.get("voice_wav_url") or url)
-            segments.append(IncomingSegment("record", {"file": voice_url, "url": url}))
+            segment_data = {"file": voice_url, "url": url, **meta}
+            asr_text = str(attachment.get("asr_refer_text") or "")
+            if asr_text:
+                segment_data["asr_text"] = asr_text
+            segments.append(IncomingSegment("record", segment_data))
         elif content_type.startswith("video/"):
-            segments.append(IncomingSegment("video", {"file": url, "url": url}))
+            segments.append(
+                IncomingSegment("video", {"file": url, "url": url, **meta})
+            )
         else:
-            segments.append(IncomingSegment("file", {"file": url, "url": url}))
+            segments.append(
+                IncomingSegment("file", {"file": url, "url": url, **meta})
+            )
     return segments
 
 

@@ -20,7 +20,7 @@ from typing import Any
 
 from base.message import OutgoingMessage
 from base.service_registry import Services
-from core.config_view import MessageContextConfig
+from core.config_view import MessageContextConfig, QQBotConfig
 from pipeline import MessageContext
 from pipeline.runner import run_message_pipeline
 from utils.infra.logger import logger
@@ -74,6 +74,13 @@ def setup_qqbot_bridge() -> list[Callable[[], Coroutine[Any, Any, None]]]:
             return startup_coros
 
         adapter.on_message_callback = _on_qqbot_base_event
+        receive_mode = str(
+            getattr(QQBotConfig.from_global(), "qqbot_receive_mode", "websocket")
+            or "websocket"
+        )
+        if receive_mode == "webhook":
+            logger.info("官方 QQ Bot 桥接配置完成（Webhook 模式，无需网关启动）")
+            return startup_coros
 
         async def _start_qqbot():
             logger.info("官方 QQ Bot 网关连接将在后台启动...")
@@ -93,4 +100,41 @@ def setup_qqbot_bridge() -> list[Callable[[], Coroutine[Any, Any, None]]]:
     return startup_coros
 
 
-__all__ = ["setup_qqbot_bridge"]
+def mount_qqbot_webhook(asgi_app: Any) -> bool:
+    """在 ASGI 应用上挂载 Webhook 回调路由（webhook 模式）。
+
+    Returns:
+        True=已挂载；False=未启用/非 webhook 模式/配置缺失。
+    """
+    try:
+        cfg = QQBotConfig.from_global()
+        if not cfg.qqbot_enable:
+            return False
+        if str(cfg.qqbot_receive_mode or "websocket") != "webhook":
+            return False
+        adapter = Services.qqbot()
+        secret = str(cfg.qqbot_app_secret or "")
+        if adapter is None or not secret:
+            logger.error("官方 QQ Bot Webhook 模式缺少适配器或 AppSecret，跳过挂载")
+            return False
+
+        from adapters.qqbot.webhook import QQBotWebhookHandler, build_webhook_app
+
+        handler = QQBotWebhookHandler(adapter, secret)
+        app, mount_prefix, route_path = build_webhook_app(
+            handler, str(cfg.qqbot_webhook_path or "/qqbot/webhook")
+        )
+        if not mount_prefix:
+            logger.error("官方 QQ Bot Webhook 路径需带一级前缀，当前：%s", route_path)
+            return False
+        asgi_app.mount(mount_prefix, app)
+        logger.info(
+            "官方 QQ Bot Webhook 已挂载：%s%s", mount_prefix, route_path
+        )
+        return True
+    except Exception as e:
+        logger.error(f"官方 QQ Bot Webhook 挂载失败: {e}", exc_info=True)
+        return False
+
+
+__all__ = ["mount_qqbot_webhook", "setup_qqbot_bridge"]

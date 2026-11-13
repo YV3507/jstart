@@ -48,17 +48,36 @@ def outgoing_message_to_text(message: OutgoingMessage | str) -> str:
 
 def first_media_url(message: OutgoingMessage | str) -> str:
     """取消息中第一个可上传的富媒体 URL（http/https）；没有则返回空串。"""
+    return first_media_segment(message)[0]
+
+
+_MEDIA_FILE_TYPES = {
+    "image": 1,
+    "video": 2,
+    "record": 3,
+    "file": 4,
+}
+
+
+def first_media_segment(
+    message: OutgoingMessage | str,
+) -> tuple[str, int]:
+    """返回 (可上传 URL, 平台 file_type)；没有富媒体时为 ("", 0)。
+
+    file_type：1 图片 / 2 视频 / 3 语音 / 4 文件。
+    """
     if isinstance(message, str):
-        return ""
+        return "", 0
     for seg in getattr(message, "segments", None) or []:
-        if not isinstance(seg, OutgoingSegment) or seg.type not in (
-            "image", "record", "video", "file",
-        ):
+        if not isinstance(seg, OutgoingSegment):
+            continue
+        file_type = _MEDIA_FILE_TYPES.get(seg.type, 0)
+        if not file_type:
             continue
         url = str(seg.data.get("url") or seg.data.get("file") or "")
         if url.startswith(("http://", "https://")):
-            return url
-    return ""
+            return url, file_type
+    return "", 0
 
 
 def build_reference(msg_idx: str) -> dict[str, str]:
@@ -101,6 +120,7 @@ def build_media_payload(
     *,
     msg_id: str | None = None,
     msg_seq: int = 1,
+    reference: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """构造富媒体消息载荷（file_info 来自 /files 上传响应）。"""
     if not file_info:
@@ -109,6 +129,8 @@ def build_media_payload(
     if msg_id:
         payload["msg_id"] = str(msg_id)
         payload["msg_seq"] = int(msg_seq)
+    if reference:
+        payload["message_reference"] = reference
     return payload
 
 
@@ -116,6 +138,7 @@ __all__ = [
     "build_media_payload",
     "build_reference",
     "build_text_payload",
+    "first_media_segment",
     "first_media_url",
     "outgoing_message_to_text",
 ]

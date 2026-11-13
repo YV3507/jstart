@@ -9,16 +9,19 @@ from unittest.mock import patch
 
 import handlers.qqbot_bridge as qqbot_bridge
 from adapters.qqbot.bot import QQBotAdapter
+from adapters.qqbot.event import convert_message_event
+from base.message import OutgoingMessage, OutgoingSegment
 
 USER_OPENID = "TEST_USER_OPENID_0000000000000000000001"
 GROUP_OPENID = "TEST_GROUP_OPENID_00000000000000000001"
 
 
 class FakeSendAPI:
-    """假 OpenAPI：记录发送载荷。"""
+    """假 OpenAPI：记录发送/上传载荷。"""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.uploads: list[tuple[str, str, int]] = []
 
     async def send_c2c_message(
         self, openid: str, payload: dict[str, Any]
@@ -31,6 +34,18 @@ class FakeSendAPI:
     ) -> dict[str, Any]:
         self.calls.append((group_openid, payload))
         return {"id": f"M{len(self.calls)}"}
+
+    async def upload_c2c_media(
+        self, openid: str, url: str, *, file_type: int = 1
+    ) -> dict[str, Any]:
+        self.uploads.append((openid, url, file_type))
+        return {"file_info": "FILE_INFO"}
+
+    async def upload_group_media(
+        self, group_openid: str, url: str, *, file_type: int = 1
+    ) -> dict[str, Any]:
+        self.uploads.append((group_openid, url, file_type))
+        return {"file_info": "FILE_INFO"}
 
 
 def _adapter(api: FakeSendAPI, **cfg: Any) -> QQBotAdapter:
@@ -53,6 +68,10 @@ def _c2c_payload(event_id: str = "EV1", content: str = "hi") -> dict[str, Any]:
             "content": content,
             "message_type": 0,
             "author": {"user_openid": USER_OPENID, "username": "tester"},
+            "message_scene": {
+                "source": "",
+                "ext": ["msg_idx=REFIDX_USER1", "auth_token=tok"],
+            },
         },
     }
 
@@ -155,6 +174,93 @@ class TestPassiveReply(unittest.IsolatedAsyncioTestCase):
         _, payload = self.api.calls[-1]
         assert payload["msg_id"] == "EV9"
         assert payload["msg_seq"] == 1
+        assert "message_reference" not in payload
+
+    async def test_first_segment_quotes_user_message(self) -> None:
+        await self.adapter.send_message(
+            f"qqbot:u:{USER_OPENID}", "带引用", is_group=False
+        )
+        _, payload = self.api.calls[-1]
+        assert payload["message_reference"] == {"message_id": "REFIDX_USER1"}
+
+    async def test_followup_segment_has_no_reference(self) -> None:
+        await self.adapter.send_message(f"qqbot:u:{USER_OPENID}", "一", is_group=False)
+        await self.adapter.send_message(f"qqbot:u:{USER_OPENID}", "二", is_group=False)
+        _, second = self.api.calls[-1]
+        assert second["msg_seq"] == 2
+        assert "message_reference" not in second
+
+    async def test_quote_disabled_by_config(self) -> None:
+        api = FakeSendAPI()
+        adapter = _adapter(api, qqbot_quote_reply=False)
+        await adapter._on_gateway_event(_c2c_payload())
+        await adapter.send_message(f"qqbot:u:{USER_OPENID}", "无引用", is_group=False)
+        _, payload = api.calls[-1]
+        assert "message_reference" not in payload
+
+
+class TestMediaSending(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.api = FakeSendAPI()
+        self.adapter = _adapter(self.api, qqbot_media_enable=True)
+        await self.adapter._on_gateway_event(_c2c_payload())
+
+    async def test_image_uploads_with_file_type(self) -> None:
+        message = OutgoingMessage(
+            segments=[
+                OutgoingSegment(type="image", data={"url": "https://x/a.png"})
+            ]
+        )
+        await self.adapter.send_message(
+            f"qqbot:u:{USER_OPENID}", message, is_group=False
+        )
+        assert self.api.uploads == [(USER_OPENID, "https://x/a.png", 1)]
+        _, payload = self.api.calls[-1]
+        assert payload["msg_type"] == 7
+        assert payload["media"] == {"file_info": "FILE_INFO"}
+
+    async def test_media_payload_carries_reference(self) -> None:
+        message = OutgoingMessage(
+            segments=[
+                OutgoingSegment(type="image", data={"url": "https://x/a.png"})
+            ]
+        )
+        await self.adapter.send_message(
+            f"qqbot:u:{USER_OPENID}", message, is_group=False
+        )
+        _, payload = self.api.calls[-1]
+        assert payload["message_reference"] == {"message_id": "REFIDX_USER1"}
+
+
+class TestEventMetadata(unittest.IsolatedAsyncioTestCase):
+    async def test_attachment_metadata_preserved(self) -> None:
+        payload = _c2c_payload()
+        payload["d"]["attachments"] = [
+            {
+                "content_type": "image/png",
+                "url": "https://x/a.png",
+                "filename": "a.png",
+                "size": 1234,
+                "width": 100,
+                "height": 50,
+            }
+        ]
+        event = convert_message_event(payload, "qqbot:bot")
+        images = [seg for seg in event.message.segments if seg.type == "image"]
+        assert len(images) == 1
+        assert images[0].data["filename"] == "a.png"
+        assert images[0].data["size"] == 1234
+        assert images[0].data["width"] == 100
+        assert images[0].data["content_type"] == "image/png"
+
+
+class TestWebhookMode(unittest.IsolatedAsyncioTestCase):
+    async def test_start_is_noop_in_webhook_mode(self) -> None:
+        api = FakeSendAPI()
+        adapter = _adapter(api, qqbot_receive_mode="webhook")
+        # 不配置 token manager 也能启动（Webhook 模式无需网关）
+        await adapter.start()  # 不应抛异常
+        assert adapter._gateway is None
 
 
 class _FakeAdapter:

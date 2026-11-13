@@ -223,6 +223,8 @@ class QQBotConfig(ConfigViewBase):
         "qqbot_shard_count", "qqbot_allow_users", "qqbot_allow_groups",
         "qqbot_passive_reply_max", "qqbot_rate_limit_qpm",
         "qqbot_active_messages", "qqbot_media_enable",
+        "qqbot_receive_mode", "qqbot_webhook_path",
+        "qqbot_quote_reply", "qqbot_send_queue_size",
     ]
 
 

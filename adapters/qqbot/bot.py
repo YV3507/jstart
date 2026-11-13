@@ -34,14 +34,17 @@ from .event import (
     GROUP_MESSAGE_EVENTS,
     QQBotEventError,
     convert_message_event,
+    message_scene_ext,
 )
 from .gateway import GatewayClient
 from .message import (
     build_media_payload,
+    build_reference,
     build_text_payload,
-    first_media_url,
+    first_media_segment,
     outgoing_message_to_text,
 )
+from .queue import SendQueue
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -82,9 +85,14 @@ class QQBotAdapter:
         # 事件去重（同一 msg_id 可能重复推送）与被动回复上下文（5 分钟窗口）
         self._dedup: TTLCache = TTLCache(maxsize=2000, ttl=600)
         self._recent_reply_ids: TTLCache = TTLCache(maxsize=1024, ttl=300)
+        self._recent_msg_idx: TTLCache = TTLCache(maxsize=1024, ttl=300)
         self._seq_counts: TTLCache = TTLCache(maxsize=1024, ttl=300)
         self._passive_limit = max(
             1, int(getattr(cfg, "qqbot_passive_reply_max", 5) or 5)
+        )
+        self._send_queue = SendQueue(
+            max_per_minute=int(getattr(cfg, "qqbot_rate_limit_qpm", 0) or 0),
+            queue_size=int(getattr(cfg, "qqbot_send_queue_size", 100) or 100),
         )
         if self._api is None:
             if self._client is None:
@@ -149,17 +157,42 @@ class QQBotAdapter:
                     "QQBot 被动回复次数已达上限，且未开启主动消息"
                 )
             msg_id, msg_seq = None, 1
-        payload = await self._build_payload(
-            openid, message, is_group, msg_id, msg_seq
-        )
-        if payload is None:
-            return None
+        reference = self._reply_reference(openid, is_group, msg_id, msg_seq)
+        queue_key = f"{'g' if is_group else 'u'}:{openid}"
+        async with self._send_queue.slot(
+            queue_key, rate_limited=msg_id is None
+        ):
+            payload = await self._build_payload(
+                openid, message, is_group, msg_id, msg_seq, reference
+            )
+            if payload is None:
+                return None
 
-        if is_group:
-            response = await self._api.send_group_message(openid, payload)
-        else:
-            response = await self._api.send_c2c_message(openid, payload)
+            if is_group:
+                response = await self._api.send_group_message(openid, payload)
+            else:
+                response = await self._api.send_c2c_message(openid, payload)
         return str(response.get("id") or "")
+
+    def _reply_reference(
+        self,
+        openid: str,
+        is_group: bool,
+        msg_id: str | None,
+        msg_seq: int,
+    ) -> dict[str, str] | None:
+        """被动回复第一段附带引用（message_reference 取用户消息的 msg_idx）。"""
+        if msg_id is None or msg_seq != 1:
+            return None
+        if not bool(getattr(self._cfg, "qqbot_quote_reply", True)):
+            return None
+        key = f"{'g' if is_group else 'u'}:{openid}"
+        # 仅当被动回复的就是「最近记录的这条事件」时才引用，避免显式
+        # reply_to 指向其它消息时错引当前会话的最新消息。
+        if str(self._recent_reply_ids.get(key) or "") != msg_id:
+            return None
+        msg_idx = str(self._recent_msg_idx.get(key) or "")
+        return build_reference(msg_idx) if msg_idx else None
 
     async def _build_payload(
         self,
@@ -168,19 +201,25 @@ class QQBotAdapter:
         is_group: bool,
         msg_id: str | None,
         msg_seq: int,
+        reference: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """构造发送载荷：优先富媒体，其次纯文本；无内容返回 None。"""
-        media_url = first_media_url(message)
+        media_url, file_type = first_media_segment(message)
         if media_url and bool(getattr(self._cfg, "qqbot_media_enable", True)):
             upload = (
-                self._api.upload_group_media(openid, media_url)
+                self._api.upload_group_media(openid, media_url, file_type=file_type)
                 if is_group
-                else self._api.upload_c2c_media(openid, media_url)
+                else self._api.upload_c2c_media(openid, media_url, file_type=file_type)
             )
             uploaded = await upload
             file_info = str(uploaded.get("file_info") or "")
             if file_info:
-                return build_media_payload(file_info, msg_id=msg_id, msg_seq=msg_seq)
+                return build_media_payload(
+                    file_info,
+                    msg_id=msg_id,
+                    msg_seq=msg_seq,
+                    reference=reference,
+                )
         text = outgoing_message_to_text(message)
         if not text:
             return None
@@ -190,7 +229,9 @@ class QQBotAdapter:
             raise QQBotAPIError(
                 "QQBot 主动消息未开启（配置 qqbot_active_messages=true 后可用）"
             )
-        return build_text_payload(text, msg_id=msg_id, msg_seq=msg_seq)
+        return build_text_payload(
+            text, msg_id=msg_id, msg_seq=msg_seq, reference=reference
+        )
 
     # ── 不支持的能力（官方无对应 OpenAPI） ──────────────────────────
 
@@ -219,7 +260,13 @@ class QQBotAdapter:
     # ── 网关生命周期 ────────────────────────────────────────────────
 
     async def start(self) -> None:
-        """启动 WebSocket 网关长连接（阻塞至 stop() 或任务取消）。"""
+        """启动 WebSocket 网关长连接（阻塞至 stop() 或任务取消）。
+
+        ``qqbot_receive_mode=webhook`` 时不需要长连接，直接返回。
+        """
+        if str(getattr(self._cfg, "qqbot_receive_mode", "websocket") or "") == "webhook":
+            logger.info("QQBot 使用 Webhook 接收事件，跳过 WebSocket 网关")
+            return
         if self._gateway is not None:
             raise RuntimeError("QQBot 网关已在运行")
         if self._token_manager is None:
@@ -240,7 +287,11 @@ class QQBotAdapter:
             self._gateway = None
 
     async def _on_gateway_event(self, payload: dict[str, Any]) -> None:
-        """网关 dispatch 入口：去重 → 事件转换 → 交给桥接回调。"""
+        """网关 dispatch 入口（转发到 ``dispatch_payload``）。"""
+        await self.dispatch_payload(payload)
+
+    async def dispatch_payload(self, payload: dict[str, Any]) -> None:
+        """处理一条 dispatch 载荷（WebSocket 与 Webhook 共用）。"""
         event_type = str(payload.get("t") or "")
         data = payload.get("d")
         if not isinstance(data, dict):
@@ -273,7 +324,8 @@ class QQBotAdapter:
     def _remember_reply_target(
         self, event_type: str, data: dict[str, Any], event_id: str
     ) -> None:
-        """记录最近事件 id，供同一会话后续分片复用被动回复。"""
+        """记录最近事件 id 与 msg_idx，供同会话后续发送复用被动回复/引用。"""
+        scene_ext = message_scene_ext(data)
         if event_type == EVENT_C2C_MESSAGE_CREATE:
             openid = str((data.get("author") or {}).get("user_openid") or "")
             key = f"u:{openid}"
@@ -282,6 +334,9 @@ class QQBotAdapter:
             key = f"g:{openid}"
         if openid:
             self._recent_reply_ids[key] = event_id
+            msg_idx = scene_ext.get("msg_idx") or ""
+            if msg_idx:
+                self._recent_msg_idx[key] = msg_idx
 
     def _recent_reply_id(self, openid: str, is_group: bool) -> str | None:
         key = f"{'g' if is_group else 'u'}:{openid}"
