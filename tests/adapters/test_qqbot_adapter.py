@@ -138,6 +138,75 @@ class TestEventConversion(unittest.TestCase):
             event.extra["qqbot_group_openid"], GROUP_OPENID
         )
 
+    def test_group_at_event_marks_at_self(self):
+        """默认模式：GROUP_AT_MESSAGE_CREATE 本身即代表 @ 了机器人。"""
+        event = convert_message_event(GROUP_EVENT)
+        self.assertTrue(event.extra["at_self"])
+        self.assertTrue(event.is_mentioned())
+
+    def test_group_full_mode_bot_mention_marks_at_self(self):
+        """全量模式：mentions 里 bot=True 的成员即机器人自身。"""
+        payload = {
+            "t": "GROUP_MESSAGE_CREATE",
+            "d": {
+                "id": "EVT_FULL_1",
+                "content": "<@BOT_OPENID_0000000000000000000> 你好",
+                "message_type": 0,
+                "group_openid": GROUP_OPENID,
+                "author": {"member_openid": USER_OPENID, "username": "星"},
+                "mentions": [
+                    {
+                        "member_openid": "BOT_OPENID_0000000000000000000",
+                        "username": "小叽",
+                        "bot": True,
+                    }
+                ],
+                "message_scene": {"ext": ["msg_idx=REFIDX_full"]},
+            },
+        }
+        event = convert_message_event(payload)
+        self.assertTrue(event.extra["at_self"])
+        self.assertTrue(event.is_mentioned())
+
+    def test_group_full_mode_mention_all_marks_at_self(self):
+        payload = {
+            "t": "GROUP_MESSAGE_CREATE",
+            "d": {
+                "id": "EVT_FULL_ALL",
+                "content": "<@all> 集合",
+                "message_type": 0,
+                "group_openid": GROUP_OPENID,
+                "author": {"member_openid": USER_OPENID, "username": "星"},
+                "message_scene": {"ext": ["msg_idx=REFIDX_all"]},
+            },
+        }
+        event = convert_message_event(payload)
+        self.assertTrue(event.extra["at_self"])
+        self.assertIn("at", [seg.type for seg in event.message.segments])
+
+    def test_group_full_mode_mention_other_user_not_at_self(self):
+        payload = {
+            "t": "GROUP_MESSAGE_CREATE",
+            "d": {
+                "id": "EVT_FULL_2",
+                "content": "<@OTHER_OPENID_000000000000000000> 你看",
+                "message_type": 0,
+                "group_openid": GROUP_OPENID,
+                "author": {"member_openid": USER_OPENID, "username": "星"},
+                "mentions": [
+                    {
+                        "member_openid": "OTHER_OPENID_000000000000000000",
+                        "username": "Quaner",
+                        "bot": False,
+                    }
+                ],
+                "message_scene": {"ext": ["msg_idx=REFIDX_other"]},
+            },
+        }
+        event = convert_message_event(payload)
+        self.assertFalse(event.extra["at_self"])
+        self.assertFalse(event.is_mentioned())
+
     def test_quote_event_embeds_reply_content(self):
         payload = {
             "t": "C2C_MESSAGE_CREATE",

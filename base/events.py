@@ -69,8 +69,12 @@ class MessageEvent:
     def is_mentioned(self) -> bool:
         """检查 Bot 是否在消息中被 @。
 
-        遍历消息段，检查是否有 @ 目标等于 Bot 自身 ID 或 @all。
+        优先使用适配器给出的显式标记（``extra["at_self"]``，如官方 QQ Bot
+        的 GROUP_AT_MESSAGE_CREATE / 全量模式 mentions 含机器人），
+        否则遍历消息段，检查是否有 @ 目标等于 Bot 自身 ID 或 @all。
         """
+        if self.extra.get("at_self"):
+            return True
         for seg in self.message.segments:
             if seg.type == "at":
                 target = seg.data.get("qq", "")

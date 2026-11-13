@@ -211,6 +211,18 @@ class TestMessageEvent(unittest.TestCase):
         )
         self.assertFalse(ev.is_mentioned())
 
+    def test_is_mentioned_via_extra_at_self(self):
+        """适配器可用 extra["at_self"] 显式标记被 @（官方 QQ Bot 全量模式）。"""
+        from base.events import MessageEvent
+        ev = MessageEvent(
+            message_id="1",
+            user_id="1",
+            self_id="qqbot:bot",
+            is_group=True,
+            extra={"at_self": True},
+        )
+        self.assertTrue(ev.is_mentioned())
+
 
 class TestNoticeEvent(unittest.TestCase):
     """测试 NoticeEvent 数据类"""

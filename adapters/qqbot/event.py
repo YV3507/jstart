@@ -19,11 +19,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
 from base.events import MessageEvent
 from base.identity import (
+    ALL_AT_TARGET,
     PLATFORM_QQBOT,
     make_bot_id,
     make_group_id,
@@ -39,6 +41,9 @@ GROUP_MESSAGE_EVENTS = frozenset({
     EVENT_GROUP_AT_MESSAGE_CREATE,
     EVENT_GROUP_MESSAGE_CREATE,
 })
+
+#: 全量模式 content 中的 @ 标记：``<@member_openid>`` 或 ``<@all>``。
+_AT_MARKER_RE = re.compile(r"<@([^>\s]+)>")
 
 
 class QQBotEventError(ValueError):
@@ -212,6 +217,27 @@ def convert_message_event(
             )
     if content:
         segments.append(IncomingSegment("text", {"text": content}))
+    # 全量模式：content 中 @ 变成 ``<@member_openid>`` / ``<@all>``，
+    # mentions 是被 @ 的用户列表（含机器人自身时其 bot=True）。
+    # 默认模式：GROUP_AT_MESSAGE_CREATE 本身就代表「@ 了机器人」，
+    # 且 content 已被去除 @ 前缀、mentions 不含机器人自身。
+    at_self = event_type == EVENT_GROUP_AT_MESSAGE_CREATE
+    if not at_self:
+        for mention in payload.get("mentions") or ():
+            if isinstance(mention, Mapping) and mention.get("bot"):
+                at_self = True
+                break
+        if not at_self and "<@all>" in content:
+            at_self = True
+    for marker in _AT_MARKER_RE.findall(content):
+        if marker == "all":
+            segments.append(IncomingSegment("at", {"qq": ALL_AT_TARGET}))
+        else:
+            segments.append(
+                IncomingSegment(
+                    "at", {"qq": make_user_id(PLATFORM_QQBOT, marker)}
+                )
+            )
     segments.extend(_attachment_segments(payload.get("attachments")))
 
     extra: dict[str, Any] = {
@@ -222,6 +248,7 @@ def convert_message_event(
         "ref_msg_idx": scene_ext.get("ref_msg_idx", ""),
         "auth_token": scene_ext.get("auth_token", ""),
         "message_scene_ext": scene_ext,
+        "at_self": at_self,
     }
     is_group = event_type in GROUP_MESSAGE_EVENTS
     if is_group:
