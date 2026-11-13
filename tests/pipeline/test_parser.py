@@ -158,6 +158,30 @@ class TestExtractFullMessageContext(TestParserSetup):
         self.assertIn("（回复的消息：被引用的内容）", result)
         adapter.call_api.assert_not_awaited()
 
+    async def test_incoming_message_object_with_inline_reply(self):
+        """base.IncomingMessage 容器（真实平台事件）也能解析内联引用。"""
+        from base.message import IncomingMessage, IncomingSegment
+
+        event = SimpleNamespace(
+            message=IncomingMessage(
+                segments=[
+                    IncomingSegment(
+                        "reply", {"id": "R1", "content": "引用内容"}
+                    ),
+                    IncomingSegment("text", {"text": "当前消息"}),
+                ]
+            ),
+            message_id=100,
+            user_id=123,
+            group_id=None,
+            reply=None,
+        )
+        adapter = _make_adapter()
+        result = await self._parser.extract_full_message_context(event, adapter)
+        self.assertIn("当前消息", result)
+        self.assertIn("（回复的消息：引用内容）", result)
+        adapter.call_api.assert_not_awaited()
+
     async def test_with_reply_recursive(self):
         event = _text_event("正文", reply=SimpleNamespace(message_id=5))
         adapter = _make_adapter(return_value={

@@ -319,8 +319,17 @@ class _ProtocolSendStrategy(_BaseSendStrategy):
             )
         if seg_type == "image":
             seg_desc = f"image:{seg.get('content', '')[:30]}"
+            image_data: dict = {"file": seg["content"]}
+            host_path = seg.get("host_path")
+            if host_path:
+                # 宿主机绝对路径：部分平台（官方 QQ Bot）需要它读取本地文件，
+                # 而 content 可能是容器映射路径。
+                image_data["host_path"] = str(host_path)
             return await self._send_with_retry(
-                OutgoingMessage.image(seg["content"]), seg_desc, is_first,
+                OutgoingMessage(
+                    segments=[OutgoingSegment(type="image", data=image_data)]
+                ),
+                seg_desc, is_first,
             )
         if seg_type == "mface":
             seg_desc = f"mface:{seg.get('summary', '')}"

@@ -138,6 +138,9 @@ def _normalize_segments(seg_iter) -> list:
         dict 列表（纯数据结构，不依赖任何平台类型）
     """
     result = []
+    # 兼容 IncomingMessage 等「带 .segments 容器」的传入形式
+    if not isinstance(seg_iter, (list, tuple)) and hasattr(seg_iter, "segments"):
+        seg_iter = seg_iter.segments or []
     for seg in seg_iter:
         if isinstance(seg, dict):
             result.append(seg)

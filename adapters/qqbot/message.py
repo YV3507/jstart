@@ -79,7 +79,12 @@ def first_media_segment(
         file_type = _MEDIA_FILE_TYPES.get(seg.type, 0)
         if not file_type:
             continue
-        location = str(seg.data.get("url") or seg.data.get("file") or "")
+        location = str(
+            seg.data.get("host_path")
+            or seg.data.get("url")
+            or seg.data.get("file")
+            or ""
+        )
         if location:
             return location, file_type
     return "", 0

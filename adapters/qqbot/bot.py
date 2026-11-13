@@ -26,7 +26,7 @@ from base.bot_protocol import (
     CAP_SEND_TEXT,
     BotSelf,
 )
-from base.identity import PLATFORM_QQBOT, make_bot_id, raw_id
+from base.identity import PLATFORM_QQBOT, make_bot_id, raw_id, short_id
 from utils.infra.logger import logger
 
 from .api import QQBotAPI, QQBotAPIError
@@ -191,6 +191,15 @@ class QQBotAdapter:
                 response = await self._api.send_group_message(openid, payload)
             else:
                 response = await self._api.send_c2c_message(openid, payload)
+        logger.info(
+            "QQBot | [send.%s]: → %s msg_type=%s passive=%s seq=%s id=%s",
+            "group" if is_group else "private",
+            short_id(target),
+            payload.get("msg_type"),
+            msg_id is not None,
+            msg_seq if msg_id else "-",
+            response.get("id") or "",
+        )
         return str(response.get("id") or "")
 
     def _reply_reference(
@@ -365,6 +374,13 @@ class QQBotAdapter:
         except QQBotEventError as exc:
             logger.warning("QQBot 事件转换失败：%s", exc)
             return
+        # 接收日志：昵称 + 裁断标识（裁断本身即去敏），与微信桥接同级别。
+        scope = "group" if event.is_group else "private"
+        who = f"{event.user_name}({short_id(event.user_id)})" if event.user_name else short_id(event.user_id)
+        where = f" in {short_id(event.group_id)}" if event.is_group else ""
+        text = (event.raw_text or "")[:60]
+        quoted = f" '{text}'" if text else ""
+        logger.success(f"QQBot | [{scope}.message]: {who}{where}{quoted}")
         callback = self.on_message_callback
         if callback is None:
             logger.debug("QQBot 未注册消息回调，忽略事件 %s", event_type)

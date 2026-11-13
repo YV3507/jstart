@@ -161,6 +161,14 @@ class TestGatewayDispatch(unittest.IsolatedAsyncioTestCase):
         )
         assert self.events == []
 
+    async def test_inbound_message_logged_with_nickname_and_short_id(self) -> None:
+        with self.assertLogs("jstart", level="INFO") as captured:
+            await self.adapter._on_gateway_event(_c2c_payload())
+        joined = "\n".join(captured.output)
+        assert "QQBot | [private.message]" in joined
+        assert "qqbot:u:" in joined
+        assert "hi" in joined
+
 
 class TestPassiveReply(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -288,6 +296,33 @@ class TestMediaSending(unittest.IsolatedAsyncioTestCase):
         _, payload = self.api.calls[-1]
         assert payload["msg_type"] == 0
         assert payload["content"] == "[图片]"
+
+    async def test_host_path_preferred_over_container_path(self) -> None:
+        raw = b"\x89PNG\r\n\x1a\n" + b"1" * 16
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as fh:
+            fh.write(raw)
+            path = Path(fh.name)
+        expected = base64.b64encode(raw).decode("ascii")
+        try:
+            message = OutgoingMessage(
+                segments=[
+                    OutgoingSegment(
+                        type="image",
+                        data={
+                            "file": "/host/jstart/data/memes/x.png",
+                            "host_path": str(path),
+                        },
+                    )
+                ]
+            )
+            await self.adapter.send_message(
+                f"qqbot:u:{USER_OPENID}", message, is_group=False
+            )
+        finally:
+            path.unlink(missing_ok=True)
+        assert self.api.upload_bodies[-1]["file_data"] == expected
+        _, payload = self.api.calls[-1]
+        assert payload["msg_type"] == 7
 
     async def test_media_payload_carries_reference(self) -> None:
         message = OutgoingMessage(

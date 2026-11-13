@@ -171,3 +171,26 @@ def same_id(left: object, right: object, platform: str = PLATFORM_QQ) -> bool:
 def same_group_id(left: object, right: object, platform: str = PLATFORM_QQ) -> bool:
     """比较两个群组 ID 是否相同（两侧都先规范化）。"""
     return normalize_group_id(left, platform) == normalize_group_id(right, platform)
+
+
+def short_id(value: object, head: int = 6, tail: int = 4) -> str:
+    """把（可能很长的）命名空间 ID 裁断为日志用短标识。
+
+    裁断天然去掉大部分原始 ID 字节，可直接用于日志展示，不需要额外的
+    脱敏处理。命名空间 ID 会保留 ``platform:kind:`` 前缀，只裁断 raw 部分。
+
+    Args:
+        value: 任意 ID（命名空间字符串、原始 openid/QQ 号等）。
+        head: raw 部分保留的开头字符数。
+        tail: raw 部分保留的结尾字符数。
+    """
+    text = str(value or "")
+    if not text:
+        return ""
+    try:
+        platform, kind, raw = split_id(text)
+    except ValueError:
+        return text if len(text) <= head + tail + 1 else f"{text[:head]}…{text[-tail:]}"
+    if len(raw) <= head + tail + 1:
+        return text
+    return f"{platform}:{kind}:{raw[:head]}…{raw[-tail:]}"

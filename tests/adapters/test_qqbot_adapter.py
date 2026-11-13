@@ -353,6 +353,23 @@ class TestMessageBuilders(unittest.TestCase):
             first_media_segment(message), ("data/memes/x.gif", 1)
         )
 
+    def test_host_path_preferred_over_container_path(self):
+        message = OutgoingMessage(
+            segments=[
+                OutgoingSegment(
+                    type="image",
+                    data={
+                        "file": "/host/jstart/data/memes/x.png",
+                        "host_path": "/home/u/jstart/data/memes/x.png",
+                    },
+                )
+            ]
+        )
+        self.assertEqual(
+            first_media_segment(message),
+            ("/home/u/jstart/data/memes/x.png", 1),
+        )
+
 
 class TestQQBotAdapter(unittest.TestCase):
     """BotProtocol 发送侧与能力声明。"""

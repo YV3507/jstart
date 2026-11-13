@@ -212,7 +212,7 @@ class GatewayClient:
             data = payload.get("d") or {}
             if event_type == "READY":
                 self._session_id = str(data.get("session_id") or "") or None
-                logger.info("QQBot 网关鉴权成功（READY session=%s）", self._session_id)
+                logger.success("QQBot 网关鉴权成功（READY session=%s）", self._session_id)
                 return
             if event_type == "RESUMED":
                 logger.info("QQBot 网关会话已恢复（RESUMED）")

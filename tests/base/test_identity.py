@@ -27,6 +27,7 @@ from base.identity import (
     raw_id,
     same_group_id,
     same_id,
+    short_id,
     split_id,
 )
 
@@ -119,6 +120,17 @@ class TestIdentityNormalization(unittest.TestCase):
         self.assertFalse(same_id(123, "qq:u:124"))
         self.assertFalse(same_id("qq:u:123", "wechat:u:123"))
         self.assertTrue(same_group_id(456, "qq:g:456"))
+
+    def test_short_id_truncates_raw_part(self):
+        self.assertEqual(
+            short_id("qqbot:u:TEST_USER_OPENID_0000000000000000000001"),
+            "qqbot:u:TEST_U…0001",
+        )
+        self.assertEqual(short_id("qqbot:g:12345"), "qqbot:g:12345")
+        self.assertEqual(short_id(""), "")
+        self.assertEqual(short_id(None), "")
+        # 非命名空间值也裁断
+        self.assertEqual(short_id("1234567890", head=3, tail=2), "123…90")
 
 
 if __name__ == "__main__":
