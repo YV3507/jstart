@@ -559,8 +559,8 @@ class MessageSender:
                         # “文件不可读”并降级出无意义的占位文本。
                         from utils.text.mermaid_renderer import wait_mermaid_image
                         cfg = _get_cfg()
-                        timeout = min(
-                            float(getattr(cfg, "mermaid_render_timeout", 8) or 8), 8.0
+                        timeout = float(
+                            getattr(cfg, "mermaid_render_timeout", 15) or 15
                         )
                         img_path = await wait_mermaid_image(uuid, timeout=timeout)
                     if img_path is None:

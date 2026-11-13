@@ -230,24 +230,51 @@ async def _render_mermaid(code: str, service_url: str, timeout: int) -> bytes:
         return resp.content
 
 
+_RENDER_ATTEMPTS = 2
+"""渲染尝试次数：mermaid.ink 偶发 ReadTimeout/5xx，重试一次通常可命中已热缓存。"""
+
+_MAX_ATTEMPT_TIMEOUT = 8.0
+"""单次尝试的读超时上限（秒）。首次超时后重试通常只需几十毫秒（服务端已热），
+压低单次超时才能让重试落在发送侧的等待窗口内。"""
+
+
 async def _render_and_cache(
     uuid: str, code: str,
     cached_file: Path, service_url: str, timeout: int,
 ) -> None:
     """后台任务：渲染 mermaid 为 PNG 并缓存到磁盘。
 
-    渲染失败时从 _cache 中移除条目，send_reply 会回退为代码文本。
+    单次失败（含超时）会重试一次；两次都失败才移除缓存条目并告警。
     """
-    try:
-        img_data = await _render_mermaid(code, service_url, timeout)
-        cached_file.write_bytes(img_data)
-        logger.success(f"Mermaid 渲染成功: {uuid} ({len(img_data)} bytes)")
-    except Exception as e:
-        detail = str(e).strip() or "(无异常信息)"
-        logger.warning(f"Mermaid 渲染失败 (uuid={uuid}): {type(e).__name__}: {detail}")
-        # 移除缓存条目，send_reply 检查 get_mermaid_image_path() 返回 None 时回退为文本
+    last_error: Exception | None = None
+    attempt_timeout = min(float(timeout), _MAX_ATTEMPT_TIMEOUT)
+    for attempt in range(1, _RENDER_ATTEMPTS + 1):
+        try:
+            img_data = await _render_mermaid(code, service_url, attempt_timeout)
+            cached_file.write_bytes(img_data)
+            logger.success(
+                f"Mermaid 渲染成功: {uuid} ({len(img_data)} bytes, attempt={attempt})"
+            )
+            return
+        except Exception as e:
+            last_error = e
+            if attempt < _RENDER_ATTEMPTS:
+                logger.debug(
+                    f"Mermaid 渲染失败（第 {attempt} 次），稍后重试 "
+                    f"(uuid={uuid}): {type(e).__name__}: {e}"
+                )
+                await asyncio.sleep(1.0)
+    if last_error is None:  # pragma: no cover - 循环内每条路径都有返回值或异常
         _cache.pop(uuid, None)
-        _code_cache.pop(uuid, None)
+        return
+    detail = str(last_error).strip() or "(无异常信息)"
+    logger.warning(
+        f"Mermaid 渲染失败 (uuid={uuid}): "
+        f"{type(last_error).__name__}: {detail}"
+    )
+    # 移除缓存条目，send_reply 检查 get_mermaid_image_path() 返回 None 时回退
+    _cache.pop(uuid, None)
+    _code_cache.pop(uuid, None)
 
 
 async def wait_mermaid_image(uuid: str, timeout: float = 8.0) -> str | None:

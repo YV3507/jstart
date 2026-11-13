@@ -14,6 +14,7 @@ from utils.text.mermaid_renderer import (
     _build_mermaid_ink_url,
     _cache,
     _mermaid_code_to_uuid,
+    _render_and_cache,
     get_mermaid_image_path,
     mermaid_tags_to_code,
     process_mermaid_blocks,
@@ -350,3 +351,30 @@ class TestRegexPatterns:
         text = "[mermaid:tooshort]"
         match = _MERMAID_TAG_RE.search(text)
         assert match is None
+
+
+class TestRenderAndCacheRetry:
+    @pytest.mark.asyncio
+    async def test_retries_once_after_timeout(self, tmp_path, monkeypatch):
+        """首次 ReadTimeout/失败后重试一次（mermaid.ink 偶发抖动）。"""
+        from utils.text import mermaid_renderer as renderer
+
+        calls = {"count": 0}
+
+        async def fake_render(code, service_url, timeout):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise TimeoutError("read timeout")
+            return b"PNG_DATA"
+
+        monkeypatch.setattr(renderer, "_render_mermaid", fake_render)
+        cache_dir = tmp_path / "mermaid_cache"
+        cache_dir.mkdir()
+        target = cache_dir / "abc123.png"
+
+        await _render_and_cache(
+            "abc123", "code", target, "https://x/img", 5
+        )
+
+        assert calls["count"] == 2
+        assert target.read_bytes() == b"PNG_DATA"
