@@ -78,11 +78,13 @@ def _convert_value_type(key: str, value: Any, *, strict: bool = False) -> Any:
             为 False 时失败返回原值（读取既有 settings.json 时的宽松转换）。
     """
     if key in NUMERIC_LIST_FIELDS:
+        # 列表字段可能含平台命名空间 ID（如 qqbot:g:<openid>）：纯数字转 int
+        # 兼容旧配置，其余保留命名空间字符串，避免 int() 失败拖垮整个 settings.json。
         if isinstance(value, list):
-            return [int(v) for v in value if v is not None]
+            return [_parse_user_id_part(str(v)) for v in value if v is not None]
         if isinstance(value, str):
             parts = [p.strip() for p in value.split(",") if p.strip()]
-            return [int(p) for p in parts if p.isdigit()]
+            return [_parse_user_id_part(p) for p in parts]
         return value
     int_fields, float_fields = get_numeric_type_sets()
     if key in int_fields:
@@ -111,8 +113,14 @@ def _load_json_overrides() -> dict[str, Any]:
             data = json.load(f)
         result = {}
         for k, v in data.items():
-            if k in WRITABLE_FIELDS:
+            if k not in WRITABLE_FIELDS:
+                continue
+            try:
                 result[k] = _convert_value_type(k, v)
+            except (TypeError, ValueError) as e:
+                # 单个字段坏值不应让整个 settings.json 被丢弃（否则开关类配置
+                # 会静默回落到 .env/默认值，例如 qqbot_enable 无法生效）。
+                logger.warning(f"settings.json 字段 {k} 类型转换失败，已忽略: {e}")
         return result
     except Exception as e:
         logger.error(f"加载 settings.json 失败: {e}")

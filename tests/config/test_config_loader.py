@@ -245,5 +245,36 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(_convert_value_type("memory_rank_weight_sim", 0.3), 0.3)
         self.assertEqual(_convert_value_type("memory_rank_role_bonus", "0.1"), 0.1)
 
+    def test_convert_numeric_list_keeps_namespaced_ids(self):
+        """回归：数字列表字段含平台命名空间 ID 时不应抛 ValueError"""
+        self.assertEqual(
+            _convert_value_type("allowed_group_ids", ["123", "qqbot:g:abc"]),
+            [123, "qqbot:g:abc"],
+        )
+
+    def test_load_json_overrides_tolerates_namespaced_lists(self):
+        """回归：settings.json 的开关不应因列表里的命名空间 ID 被整体丢弃"""
+        import json
+        import tempfile
+
+        from config import config_loader as cl
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "settings.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "qqbot_enable": True,
+                        "allowed_group_ids": ["qqbot:g:abc", "123"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(cl, "SETTINGS_JSON_PATH", path):
+                data = cl._load_json_overrides()
+        self.assertTrue(data.get("qqbot_enable"))
+        self.assertEqual(data.get("allowed_group_ids"), ["qqbot:g:abc", 123])
+
+
 if __name__ == "__main__":
     unittest.main()
