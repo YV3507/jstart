@@ -82,6 +82,11 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+# WebUI 前端构建产物入仓（部署单一真源：nginx 直接服务该目录）
+!webui-frontend/dist/
+!webui-frontend/dist/**
+# 构建脚本复制到后端静态目录的副本，不入仓（由 dist 派生）
+webui/static/
 downloads/
 eggs/
 .eggs/
