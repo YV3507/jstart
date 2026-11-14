@@ -11,21 +11,15 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from base.identity import (
-    ALL_AT_TARGET,
-    PLATFORM_QQBOT,
     PLATFORM_WECHAT,
     is_namespaced,
     make_bot_id,
     make_conversation_id,
     make_group_id,
-    make_group_member_id,
     make_user_id,
-    normalize_at_target,
     normalize_group_id,
     normalize_user_id,
-    platform_of,
     raw_id,
-    same_group_id,
     same_id,
     short_id,
     split_id,
@@ -38,11 +32,6 @@ class TestIdentityConstructors(unittest.TestCase):
         self.assertEqual(make_user_id("wechat", "wx_abc"), "wechat:u:wx_abc")
         self.assertEqual(make_group_id("qq", 456), "qq:g:456")
         self.assertEqual(make_bot_id("wechat"), "wechat:bot")
-
-    def test_make_group_member_id(self):
-        value = make_group_member_id(PLATFORM_QQBOT, "group_openid", "member_openid")
-        self.assertEqual(value, "qqbot:gu:group_openid:member_openid")
-        self.assertEqual(split_id(value), ("qqbot", "gu", "group_openid:member_openid"))
 
     def test_make_conversation_id(self):
         self.assertEqual(
@@ -70,11 +59,7 @@ class TestIdentityParsing(unittest.TestCase):
         with self.assertRaises(ValueError):
             split_id("nope")
 
-    def test_platform_of_and_raw_id(self):
-        self.assertEqual(platform_of("qq:u:123"), "qq")
-        self.assertEqual(platform_of("wechat:u:wx"), "wechat")
-        self.assertIsNone(platform_of("123"))
-        self.assertEqual(platform_of("123", "qq"), "qq")
+    def test_raw_id(self):
         self.assertEqual(raw_id("qq:u:123"), "123")
         self.assertEqual(raw_id("wechat:u:wx_abc"), "wx_abc")
         self.assertEqual(raw_id(123), "123")
@@ -109,17 +94,11 @@ class TestIdentityNormalization(unittest.TestCase):
             normalize_group_id("qqbot:g:group1", "qqbot"), "qqbot:g:group1"
         )
 
-    def test_at_target(self):
-        self.assertEqual(normalize_at_target(ALL_AT_TARGET), "all")
-        self.assertEqual(normalize_at_target(123), "qq:u:123")
-        self.assertEqual(normalize_at_target("qq:u:9"), "qq:u:9")
-
     def test_same_id(self):
         self.assertTrue(same_id(123, "qq:u:123"))
         self.assertTrue(same_id("123", 123))
         self.assertFalse(same_id(123, "qq:u:124"))
         self.assertFalse(same_id("qq:u:123", "wechat:u:123"))
-        self.assertTrue(same_group_id(456, "qq:g:456"))
 
     def test_short_id_truncates_raw_part(self):
         self.assertEqual(

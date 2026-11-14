@@ -4,7 +4,7 @@
 CQ 码协议无关层测试。
 
 覆盖：
-  - ``parse_cq_codes`` / ``format_cq_code`` / ``segment_to_cq_text`` 基础行为；
+  - ``parse_cq_codes`` / ``format_cq_code`` 基础行为；
   - 未知 CQ 码保留为文本、参数值转义（& [ ] ,）；
   - ``expand_cq_segments`` 按适配器解析字典展开、None/False 丢弃、未知类型保留；
   - 三个适配器的「CQ 码 → 平台原生」解析字典（OneBot 原生段、
@@ -22,16 +22,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from base.message import (
     CQ_SUPPORTED_TYPES,
     IncomingMessage,
-    IncomingSegment,
     OutgoingMessage,
     OutgoingSegment,
     escape_cq_value,
     expand_cq_segments,
     format_cq_code,
-    get_cq_native_parsers,
     parse_cq_codes,
     parse_cq_params,
-    segment_to_cq_text,
 )
 
 
@@ -93,20 +90,6 @@ class TestCqEscaping(unittest.TestCase):
         self.assertEqual(format_cq_code("at", {"qq": "1", "name": ""}), "[CQ:at,qq=1]")
 
 
-class TestSegmentToCqText(unittest.TestCase):
-    def test_text_segment(self):
-        self.assertEqual(
-            segment_to_cq_text(IncomingSegment("text", {"text": "abc"})), "abc"
-        )
-
-    def test_at_segment(self):
-        code = segment_to_cq_text(IncomingSegment("at", {"qq": "42"}))
-        self.assertEqual(code, "[CQ:at,qq=42]")
-
-    def test_unsupported_segment_returns_empty(self):
-        self.assertEqual(segment_to_cq_text(IncomingSegment("image", {"file": "a"})), "")
-
-
 class TestExpandCqSegments(unittest.TestCase):
     def test_parsers_replace_drop_and_keep(self):
         parsers = {
@@ -137,22 +120,6 @@ class TestExpandCqSegments(unittest.TestCase):
         segment = OutgoingSegment.at("1")
         expanded = expand_cq_segments([segment], {})
         self.assertIs(expanded[0], segment)
-
-
-class TestGetCqNativeParsers(unittest.TestCase):
-    def test_missing_attribute_returns_empty_dict(self):
-        class _Plain:
-            pass
-
-        self.assertEqual(get_cq_native_parsers(_Plain()), {})
-
-    def test_dict_attribute_returned(self):
-        parsers = {"at": lambda data: data}
-
-        class _Adapter:
-            cq_native_parsers = parsers
-
-        self.assertIs(get_cq_native_parsers(_Adapter()), parsers)
 
 
 class TestNativeParsersPerAdapter(unittest.TestCase):

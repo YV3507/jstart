@@ -374,19 +374,6 @@ def _inject_resource_limits_code(timeout: int, memory_mb: int) -> str:
     """)
 
 
-def apply_resource_limits(timeout: int, memory_mb: int) -> None:
-    """便捷函数 — 在 Worker 进程内调用 ResourceLimiter。
-
-    可直接被 Worker bootstrap 代码调用（当 bootstrap 被修改为
-    导入此函数时使用），也可以作为独立 API 使用。
-
-    Args:
-        timeout: CPU 时间限制（秒）
-        memory_mb: 内存限制（MB）
-    """
-    ResourceLimiter.apply_limits(timeout, memory_mb)
-
-
 # ══════════════════════════════════════════════════════════════════
 # Shell 安全过滤
 # ══════════════════════════════════════════════════════════════════

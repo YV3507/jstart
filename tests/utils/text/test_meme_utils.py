@@ -4,7 +4,7 @@
 测试表情包工具模块 (utils/meme_utils.py) 中的纯函数。
 
 覆盖：
-  - 表情包标签解析（extract_meme_tags, extract_meme_tag, split_meme_segments）
+  - 表情包标签解析（extract_meme_tags, split_meme_segments）
   - 标签到 Emoji 映射（tag_to_emoji）
   - 文件哈希计算（calculate_file_hash）
   - 容器路径映射（get_container_path）——使用 mock 避免依赖全局配置
@@ -26,7 +26,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from core.config_view import NetworkConfig
 from utils.text.meme_utils import (
     calculate_file_hash,
-    extract_meme_tag,
     extract_meme_tags,
     get_container_path,
     split_meme_segments,
@@ -75,20 +74,6 @@ class TestExtractMemeTags(unittest.TestCase):
         text = "[表情:]"
         clean, tags = extract_meme_tags(text)
         self.assertEqual(tags, [])
-
-
-class TestExtractMemeTag(unittest.TestCase):
-    """测试提取单标签的便捷函数"""
-
-    def test_first_tag_returned(self):
-        clean, tag = extract_meme_tag("前缀[表情:开心]后缀")
-        self.assertEqual(clean, "前缀后缀")
-        self.assertEqual(tag, "开心")
-
-    def test_no_tag_returns_none(self):
-        clean, tag = extract_meme_tag("没有标签")
-        self.assertEqual(clean, "没有标签")
-        self.assertIsNone(tag)
 
 
 class TestSplitMemeSegments(unittest.TestCase):

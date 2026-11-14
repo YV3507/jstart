@@ -24,7 +24,6 @@ from skills.sandbox import (
     ASTSanitizer,
     ResourceLimiter,
     _sanitize_shell,
-    apply_resource_limits,
     apply_sandbox,
 )
 
@@ -247,19 +246,6 @@ class TestResourceLimiter(unittest.TestCase):
     def test_apply_resource_limits_windows_skip(self):
         """Windows 下应跳过资源限制（不抛异常）"""
         ResourceLimiter.apply_limits(timeout=10, memory_mb=128)
-
-    def test_apply_resource_limits_convenience(self):
-        """便捷函数 apply_resource_limits 应转发到 ResourceLimiter.apply_limits
-
-        注意：不能直接调用真实的 apply_resource_limits —— 在 Linux 下它会对
-        当前进程执行 setrlimit 硬限制（RLIMIT_CPU / RLIMIT_AS），污染并杀死
-        整个 pytest 进程（CI 上表现为测试被 Killed）。
-        """
-        with mock.patch(
-            "skills.sandbox.ResourceLimiter.apply_limits"
-        ) as m:
-            apply_resource_limits(timeout=10, memory_mb=128)
-            m.assert_called_once_with(10, 128)
 
 
 if __name__ == "__main__":

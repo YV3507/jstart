@@ -216,12 +216,6 @@ def extract_meme_tags(text: str) -> tuple[str, list[str]]:
     return clean_text, tags
 
 
-def extract_meme_tag(text: str) -> tuple[str, str | None]:
-    """提取文本中的第一个 [表情:标签]，无标签时返回 (原文, None)。"""
-    clean_text, tags = extract_meme_tags(text)
-    return clean_text, tags[0] if tags else None
-
-
 def split_meme_segments(text: str) -> list[dict]:
     """按 [表情:标签] 切分文本为有序片段列表。
 

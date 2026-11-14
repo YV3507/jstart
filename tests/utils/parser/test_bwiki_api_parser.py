@@ -15,14 +15,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from utils.parser.bwiki_api_parser import (
     BWikiAPIError,
     BWikiPageUnavailableError,
-    extract_description,
     extract_infobox_from_html,
     extract_title_from_wikitext,
     fetch_page_categories,
-    fetch_wikitext,
     fetch_wikitext_with_meta,
     parse_bwiki_page_by_api,
-    parse_bwiki_page_from_url,
     search_bwiki_page,
     strip_wiki_markup,
     wikitext_to_plain_text,
@@ -68,15 +65,6 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         title = extract_title_from_wikitext("no heading here", "fallback")
         self.assertEqual(title, "fallback")
 
-    def test_extract_description(self):
-        desc = extract_description(SAMPLE_WIKITEXT)
-        self.assertIn("钨", desc)
-        self.assertLessEqual(len(desc), 200)
-
-    def test_extract_description_empty(self):
-        desc = extract_description("{{template}}")
-        self.assertEqual(desc, "无描述")
-
     def test_wikitext_to_plain_text_strips_templates(self):
         result = wikitext_to_plain_text(SAMPLE_WIKITEXT)
         self.assertNotIn("{{Version", result)
@@ -99,65 +87,6 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
     def test_extract_infobox_from_empty_html(self):
         result = extract_infobox_from_html("")
         self.assertEqual(result, {})
-
-    @patch("httpx.AsyncClient")
-    async def test_fetch_wikitext_success(self, mock_client_class):
-        mock_client = AsyncMock()
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "query": {
-                "pages": {
-                    "1": {
-                        "pageid": 1,
-                        "title": "钨",
-                        "revisions": [{"*": SAMPLE_WIKITEXT}]
-                    }
-                }
-            }
-        }
-        mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-        mock_client_class.return_value = mock_client
-
-        result = await fetch_wikitext("钨")
-        self.assertIsNotNone(result)
-        assert isinstance(result, str)
-        self.assertIn("钨", result)
-
-    @patch("httpx.AsyncClient")
-    async def test_fetch_wikitext_page_not_found(self, mock_client_class):
-        mock_client = AsyncMock()
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "query": {
-                "pages": {
-                    "-1": {
-                        "pageid": -1,
-                        "title": "不存在的页面",
-                        "missing": ""
-                    }
-                }
-            }
-        }
-        mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-        mock_client_class.return_value = mock_client
-
-        result = await fetch_wikitext("不存在的页面")
-        self.assertIsNone(result)
-
-    @patch("httpx.AsyncClient")
-    async def test_fetch_wikitext_http_error(self, mock_client_class):
-        mock_client = AsyncMock()
-        mock_response = MagicMock()
-        mock_response.status_code = 500
-        mock_response.text = "Internal Server Error"
-        mock_client.__aenter__.return_value.get = AsyncMock(return_value=mock_response)
-        mock_client_class.return_value = mock_client
-
-        from utils.parser.bwiki_api_parser import BWikiAPIError
-        with self.assertRaises(BWikiAPIError):
-            await fetch_wikitext("钨")
 
     @patch("utils.parser.bwiki_api_parser.fetch_wikitext_with_meta")
     @patch("utils.parser.bwiki_api_parser.fetch_page_html")
@@ -209,24 +138,6 @@ class TestBWikiApiParserCore(unittest.IsolatedAsyncioTestCase):
         result = await parse_bwiki_page_by_api("钨")
         self.assertIn("名称", result)
         self.assertIn("钨", result)
-
-    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
-    async def test_parse_bwiki_page_from_url(self, mock_parse):
-        mock_parse.return_value = "【钨】\n钨是一种精炼金属"
-
-        url = "https://wiki.biligame.com/oni/%E9%92%A8"
-        result = await parse_bwiki_page_from_url(url)
-        self.assertIn("钨", result)
-
-    @patch("utils.parser.bwiki_api_parser.parse_bwiki_page_by_api")
-    async def test_parse_bwiki_page_from_url_with_query(self, mock_parse):
-        mock_parse.return_value = "【钨】\n测试结果"
-
-        url = "https://wiki.biligame.com/oni/%E9%92%A8?action=raw"
-        result = await parse_bwiki_page_from_url(url)
-        self.assertIn("钨", result)
-        mock_parse.assert_called_once()
-
 
 class TestSearchStatusAndWikiMarkup(unittest.IsolatedAsyncioTestCase):
     """opensearch 三态语义 + 标题 wiki 标记净化。
@@ -300,7 +211,7 @@ class TestSearchStatusAndWikiMarkup(unittest.IsolatedAsyncioTestCase):
         mock_client_class.return_value = mock_client
 
         with self.assertRaises(BWikiPageUnavailableError):
-            await fetch_wikitext("氧气")
+            await fetch_wikitext_with_meta("氧气")
 
     @patch("utils.parser.bwiki_api_parser.fetch_wikitext_with_meta")
     async def test_parse_unavailable_not_reported_as_missing(self, mock_fetch_meta):
@@ -312,7 +223,7 @@ class TestSearchStatusAndWikiMarkup(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Wiki API 查询失败", result)
         self.assertNotIn("不存在", result)
 
-    def test_fetch_wikitext_unavailable_is_bwiki_api_error(self):
+    def test_unavailable_error_is_bwiki_api_error(self):
         """BWikiPageUnavailableError 是 BWikiAPIError 子类（兼容既有调用方）"""
         self.assertTrue(issubclass(BWikiPageUnavailableError, BWikiAPIError))
 

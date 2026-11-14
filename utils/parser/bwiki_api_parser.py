@@ -195,30 +195,6 @@ async def fetch_wikitext_with_meta(
     raise BWikiPageUnavailableError(f"页面「{page_title}」未返回正文内容")
 
 
-async def fetch_wikitext(page_title: str, site_url: str = "") -> str | None:
-    """
-    通过 MediaWiki API 获取页面的 Wikitext 原始内容（不含页面标题）。
-
-    需要"规范化页面标题"（识别重定向 / 重命名）时请用 fetch_wikitext_with_meta()，
-    本函数只是它的薄封装，保留原有调用契约。
-
-    Args:
-        page_title: 页面标题（如 "隔热砖"）
-        site_url: bwiki 站点地址，默认缺氧 Wiki
-
-    Returns:
-        Wikitext 字符串；**仅在 API 明确回报页面不存在时**返回 None
-        （missingtitle 错误 / pageid 为 -1）。
-
-    Raises:
-        BWikiAPIError: API 请求失败（HTTP 错误、解析错误等）
-        BWikiPageUnavailableError: 页面记录存在但未返回正文——"不确定"状态，
-            调用方不得据此认定页面不存在（见该类文档）
-    """
-    wikitext, _title = await fetch_wikitext_with_meta(page_title, site_url)
-    return wikitext
-
-
 async def fetch_page_categories(
     page_title: str, site_url: str = ""
 ) -> list[str]:
@@ -401,36 +377,6 @@ def extract_title_from_wikitext(wikitext: str, fallback_title: str = "") -> str:
         if title:
             return title
     return fallback_title
-
-
-def extract_description(wikitext: str, max_length: int = 200) -> str:
-    """
-    从 Wikitext 中提取简短描述。
-
-    去除模板、注释、Wiki 链接格式后，取第一个句号/问号/感叹号前的文本。
-    适用于搜索结果摘要。
-
-    Args:
-        wikitext: MediaWiki 原始文本
-        max_length: 最大字符数，超长截断
-
-    Returns:
-        纯文本描述字符串
-    """
-    text = re.sub(r"{{[^{}]*}}", "", wikitext)
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    text = re.sub(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]", r"\1", text)
-    text = re.sub(r"'''(.+?)'''", r"\1", text)
-    text = re.sub(r"''(.+?)''", r"\1", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    for punct in ("。", "？", "！"):
-        idx = text.find(punct)
-        if idx != -1:
-            text = text[:idx+1]
-            break
-    if len(text) > max_length:
-        text = text[:max_length] + "..."
-    return text or "无描述"
 
 
 def wikitext_to_plain_text(wikitext: str, max_length: int = 1500) -> str:
@@ -643,27 +589,3 @@ async def search_bwiki_page(keyword: str, site_url: str = "", limit: int = 5) ->
     except Exception as e:
         logger.error(f"[BWiki API] 搜索异常（状态不确定）: {e}")
         return None
-
-
-async def parse_bwiki_page_from_url(url: str, max_length: int = 1500) -> str:
-    """
-    从完整 URL 解析 bwiki 页面（自动提取 page_title 和 site_url）。
-
-    Args:
-        url: 完整页面 URL（如 https://wiki.biligame.com/oni/隔热砖）
-        max_length: 最终文本最大长度
-
-    Returns:
-        可读的页面内容字符串
-    """
-    logger.info(f"[BWiki API] 从 URL 解析: {url}")
-    path = url.split("?", maxsplit=1)[0].split("#", maxsplit=1)[0]
-    title_encoded = path.rstrip("/").split("/")[-1]
-    page_title = urllib.parse.unquote(title_encoded)
-    parts = url.split("/")
-    try:
-        oni_index = parts.index("oni")
-        site_url = "/".join(parts[:oni_index+1])
-    except ValueError:
-        site_url = url
-    return await parse_bwiki_page_by_api(page_title, site_url, max_length)

@@ -70,11 +70,6 @@ def make_group_id(platform: str, raw: object) -> str:
     return f"{str(platform).lower()}:{KIND_GROUP}:{raw}"
 
 
-def make_group_member_id(platform: str, group_raw: object, member_raw: object) -> str:
-    """构造 ``{platform}:gu:{group}:{member}`` 形式的群内成员 ID。"""
-    return f"{str(platform).lower()}:{KIND_GROUP_MEMBER}:{group_raw}:{member_raw}"
-
-
 def make_bot_id(platform: str) -> str:
     """构造 ``{platform}:bot`` 形式的机器人自身 ID。"""
     return f"{str(platform).lower()}:{KIND_BOT}"
@@ -97,13 +92,6 @@ def split_id(value: object) -> tuple[str, str, str]:
     if matched is None:
         raise ValueError(f"不是命名空间 ID: {value!r}")
     return matched.group("platform"), matched.group("kind"), matched.group("raw") or ""
-
-
-def platform_of(value: object, default: str | None = None) -> str | None:
-    """提取 ID 的平台标识；非命名空间格式返回 ``default``。"""
-    if not is_namespaced(value):
-        return default
-    return split_id(value)[0]
 
 
 def raw_id(value: object) -> str:
@@ -145,14 +133,6 @@ def normalize_group_id(value: object, platform: str = PLATFORM_QQ) -> str:
     return make_group_id(platform, text)
 
 
-def normalize_at_target(value: object, platform: str = PLATFORM_QQ) -> str:
-    """规范化 @ 目标：``all`` 保持原样，其余按用户 ID 处理。"""
-    text = str(value).strip() if value is not None else ""
-    if text == ALL_AT_TARGET:
-        return ALL_AT_TARGET
-    return normalize_user_id(text, platform)
-
-
 def make_conversation_id(user_id: object, group_id: object | None = None) -> str:
     """生成会话键：群聊 ``group_{group_id}``，私聊 ``private_{user_id}``。
 
@@ -166,11 +146,6 @@ def make_conversation_id(user_id: object, group_id: object | None = None) -> str
 def same_id(left: object, right: object, platform: str = PLATFORM_QQ) -> bool:
     """比较两个 ID 是否指向同一实体（两侧都先规范化）。"""
     return normalize_user_id(left, platform) == normalize_user_id(right, platform)
-
-
-def same_group_id(left: object, right: object, platform: str = PLATFORM_QQ) -> bool:
-    """比较两个群组 ID 是否相同（两侧都先规范化）。"""
-    return normalize_group_id(left, platform) == normalize_group_id(right, platform)
 
 
 def short_id(value: object, head: int = 6, tail: int = 4) -> str:

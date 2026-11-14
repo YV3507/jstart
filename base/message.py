@@ -284,26 +284,6 @@ def format_cq_code(cq_type: str, data: dict) -> str:
     return f"[CQ:{cq_type}{params}]"
 
 
-def segment_to_cq_text(seg: IncomingSegment) -> str:
-    """把入站段转成 CQ 码文本；不支持的段返回空串。"""
-    if seg.type == "text":
-        return str(seg.data.get("text") or "")
-    if seg.type in CQ_SUPPORTED_TYPES:
-        return format_cq_code(seg.type, seg.data)
-    return ""
-
-
-def get_cq_native_parsers(adapter: object) -> dict[str, Callable[[dict], object]]:
-    """取适配器声明的「CQ 码 → 平台原生」解析字典。
-
-    适配器可用类属性 ``cq_native_parsers`` 声明，例如 OneBot 把
-    ``at`` 映射为 :class:`OutgoingSegment`；没有该属性的适配器返回
-    空字典（所有 CQ 码按普通文本保留）。
-    """
-    parsers = getattr(adapter, "cq_native_parsers", None)
-    return parsers if isinstance(parsers, dict) else {}
-
-
 def expand_cq_segments(
     segments: list[OutgoingSegment],
     parsers: dict[str, Callable[[dict], object]],
