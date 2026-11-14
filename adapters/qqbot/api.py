@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
+from ._http import make_client
 
 if TYPE_CHECKING:
+    import httpx
+
     from .auth import TokenManager
 
 
@@ -72,7 +74,7 @@ class QQBotAPI:
     def client(self) -> httpx.AsyncClient:
         """惰性创建 HTTP 客户端（调用方负责关闭）。"""
         if self._client is None:
-            self._client = httpx.AsyncClient()
+            self._client = make_client()
         return self._client
 
     async def request(

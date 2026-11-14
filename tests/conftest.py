@@ -21,6 +21,18 @@ def pytest_configure(config):
     _isolate_settings_json()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_tool_results(tmp_path, monkeypatch):
+    """把工具结果落盘根目录重定向到 pytest 临时目录。
+
+    Agent 卸载超长工具结果时会写 data/tool-results/<conversation_id>/；
+    若不加隔离，跑一次全量测试就会在仓库 data/ 下留下 conv_test/test_cid 等垃圾。
+    """
+    monkeypatch.setattr(
+        "utils.text.tool_result_store.DEFAULT_BASE_DIR", tmp_path / "tool-results"
+    )
+
+
 def _clean_nonebot_cache(aggressive: bool = True):
     """清理被 mock 污染的 nonebot 子模块以及缓存了 mock 引用的下游模块。
 

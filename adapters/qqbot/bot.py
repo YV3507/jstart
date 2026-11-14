@@ -17,7 +17,6 @@ import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 from cachetools import TTLCache
 
 from base.bot_protocol import (
@@ -29,6 +28,7 @@ from base.bot_protocol import (
 from base.identity import PLATFORM_QQBOT, make_bot_id, raw_id, short_id
 from utils.infra.logger import logger
 
+from ._http import make_client
 from .api import QQBotAPI, QQBotAPIError
 from .auth import TokenManager
 from .event import (
@@ -94,6 +94,8 @@ def _read_local_media_b64(location: str) -> str:
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    import httpx
+
     from base.events import MessageEvent
     from base.message import IncomingMessage, OutgoingMessage
 
@@ -144,7 +146,7 @@ class QQBotAdapter:
         )
         if self._api is None:
             if self._client is None:
-                self._client = httpx.AsyncClient()
+                self._client = make_client()
                 self._owns_client = True
             if self._token_manager is None:
                 self._token_manager = TokenManager(

@@ -116,6 +116,10 @@ def test_isolated_registry():
 | CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 运行 `ruff check .` 与 `pytest --benchmark-skip`，不收集覆盖率） |
 | 测试子目录 `__init__.py` | **仅顶层存在**，25 个子目录均缺失 |
 
+> 除 ADR-0015 的隔离策略外，`tests/conftest.py` 还有一个 autouse 夹具 `_isolate_tool_results`：
+> 把工具结果落盘根目录（`utils.text.tool_result_store.DEFAULT_BASE_DIR`）重定向到 pytest `tmp_path`，
+> 避免跑测试时在仓库 `data/tool-results/` 下堆积垃圾文件。
+>
 > 测试隔离策略详见 [ADR-0015：测试隔离策略](archive/adr/0015-test-isolation-strategy.md)；`ServiceRegistry.isolate()` 与 `GlobalState.reset()` 的具体用法见上方 [三、编写新测试](#三编写新测试)。实际覆盖率数字需通过 `pytest --cov` 运行时采集。
 
 ---

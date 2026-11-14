@@ -373,6 +373,9 @@ class TestToolResultOffload:
             tempfile.TemporaryDirectory() as tmpdir,
             patch.object(AgentService, "_build_preview_message", return_value="preview_ok"),
             patch("core.services.agent.Path.cwd", return_value=Path(tmpdir)),
+            # conftest 的 autouse 夹具会把落盘根目录重定向到 pytest tmp_path，
+            # 这里显式指回本用例的 tmpdir，以便断言相对路径布局。
+            patch("utils.text.tool_result_store.DEFAULT_BASE_DIR", Path(tmpdir) / "data" / "tool-results"),
         ):
             result = asyncio.run(svc._offload_result(
                 "BIG_CONTENT", "call_xyz", "conv_test"

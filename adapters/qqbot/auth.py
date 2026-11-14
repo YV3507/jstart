@@ -16,10 +16,12 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
-import httpx
+from ._http import make_client
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    import httpx
 
 TOKEN_PATH = "/app/getAppAccessToken"
 DEFAULT_EXPIRES_IN = 7200
@@ -85,7 +87,7 @@ class TokenManager:
     def client(self) -> httpx.AsyncClient:
         """惰性创建 HTTP 客户端（调用方负责在生命周期结束时关闭）。"""
         if self._client is None:
-            self._client = httpx.AsyncClient()
+            self._client = make_client()
         return self._client
 
     async def get_token(self) -> str:
