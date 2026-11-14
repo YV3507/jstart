@@ -152,6 +152,97 @@ async def _iterative_retrieval(
     return all_docs
 
 
+async def _search_without_ai(ctx: "MessageContext", effort: str) -> list[str]:
+    """快速通道：effort=low 或未启用 AI 检索时走原有 FTS5。"""
+    memory_texts = await ctx.memory_service.search_adaptive(
+        ctx.conversation_id, ctx.final_text, effort
+    )
+
+    # P2-4: effort=high 时启用迭代检索增强（非 AI 路径的通用迭代检索）
+    if (
+        effort == "high"
+        and memory_texts
+        and getattr(ctx._cfg, "memory_iterative_retrieval_enable", False)
+        and not ctx._cfg.enable_ai_retrieval
+    ):
+        iterative_docs = await _iterative_retrieval(ctx, ctx.final_text, effort, ctx._cfg)
+        for doc in iterative_docs:
+            if doc not in memory_texts:
+                memory_texts.append(doc)
+        if memory_texts:
+            logger.info(f"迭代检索增强后共 {len(memory_texts)} 条相关记忆")
+
+    if memory_texts:
+        logger.info(f"自适应检索到 {len(memory_texts)} 条相关记忆")
+    return memory_texts
+
+
+async def _search_plan_queries(
+    ctx: "MessageContext",
+    gateway,
+    plan,
+    effort: str,
+    threshold: float,
+) -> tuple[set[str], list[str]]:
+    """按计划中的多条查询召回，并做相关性过滤。"""
+    all_docs: set[str] = set()
+    for query in plan.search_queries[:ctx._cfg.ai_retrieval_max_queries]:
+        if not query:
+            continue
+        docs = await ctx.memory_service.search_adaptive(
+            ctx.conversation_id, query, effort
+        )
+        all_docs.update(docs)
+    scored = await gateway.judge_relevance(ctx.final_text, list(all_docs), ctx._cfg)
+    return all_docs, [doc for doc, score in scored if score >= threshold]
+
+
+async def _gap_fill_retrieval(
+    ctx: "MessageContext",
+    gateway,
+    plan,
+    all_docs: set[str],
+    threshold: float,
+) -> list[str]:
+    """记忆缺失时跨会话补充检索，直到判定为足够或轮次用尽。"""
+    result: list[str] = []
+    for _ in range(ctx._cfg.ai_retrieval_gap_max_retries):
+        for query in plan.search_queries[:ctx._cfg.ai_retrieval_max_queries]:
+            if not query:
+                continue
+            docs = await ctx.memory_service.search_adaptive(
+                "*", query, "medium"  # 跨会话补充
+            )
+            all_docs.update(docs)
+        scored = await gateway.judge_relevance(ctx.final_text, list(all_docs), ctx._cfg)
+        result = [doc for doc, score in scored if score >= threshold]
+        if await gateway.detect_gap(ctx.final_text, result, ctx._cfg):
+            break
+    return result
+
+
+async def _search_with_ai(ctx: "MessageContext", effort: str) -> list[str]:
+    """AI 增强通道：effort=medium/high 时启用。"""
+    from memory.ai_retrieval import AIRetrievalGateway
+
+    history = await get_context_messages(ctx.conversation_id)
+    conversation_history = [m["content"] for m in history[-10:]] if history else []
+
+    gateway = AIRetrievalGateway(ctx.llm_service)
+    plan = await gateway.analyze_context(conversation_history, ctx.final_text, ctx._cfg)
+
+    threshold = ctx._cfg.ai_retrieval_relevance_threshold
+    all_docs, result = await _search_plan_queries(ctx, gateway, plan, effort, threshold)
+
+    if ctx._cfg.ai_retrieval_enable_gap_detection and result:
+        logger.info("AI 检测到记忆缺失，进行补充检索")
+        result = await _gap_fill_retrieval(ctx, gateway, plan, all_docs, threshold)
+
+    if result:
+        logger.info(f"AI 增强检索到 {len(result)} 条相关记忆")
+    return result
+
+
 async def retrieve_memories(ctx: "MessageContext", effort: str) -> list[str]:
     """
     从长期记忆中检索与当前消息相关的历史记忆。
@@ -170,77 +261,9 @@ async def retrieve_memories(ctx: "MessageContext", effort: str) -> list[str]:
         return []
 
     try:
-        # 快速通道：effort=low 或未启用 AI 检索时走原有 FTS5
         if effort == "low" or not ctx._cfg.enable_ai_retrieval:
-            memory_texts = await ctx.memory_service.search_adaptive(
-                ctx.conversation_id, ctx.final_text, effort
-            )
-
-            # P2-4: effort=high 时启用迭代检索增强（非 AI 路径的通用迭代检索）
-            if (
-                effort == "high"
-                and memory_texts
-                and getattr(ctx._cfg, "memory_iterative_retrieval_enable", False)
-                and not ctx._cfg.enable_ai_retrieval
-            ):
-                iterative_docs = await _iterative_retrieval(ctx, ctx.final_text, effort, ctx._cfg)
-                for d in iterative_docs:
-                    if d not in memory_texts:
-                        memory_texts.append(d)
-                if memory_texts:
-                    logger.info(f"迭代检索增强后共 {len(memory_texts)} 条相关记忆")
-
-            if memory_texts:
-                logger.info(f"自适应检索到 {len(memory_texts)} 条相关记忆")
-            return memory_texts
-
-        # AI 增强通道：effort=medium/high 时启用
-        from memory.ai_retrieval import AIRetrievalGateway
-
-        # 获取对话历史
-        history = await get_context_messages(ctx.conversation_id)
-        conversation_history = [m["content"] for m in history[-10:]] if history else []
-
-        gateway = AIRetrievalGateway(ctx.llm_service)
-        plan = await gateway.analyze_context(conversation_history, ctx.final_text, ctx._cfg)
-
-        all_docs = set()
-        for query in plan.search_queries[:ctx._cfg.ai_retrieval_max_queries]:
-            if not query:
-                continue
-            docs = await ctx.memory_service.search_adaptive(
-                ctx.conversation_id, query, effort
-            )
-            all_docs.update(docs)
-
-        # AI 相关性过滤
-        scored = await gateway.judge_relevance(ctx.final_text, list(all_docs), ctx._cfg)
-        threshold = ctx._cfg.ai_retrieval_relevance_threshold
-        result = [doc for doc, score in scored if score >= threshold]
-
-        # 缺失检测与补充检索
-        if ctx._cfg.ai_retrieval_enable_gap_detection and result:
-            is_sufficient = await gateway.detect_gap(ctx.final_text, result, ctx._cfg)
-            if not is_sufficient:
-                logger.info("AI 检测到记忆缺失，进行补充检索")
-                for _ in range(ctx._cfg.ai_retrieval_gap_max_retries):
-                    for query in plan.search_queries[:ctx._cfg.ai_retrieval_max_queries]:
-                        if not query:
-                            continue
-                        docs = await ctx.memory_service.search_adaptive(
-                            "*", query, "medium"  # 跨会话补充
-                        )
-                        all_docs.update(docs)
-                    scored = await gateway.judge_relevance(ctx.final_text, list(all_docs), ctx._cfg)
-                    result = [doc for doc, score in scored if score >= threshold]
-                    # 重新检测是否足够
-                    if await gateway.detect_gap(ctx.final_text, result, ctx._cfg):
-                        continue
-                    break
-
-        if result:
-            logger.info(f"AI 增强检索到 {len(result)} 条相关记忆")
-        return result
+            return await _search_without_ai(ctx, effort)
+        return await _search_with_ai(ctx, effort)
     except Exception as e:
         logger.error(f"AI 检索失败，降级到 FTS5: {e}")
         try:

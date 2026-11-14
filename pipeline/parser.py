@@ -351,66 +351,53 @@ async def _get_message_text_recursive(
         return "（获取消息内容时出错）"
 
 
-async def _get_message_text_recursive_impl(
-    bot_adapter: Any,
-    message_id: int,
-    depth: int,
-    max_depth: int,
-    processed_ids: set,
-) -> str:
-    """_get_message_text_recursive 的实际实现（无外层超时包装）。"""
-    msg_data = await _fetch_msg_with_semaphore(bot_adapter, message_id)
-    logger.debug(f"[递归获取] bot.get_msg 返回成功，message_id={message_id}，字段: {list(msg_data.keys())}")
-
-    # 将原始消息段统一为 dict 列表
+def _normalize_fetched_segments(msg_data: dict, message_id: int) -> list[dict] | None:
+    """把 get_msg 返回的消息统一成 dict 列表；空消息返回 None。"""
     raw_message = msg_data.get("message", [])
-    seg_list: list = []
-
     if raw_message:
         if isinstance(raw_message, list):
-            # array 格式：get_msg 返回 dict 列表
-            seg_list = [_segment_dict(seg.get("type", ""), seg.get("data", {}))
-                        if isinstance(seg, dict)
-                        else {"type": getattr(seg, "type", ""), "data": dict(getattr(seg, "data", {}))}
-                        for seg in raw_message]
-        else:
-            # 兼容非列表格式
-            seg_list = _normalize_segments([raw_message])
-    else:
-        raw_text = msg_data.get("raw_message")
-        if raw_text:
-            logger.debug("[递归获取] message 字段为空，使用 raw_message 字段")
-            seg_list = [_text_segment(raw_text)]
-        else:
-            content = msg_data.get("content")
-            if content:
-                logger.debug("[递归获取] message 字段为空，使用 content 字段")
-                seg_list = [_text_segment(content)]
-            else:
-                logger.warning(f"[递归获取] message_id={message_id} 返回的消息内容为空，无法解析")
-                return "（无法获取消息内容）"
+            return [
+                _segment_dict(seg.get("type", ""), seg.get("data", {}))
+                if isinstance(seg, dict)
+                else {
+                    "type": getattr(seg, "type", ""),
+                    "data": dict(getattr(seg, "data", {})),
+                }
+                for seg in raw_message
+            ]
+        return _normalize_segments([raw_message])
 
-    # 提取当前消息文本（忽略引用部分）
-    current_parts = []
-    after_reply = False
+    raw_text = msg_data.get("raw_message")
+    if raw_text:
+        logger.debug("[递归获取] message 字段为空，使用 raw_message 字段")
+        return [_text_segment(raw_text)]
+    content = msg_data.get("content")
+    if content:
+        logger.debug("[递归获取] message 字段为空，使用 content 字段")
+        return [_text_segment(content)]
+    return None
+
+
+def _extract_current_text(seg_list: list[dict], message_id: int) -> str:
+    """提取当前消息文本：遇到 reply 段即丢弃其之前的文本（引用部分）。"""
+    parts: list[str] = []
     for seg in seg_list:
         if seg["type"] == "reply":
-            current_parts.clear()
-            after_reply = True
-        elif (seg["type"] == "text" and after_reply) or (seg["type"] == "text" and not after_reply):
-            current_parts.append(seg["data"].get("text", ""))
-    current_text = "".join(current_parts).strip()
-    logger.debug(f"[递归获取] message_id={message_id} 当前消息文本: {current_text[:100] if current_text else '(空)'}")
-
-    # 提取转发内容
-    forward_text = await _extract_text_from_message(
-        seg_list, bot_adapter, depth, max_depth
+            parts.clear()
+        elif seg["type"] == "text":
+            parts.append(seg["data"].get("text", ""))
+    text = "".join(parts).strip()
+    logger.debug(
+        f"[递归获取] message_id={message_id} 当前消息文本: "
+        f"{text[:100] if text else '(空)'}"
     )
-    if forward_text:
-        logger.debug(f"[递归获取] message_id={message_id} 包含转发内容: {forward_text[:100]}...")
+    return text
 
-    # 递归获取引用消息内容
-    reply_text = ""
+
+def _find_reply_reference(
+    seg_list: list[dict], msg_data: dict
+) -> tuple[str | None, str]:
+    """找出被引用消息的 id 与内联内容（官方 QQ Bot 平台没有 get_msg）。"""
     reply_id = None
     reply_inline = ""
     for seg in seg_list:
@@ -426,35 +413,81 @@ async def _get_message_text_recursive_impl(
             reply_id = reply_info.get("id")
         elif isinstance(reply_info, str):
             reply_id = reply_info
+    return reply_id, reply_inline
 
+
+async def _resolve_reply_text(
+    bot_adapter: Any,
+    reply_id: str | None,
+    reply_inline: str,
+    depth: int,
+    max_depth: int,
+    processed_ids: set,
+    message_id: int,
+) -> str:
+    """内联内容优先；否则按 id 递归取回被引用消息。"""
     if reply_inline:
-        # 官方 QQ Bot 等平台没有 get_msg，引用内容随事件内联在 reply 段里。
-        reply_text = f"（回复的消息：{reply_inline}）"
         logger.debug("[递归获取] 使用内联引用内容（无需 get_msg）")
-    elif reply_id:
-        logger.debug(f"[递归获取] 消息 {message_id} 中又引用了 {reply_id}，继续递归")
-        try:
-            reply_id_int = int(reply_id)
-        except (ValueError, TypeError):
-            reply_id_int = 0
-        reply_text = await _get_message_text_recursive(
-            bot_adapter, reply_id_int, depth + 1, max_depth, processed_ids.copy()
+        return f"（回复的消息：{reply_inline}）"
+    if not reply_id:
+        return ""
+    logger.debug(f"[递归获取] 消息 {message_id} 中又引用了 {reply_id}，继续递归")
+    try:
+        reply_id_int = int(reply_id)
+    except (ValueError, TypeError):
+        reply_id_int = 0
+    text = await _get_message_text_recursive(
+        bot_adapter, reply_id_int, depth + 1, max_depth, processed_ids.copy()
+    )
+    if not text:
+        return ""
+    logger.debug(f"[递归获取] 递归获得引用内容: {text[:50]}...")
+    return f"（回复的消息：{text}）"
+
+
+async def _get_message_text_recursive_impl(
+    bot_adapter: Any,
+    message_id: int,
+    depth: int,
+    max_depth: int,
+    processed_ids: set,
+) -> str:
+    """_get_message_text_recursive 的实际实现（无外层超时包装）。"""
+    msg_data = await _fetch_msg_with_semaphore(bot_adapter, message_id)
+    logger.debug(
+        f"[递归获取] bot.get_msg 返回成功，message_id={message_id}，"
+        f"字段: {list(msg_data.keys())}"
+    )
+
+    seg_list = _normalize_fetched_segments(msg_data, message_id)
+    if seg_list is None:
+        logger.warning(
+            f"[递归获取] message_id={message_id} 返回的消息内容为空，无法解析"
         )
-        if reply_text:
-            reply_text = f"（回复的消息：{reply_text}）"
-            logger.debug(f"[递归获取] 递归获得引用内容: {reply_text[:50]}...")
+        return "（无法获取消息内容）"
 
-    # 拼接结果
-    parts = []
-    if current_text:
-        parts.append(current_text)
-    if reply_text:
-        parts.append(reply_text)
+    current_text = _extract_current_text(seg_list, message_id)
+
+    forward_text = await _extract_text_from_message(
+        seg_list, bot_adapter, depth, max_depth
+    )
     if forward_text:
-        parts.append(forward_text)
+        logger.debug(
+            f"[递归获取] message_id={message_id} 包含转发内容: "
+            f"{forward_text[:100]}..."
+        )
 
+    reply_id, reply_inline = _find_reply_reference(seg_list, msg_data)
+    reply_text = await _resolve_reply_text(
+        bot_adapter, reply_id, reply_inline, depth, max_depth, processed_ids, message_id
+    )
+
+    parts = [p for p in (current_text, reply_text, forward_text) if p]
     result = _dedup_and_truncate(parts)
-    logger.debug(f"[递归获取] message_id={message_id} 最终解析结果长度={len(result)}，预览: {result[:200] if result else '(空)'}")
+    logger.debug(
+        f"[递归获取] message_id={message_id} 最终解析结果长度={len(result)}，"
+        f"预览: {result[:200] if result else '(空)'}"
+    )
     return result
 
 

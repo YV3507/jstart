@@ -11,6 +11,7 @@ NapCat 扩展管理员命令。
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from nonebot.exception import FinishedException
@@ -24,6 +25,96 @@ if TYPE_CHECKING:
 
     from base.bot_protocol import BotProtocol
     from base.events import MessageEvent
+
+
+_CQ_REPLY_RE = re.compile(r"\[CQ:reply,id=(\d+)\]")
+
+
+def _ids_from_plaintext(event: "MessageEvent") -> tuple[str, str]:
+    """方式1：纯文本参数 /贴表情 <消息ID> <表情ID>。"""
+    parts = event.get_plaintext().split(maxsplit=2)
+    if len(parts) >= 3:
+        return parts[1].strip(), parts[2].strip()
+    return "", ""
+
+
+def _ids_from_segments(segments) -> tuple[str, str]:
+    """方式2：从消息段提取（回复+表情 / 纯表情）。"""
+    message_id = ""
+    emoji_id = ""
+    for seg in segments:
+        if seg.type == "reply" and not message_id:
+            message_id = seg.data.get("id", "")
+        elif seg.type == "face" and not emoji_id:
+            emoji_id = seg.data.get("id", "")
+    return message_id, emoji_id
+
+
+def _reply_id_from_reply_attr(original: object) -> str:
+    reply_attr = getattr(original, "reply", None)
+    if reply_attr is None:
+        return ""
+    msg_id = None
+    if hasattr(reply_attr, "data"):
+        msg_id = reply_attr.data.get("id", "")
+    elif isinstance(reply_attr, dict):
+        msg_id = reply_attr.get("id", "")
+    elif hasattr(reply_attr, "message_id"):
+        msg_id = str(reply_attr.message_id)
+    if msg_id and str(msg_id) != "0":
+        return str(msg_id)
+    return ""
+
+
+def _reply_id_from_original_event(event: "MessageEvent") -> str:
+    """方式3：回复信息不在消息段中（NapCat 在文字+回复时不包含 reply 段）。"""
+    try:
+        original = event.extra.get("original_event")
+        if original is None:
+            return ""
+    except Exception:
+        return ""
+    try:
+        message_id = _reply_id_from_reply_attr(original)
+        if message_id:
+            return message_id
+        raw_msg = getattr(original, "raw_message", "") or ""
+        match = _CQ_REPLY_RE.search(raw_msg)
+        return match.group(1) if match else ""
+    except Exception:
+        return ""
+
+
+def _reply_id_from_raw_elements(event: "MessageEvent") -> str:
+    """方式4：NapCat 专有 raw.elements replyElement（ID 可能非 OneBot 格式）。"""
+    try:
+        raw = event.extra["original_event"].raw
+    except Exception:
+        return ""
+    try:
+        for elem in raw.get("elements", []):
+            reply_elem = elem.get("replyElement") or {}
+            for key in ("replayMsgId", "replayMsgSeq"):
+                val = reply_elem.get(key) or ""
+                if val and str(val) != "0":
+                    return str(val)
+    except Exception:
+        return ""
+    return ""
+
+
+def _resolve_target_ids(event: "MessageEvent") -> tuple[str, str]:
+    """按四种方式依次补齐消息 ID 与表情 ID。"""
+    message_id, emoji_id = _ids_from_plaintext(event)
+    if not message_id or not emoji_id:
+        seg_message_id, seg_emoji_id = _ids_from_segments(event.message.segments)
+        message_id = message_id or seg_message_id
+        emoji_id = emoji_id or seg_emoji_id
+    if not message_id:
+        message_id = _reply_id_from_original_event(event)
+    if not message_id:
+        message_id = _reply_id_from_raw_elements(event)
+    return message_id, emoji_id
 
 
 async def handle_emoji_like(
@@ -43,71 +134,7 @@ async def handle_emoji_like(
     if not await check_admin(event.user_id, finish_func):
         return
 
-    parts = event.get_plaintext().split(maxsplit=2)
-    message_id = None
-    emoji_id = None
-
-    # 方式1：纯文本参数 /贴表情 <消息ID> <表情ID>
-    if len(parts) >= 3:
-        message_id = parts[1].strip()
-        emoji_id = parts[2].strip()
-
-    # 方式2：从消息段提取（回复+表情 / 纯表情）
-    if not message_id or not emoji_id:
-        for seg in event.message.segments:
-            if seg.type == "reply" and not message_id:
-                message_id = seg.data.get("id", "")
-            elif seg.type == "face" and not emoji_id:
-                emoji_id = seg.data.get("id", "")
-
-    # 方式3：回复信息不在消息段中（NapCat 在文字+回复时不包含 reply 段）
-    if not message_id:
-        try:
-            orig = event.extra.get("original_event")
-            if orig is None:
-                raise ValueError("no original event")
-
-            # 3a. 检查事件对象是否有 reply 属性
-            reply_attr = getattr(orig, "reply", None)
-            if reply_attr is not None:
-                # reply 可能是 MessageSegment 或类似对象
-                msg_id = None
-                if hasattr(reply_attr, "data"):
-                    msg_id = reply_attr.data.get("id", "")
-                elif isinstance(reply_attr, dict):
-                    msg_id = reply_attr.get("id", "")
-                elif hasattr(reply_attr, "message_id"):
-                    msg_id = str(reply_attr.message_id)
-                if msg_id and str(msg_id) != "0":
-                    message_id = str(msg_id)
-
-            # 3b. 尝试从 raw 中提取 CQ:reply
-            if not message_id:
-                raw_msg = getattr(orig, "raw_message", "") or ""
-                import re
-                m = re.search(r"\[CQ:reply,id=(\d+)\]", raw_msg)
-                if m:
-                    message_id = m.group(1)
-
-        except Exception:
-            pass
-
-    # 方式4：NapCat 专有 raw.elements replyElement（ID 可能非 OneBot 格式）
-    if not message_id:
-        try:
-            raw = event.extra["original_event"].raw
-            for elem in raw.get("elements", []):
-                reply_elem = elem.get("replyElement") or {}
-                for key in ("replayMsgId", "replayMsgSeq"):
-                    val = reply_elem.get(key) or ""
-                    if val and str(val) != "0":
-                        message_id = str(val)
-                        break
-                if message_id:
-                    break
-        except Exception:
-            pass
-
+    message_id, emoji_id = _resolve_target_ids(event)
     if not message_id or not emoji_id:
         await finish_func("用法：/贴表情 <消息ID> <表情ID>\n"
                           "  或回复目标消息后发送 /贴表情 + 表情")

@@ -53,6 +53,161 @@ from utils.infra.logger import logger
 from utils.state import bg_tasks
 
 
+def _search_select_sql(where_clause: str) -> str:
+    """拼出三层搜索共用的 SELECT 前缀。"""
+    return (
+        "SELECT mf.content, mf.timestamp, mf.role, "
+        "COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
+        "FROM memory_fts mf "
+        f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
+        f"WHERE {where_clause} "
+    )
+
+
+def _search_filters(
+    conversation_id: str, source_type: str | None
+) -> tuple[str, str, list]:
+    """返回 (会话过滤条件, 来源过滤条件, 查询参数列表)。"""
+    if conversation_id == "*":
+        conv_filter = "1=1"
+        conv_params: list = []
+    else:
+        conv_filter = "mf.conversation_id = ?"
+        conv_params = [conversation_id]
+    if source_type:
+        conv_params.append(source_type)
+        return conv_filter, "AND mf.source_type = ?", conv_params
+    return conv_filter, "", conv_params
+
+
+def _escape_fts_tokens(tokens: list[str]) -> list[str]:
+    """把查询词清洗成 FTS5 短语（去掉语法字符并加引号）。"""
+    escaped = []
+    for token in tokens:
+        sanitized = token.replace('"', " ")
+        for ch in "[]()*^$~{}:&|!?":
+            sanitized = sanitized.replace(ch, " ")
+        sanitized = sanitized.strip()
+        if sanitized:
+            escaped.append(f'"{sanitized}"')
+    return escaped
+
+
+def _prepare_fts_query(
+    query: str, enhanced: bool
+) -> tuple[str, list[str]] | None:
+    """返回 (FTS5 MATCH 表达式, 原始词列表)；无有效词时返回 None。"""
+    raw_tokens = query.split()
+    if not raw_tokens:
+        return None
+    escaped_tokens = _escape_fts_tokens(expand_query(query, enhanced).split())
+    if not escaped_tokens:
+        return None
+    return " OR ".join(escaped_tokens), raw_tokens
+
+
+def _escape_like_terms(raw_tokens: list[str]) -> list[str]:
+    """转义 LIKE 通配符：用户查询含 % 或 _（如 "100% 完成"）时会被当作
+    通配符，导致搜索结果严重扩大/失真。转义后必须显式声明 ESCAPE 子句，
+    否则反斜杠按字面字符处理。
+    """
+    params = []
+    for token in raw_tokens:
+        term = token.strip('"')
+        if len(term) < 2:
+            continue
+        escaped = term.replace("%", "\\%").replace("_", "\\_")
+        params.append(f"%{escaped}%")
+    return params
+
+
+async def _fts_search(
+    conn, cleaned_query: str, conv_filter: str, type_filter: str,
+    conv_params: list, exclude_before: float, limit: int,
+):
+    sql = _search_select_sql(
+        f"mf.content MATCH ? AND {conv_filter} {type_filter} AND mf.timestamp < ? "
+        "ORDER BY rank LIMIT ?"
+    )
+    cursor = await conn.execute(sql, (cleaned_query, *conv_params, exclude_before, limit))
+    return await cursor.fetchall()
+
+
+async def _like_search(
+    conn, raw_tokens: list[str], conv_filter: str, type_filter: str,
+    conv_params: list, exclude_before: float, limit: int,
+):
+    like_params = _escape_like_terms(raw_tokens)
+    if not like_params:
+        return []
+    # 每个 LIKE 单独声明 ESCAPE，确保转义对全部条件生效
+    like_placeholders = " OR ".join(
+        "mf.content LIKE ? ESCAPE '\\'" for _ in like_params
+    )
+    sql = _search_select_sql(
+        f"({like_placeholders}) AND {conv_filter} {type_filter} AND mf.timestamp < ? "
+        "ORDER BY mf.timestamp DESC LIMIT ?"
+    )
+    cursor = await conn.execute(
+        sql, tuple(like_params + conv_params + [exclude_before, limit])
+    )
+    return await cursor.fetchall()
+
+
+async def _recent_rows(
+    conn, conv_filter: str, type_filter: str,
+    conv_params: list, exclude_before: float, limit: int,
+):
+    sql = _search_select_sql(
+        f"{conv_filter} {type_filter} AND mf.timestamp < ? "
+        "ORDER BY mf.timestamp DESC LIMIT ?"
+    )
+    cursor = await conn.execute(sql, (*conv_params, exclude_before, limit))
+    return await cursor.fetchall()
+
+
+def _rank_search_rows(
+    rows, query: str, cfg, now: float, sort_mode: str, top_k: int
+) -> list[str]:
+    """按组合加权评分排序（时间/重要性/访问频次/角色/CJK 相关性）。"""
+    from memory.file_utils import cjk_relevance_boost
+
+    entries = []
+    for content, ts, role, access_count, importance_val in rows:
+        boost = 0.0
+        if cfg.file_memory_enhanced_search and ts:
+            boost = cjk_relevance_boost(query, content)
+        entries.append(MemoryScoreInput(
+            content=content,
+            timestamp=ts,
+            role=role,
+            access_count=access_count or 0,
+            importance=importance_val or 0.0,
+            boost=boost,
+        ))
+
+    combined = rank_memories(
+        entries,
+        now=now,
+        sort_mode=sort_mode,
+        weights=MemoryRankWeights(
+            time=cfg.memory_rank_weight_time,
+            importance=cfg.memory_rank_weight_importance,
+            access=cfg.memory_rank_weight_access,
+            role_bonus=cfg.memory_rank_role_bonus,
+        ),
+    )
+    return combined[:top_k]
+
+
+def _log_search(query: str, sort_mode: str, count: int, t0: float) -> None:
+    _elapsed = (time.perf_counter() - t0) * 1000
+    logger.debug(
+        f"[Memory] FTS5 搜索 | sort_mode={sort_mode} | query={query[:30]} | "
+        f"结果={count} | 耗时={_elapsed:.1f}ms"
+    )
+
+
 class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMixin, MemoryBackend):
     """文件记忆后端（默认实现）。
 
@@ -422,6 +577,7 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
         Returns:
             搜索到的记忆文本列表，按综合评分降序排列
         """
+
         _t0 = time.perf_counter()
         if not query or not query.strip():
             return []
@@ -431,125 +587,40 @@ class FileMemoryBackend(FileAdminMixin, FilePersonalityMixin, FileMaintenanceMix
             now = time.time()
             exclude_before = now - cfg.memory_search_recent_exclude_seconds
 
-            is_global = conversation_id == "*"
-            conv_filter = "1=1" if is_global else "mf.conversation_id = ?"
-            conv_params = [] if is_global else [conversation_id]
-
-            if source_type:
-                type_filter = "AND mf.source_type = ?"
-                conv_params.append(source_type)
-            else:
-                type_filter = ""
-
-            raw_tokens = query.strip().split()
-            if not raw_tokens:
-                return []
-
-            expanded_query = expand_query(query.strip(), cfg.file_memory_enhanced_search)
-            tokens = expanded_query.split()
-            escaped_tokens = []
-            for t in tokens:
-                sanitized = t.replace('"', " ")
-                for ch in "[]()*^$~{}:&|!?":
-                    sanitized = sanitized.replace(ch, " ")
-                sanitized = sanitized.strip()
-                if sanitized:
-                    escaped_tokens.append(f'"{sanitized}"')
-            if not escaped_tokens:
-                return []
-            cleaned_query = " OR ".join(escaped_tokens)
-
-            cursor = await conn.execute(
-                f"SELECT mf.content, mf.timestamp, mf.role, "
-                f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
-                f"FROM memory_fts mf "
-                f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
-                f"WHERE mf.content MATCH ? AND {conv_filter} {type_filter} AND mf.timestamp < ? "
-                f"ORDER BY rank "
-                f"LIMIT ?",
-                (cleaned_query, *conv_params, exclude_before, top_k * 2),
+            conv_filter, type_filter, conv_params = _search_filters(
+                conversation_id, source_type
             )
-            rows = await cursor.fetchall()
+            prepared = _prepare_fts_query(
+                query.strip(), cfg.file_memory_enhanced_search
+            )
+            if prepared is None:
+                return []
+            cleaned_query, raw_tokens = prepared
+
+            rows = await _fts_search(
+                conn, cleaned_query, conv_filter, type_filter,
+                conv_params, exclude_before, top_k * 2,
+            )
 
             if not rows and cfg.file_memory_enhanced_search:
-                like_terms = [t.strip('"') for t in raw_tokens if len(t.strip('"')) >= 2]
-                if like_terms:
-                    # 每个 LIKE 单独声明 ESCAPE，确保转义对全部条件生效
-                    like_placeholders = " OR ".join(
-                        "mf.content LIKE ? ESCAPE '\\'" for _ in like_terms
-                    )
-                    # 转义 LIKE 通配符：用户查询含 % 或 _（如 "100% 完成"）时
-                    # 会被当作 SQL 通配符，导致搜索结果严重扩大/失真。
-                    # 转义后必须显式声明 ESCAPE 子句，否则 '\' 按字面字符处理。
-                    # 注意：转义计算放在 f-string 之外，f-string 表达式内不允许
-                    # 出现反斜杠转义（Python 3.10/3.11 语法限制，3.12+ PEP701 才放开），
-                    # 否则在声明支持的 Python 3.10/3.11 环境下直接 SyntaxError。
-                    like_params = []
-                    for t in like_terms:
-                        escaped = t.replace("%", "\\%").replace("_", "\\_")
-                        like_params.append(f"%{escaped}%")
-                    cursor = await conn.execute(
-                        f"SELECT mf.content, mf.timestamp, mf.role, "
-                        f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
-                        f"FROM memory_fts mf "
-                        f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
-                        f"WHERE ({like_placeholders}) AND {conv_filter} {type_filter} AND mf.timestamp < ? "
-                        f"ORDER BY mf.timestamp DESC "
-                        f"LIMIT ?",
-                        tuple(like_params + conv_params + [exclude_before, top_k]),
-                    )
-                    rows = await cursor.fetchall()
-            if not rows:
-                cursor = await conn.execute(
-                    f"SELECT mf.content, mf.timestamp, mf.role, "
-                    f"COALESCE(mm.access_count, 0), COALESCE(mm.importance, 0) "
-                    f"FROM memory_fts mf "
-                    f"LEFT JOIN memory_meta mm ON mm.doc_id = {DOC_ID_SQL_EXPR} "
-                    f"WHERE {conv_filter} {type_filter} AND mf.timestamp < ? "
-                    f"ORDER BY mf.timestamp DESC "
-                    f"LIMIT ?",
-                    (*conv_params, exclude_before, top_k),
+                rows = await _like_search(
+                    conn, raw_tokens, conv_filter, type_filter,
+                    conv_params, exclude_before, top_k,
                 )
-                rows = await cursor.fetchall()
-
-            from memory.file_utils import cjk_relevance_boost
+            if not rows:
+                rows = await _recent_rows(
+                    conn, conv_filter, type_filter,
+                    conv_params, exclude_before, top_k,
+                )
 
             # sort_mode == "relevance": 按 FTS5 rank 原始顺序返回，不外加加权
             if sort_mode == "relevance":
-                rows_list = list(rows)
-                result = [content for content, *_ in rows_list[:top_k]]
-                _elapsed = (time.perf_counter() - _t0) * 1000
-                logger.debug(f"[Memory] FTS5 搜索 | sort_mode=relevance | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
+                result = [content for content, *_ in rows[:top_k]]
+                _log_search(query, sort_mode, len(result), _t0)
                 return result
 
-            entries = []
-            for content, ts, role, access_count, importance_val in rows:
-                boost = 0.0
-                if cfg.file_memory_enhanced_search and ts:
-                    boost = cjk_relevance_boost(query, content)
-                entries.append(MemoryScoreInput(
-                    content=content,
-                    timestamp=ts,
-                    role=role,
-                    access_count=access_count or 0,
-                    importance=importance_val or 0.0,
-                    boost=boost,
-                ))
-
-            combined = rank_memories(
-                entries,
-                now=now,
-                sort_mode=sort_mode,
-                weights=MemoryRankWeights(
-                    time=cfg.memory_rank_weight_time,
-                    importance=cfg.memory_rank_weight_importance,
-                    access=cfg.memory_rank_weight_access,
-                    role_bonus=cfg.memory_rank_role_bonus,
-                ),
-            )
-            result = combined[:top_k]
-            _elapsed = (time.perf_counter() - _t0) * 1000
-            logger.debug(f"[Memory] FTS5 搜索 | sort_mode={sort_mode} | query={query[:30]} | 结果={len(result)} | 耗时={_elapsed:.1f}ms")
+            result = _rank_search_rows(rows, query, cfg, now, sort_mode, top_k)
+            _log_search(query, sort_mode, len(result), _t0)
             return result
 
         except Exception as e:

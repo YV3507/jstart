@@ -170,14 +170,104 @@ def _first_element_msg_idx(payload: Mapping[str, Any]) -> str:
     return ""
 
 
+def _parse_message_type(payload: Mapping[str, Any]) -> int:
+    try:
+        return int(payload.get("message_type") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _quoted_reply_segment(
+    payload: Mapping[str, Any], scene_ext: Mapping[str, Any], message_type: int
+) -> IncomingSegment | None:
+    """引用消息：官方事件把被引用内容内嵌在 msg_elements（message_type=103），
+    转成 reply 段并带上内联文本，管线据此拼「（回复的消息：...）」，
+    无需 get_msg（官方无此接口）。
+    """
+    if message_type != 103 and not scene_ext.get("ref_msg_idx"):
+        return None
+    quoted_text = _quoted_text(payload)
+    if not quoted_text:
+        return None
+    reply_id = scene_ext.get("ref_msg_idx") or _first_element_msg_idx(payload)
+    return IncomingSegment(
+        "reply",
+        {"id": reply_id, "content": quoted_text, "text": quoted_text},
+    )
+
+
+def _mention_segments(content: str) -> list[IncomingSegment]:
+    """把 content 中的 at 标记还原成 at 段（含 @全体）。"""
+    segments: list[IncomingSegment] = []
+    for marker in _AT_MARKER_RE.findall(content):
+        if marker == "all":
+            segments.append(IncomingSegment("at", {"qq": ALL_AT_TARGET}))
+        else:
+            segments.append(
+                IncomingSegment("at", {"qq": make_user_id(PLATFORM_QQBOT, marker)})
+            )
+    return segments
+
+
+def _detect_at_self(
+    event_type: str, payload: Mapping[str, Any], content: str
+) -> bool:
+    """判断这条消息是否 @ 了机器人。
+
+    全量模式：mentions 是被 @ 的用户列表（含机器人自身时其 bot=True）。
+    默认模式：GROUP_AT_MESSAGE_CREATE 本身就代表「@ 了机器人」，
+    且 content 已被去除 @ 前缀、mentions 不含机器人自身。
+    """
+    if event_type == EVENT_GROUP_AT_MESSAGE_CREATE:
+        return True
+    for mention in payload.get("mentions") or ():
+        if isinstance(mention, Mapping) and mention.get("bot"):
+            return True
+    return "<@all>" in content
+
+
+def _build_segments(
+    payload: Mapping[str, Any],
+    message_type: int,
+    content: str,
+    quoted: IncomingSegment | None,
+) -> list[IncomingSegment]:
+    segments: list[IncomingSegment] = []
+    if quoted is not None:
+        segments.append(quoted)
+    if content:
+        segments.append(IncomingSegment("text", {"text": content}))
+    segments.extend(_mention_segments(content))
+    segments.extend(_attachment_segments(payload.get("attachments")))
+    return segments
+
+
+def _build_extra(
+    event_type: str,
+    openid: str,
+    scene_ext: Mapping[str, Any],
+    at_self: bool,
+) -> dict[str, Any]:
+    return {
+        "platform": PLATFORM_QQBOT,
+        "qqbot_event": event_type,
+        "qqbot_openid": openid,
+        "msg_idx": scene_ext.get("msg_idx", ""),
+        "ref_msg_idx": scene_ext.get("ref_msg_idx", ""),
+        "auth_token": scene_ext.get("auth_token", ""),
+        "message_scene_ext": scene_ext,
+        "at_self": at_self,
+    }
+
+
 def convert_message_event(
     event: Mapping[str, Any], self_id: str = ""
 ) -> MessageEvent:
-    """把官方消息事件转换为协议无关 ``MessageEvent``。
+    """把官方消息事件转换为协议无关 MessageEvent。
 
     Args:
-        event: WebSocket 下发的事件（``{t, d, ...}``）或直接的 ``d`` 载荷。
-        self_id: 机器人自身命名空间 ID，缺省为 ``qqbot:bot``。
+        event: WebSocket 下发的事件（形如 {t, d, ...}）或直接的 d 载荷。
+        self_id: 机器人自身命名空间 ID，缺省为 qqbot:bot。
 
     Raises:
         QQBotEventError: 缺少事件类型/id/openid 等必要字段。
@@ -197,60 +287,23 @@ def convert_message_event(
 
     content = str(payload.get("content") or "")
     scene_ext = message_scene_ext(payload)
-    segments: list[IncomingSegment] = []
-    try:
-        message_type = int(payload.get("message_type") or 0)
-    except (TypeError, ValueError):
-        message_type = 0
-    # 引用消息：官方事件把被引用内容内嵌在 msg_elements（message_type=103），
-    # 转成 reply 段并带上内联文本，管线据此拼「（回复的消息：...）」，
-    # 无需 get_msg（官方无此接口）。
-    if message_type == 103 or scene_ext.get("ref_msg_idx"):
-        quoted_text = _quoted_text(payload)
-        if quoted_text:
-            reply_id = scene_ext.get("ref_msg_idx") or _first_element_msg_idx(payload)
-            segments.append(
-                IncomingSegment(
-                    "reply",
-                    {"id": reply_id, "content": quoted_text, "text": quoted_text},
-                )
-            )
-    if content:
-        segments.append(IncomingSegment("text", {"text": content}))
-    # 全量模式：content 中 @ 变成 ``<@member_openid>`` / ``<@all>``，
-    # mentions 是被 @ 的用户列表（含机器人自身时其 bot=True）。
-    # 默认模式：GROUP_AT_MESSAGE_CREATE 本身就代表「@ 了机器人」，
-    # 且 content 已被去除 @ 前缀、mentions 不含机器人自身。
-    at_self = event_type == EVENT_GROUP_AT_MESSAGE_CREATE
-    if not at_self:
-        for mention in payload.get("mentions") or ():
-            if isinstance(mention, Mapping) and mention.get("bot"):
-                at_self = True
-                break
-        if not at_self and "<@all>" in content:
-            at_self = True
-    for marker in _AT_MARKER_RE.findall(content):
-        if marker == "all":
-            segments.append(IncomingSegment("at", {"qq": ALL_AT_TARGET}))
-        else:
-            segments.append(
-                IncomingSegment(
-                    "at", {"qq": make_user_id(PLATFORM_QQBOT, marker)}
-                )
-            )
-    segments.extend(_attachment_segments(payload.get("attachments")))
+    message_type = _parse_message_type(payload)
 
-    extra: dict[str, Any] = {
-        "platform": PLATFORM_QQBOT,
-        "qqbot_event": event_type,
-        "qqbot_openid": openid,
-        "msg_idx": scene_ext.get("msg_idx", ""),
-        "ref_msg_idx": scene_ext.get("ref_msg_idx", ""),
-        "auth_token": scene_ext.get("auth_token", ""),
-        "message_scene_ext": scene_ext,
-        "at_self": at_self,
-    }
+    segments = _build_segments(
+        payload,
+        message_type,
+        content,
+        _quoted_reply_segment(payload, scene_ext, message_type),
+    )
+    extra = _build_extra(
+        event_type,
+        openid,
+        scene_ext,
+        _detect_at_self(event_type, payload, content),
+    )
+
     is_group = event_type in GROUP_MESSAGE_EVENTS
+    group_id = None
     if is_group:
         group_openid = str(
             payload.get("group_openid") or payload.get("group_id") or ""
@@ -258,25 +311,15 @@ def convert_message_event(
         if not group_openid:
             raise QQBotEventError(f"{event_type}: 群事件缺少 group_openid")
         extra["qqbot_group_openid"] = group_openid
-        return MessageEvent(
-            message_id=message_id,
-            user_id=make_user_id(PLATFORM_QQBOT, openid),
-            self_id=self_id or make_bot_id(PLATFORM_QQBOT),
-            is_group=True,
-            message=IncomingMessage(segments),
-            group_id=make_group_id(PLATFORM_QQBOT, group_openid),
-            raw_text=content,
-            user_name=str(author.get("username") or ""),
-            extra=extra,
-        )
+        group_id = make_group_id(PLATFORM_QQBOT, group_openid)
 
     return MessageEvent(
         message_id=message_id,
         user_id=make_user_id(PLATFORM_QQBOT, openid),
         self_id=self_id or make_bot_id(PLATFORM_QQBOT),
-        is_group=False,
+        is_group=is_group,
         message=IncomingMessage(segments),
-        group_id=None,
+        group_id=group_id,
         raw_text=content,
         user_name=str(author.get("username") or ""),
         extra=extra,

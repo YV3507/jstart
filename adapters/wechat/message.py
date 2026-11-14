@@ -249,6 +249,41 @@ def _resolve_image_label(file_path: str | None, use_meme_label: bool = True) -> 
     return "[图片]"
 
 
+def _segment_text(seg: object, use_meme_label: bool) -> str | None:
+    """把单个消息段转成文本；返回 None 表示该段不产生文本。"""
+    from base.message import OutgoingSegment
+
+    if isinstance(seg, OutgoingSegment):
+        seg_type = seg.type
+        seg_data = seg.data
+    elif isinstance(seg, dict):
+        seg_type = seg.get("type", "")
+        seg_data = seg.get("data", {})
+    elif isinstance(seg, str):
+        return seg
+    else:
+        return None
+
+    if seg_type == "text":
+        return seg_data.get("text", "")
+    if seg_type == "image":
+        return _resolve_image_label(seg_data.get("file", ""), use_meme_label)
+    if seg_type == "face":
+        return "[表情]"
+    if seg_type == "record":
+        return "[语音]"
+    if seg_type == "at":
+        return f"[@{seg_data.get('qq', '')}]"
+    if seg_type == "reply":
+        return "[引用]"
+    if seg_type == "mface":
+        if use_meme_label:
+            key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
+            return f"[{key}]"
+        return "[表情]"
+    return seg_data.get("text", "") or None
+
+
 def onebot_message_to_text(message, use_meme_label: bool = True) -> str:
     """
     将 OneBot V11 message 字段转换为纯文本（用于发送到微信）。
@@ -281,64 +316,11 @@ def onebot_message_to_text(message, use_meme_label: bool = True) -> str:
         return message
 
     if isinstance(message, list):
-        parts = []
+        parts: list[str] = []
         for seg in message:
-            if isinstance(seg, OutgoingSegment):
-                seg_type = seg.type
-                seg_data = seg.data
-                if seg_type == "text":
-                    parts.append(seg_data.get("text", ""))
-                elif seg_type == "image":
-                    label = _resolve_image_label(seg_data.get("file", ""), use_meme_label)
-                    parts.append(label)
-                elif seg_type == "face":
-                    parts.append("[表情]")
-                elif seg_type == "record":
-                    parts.append("[语音]")
-                elif seg_type == "at":
-                    qq = seg_data.get("qq", "")
-                    parts.append(f"[@{qq}]")
-                elif seg_type == "reply":
-                    parts.append("[引用]")
-                elif seg_type == "mface":
-                    if use_meme_label:
-                        key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
-                        parts.append(f"[{key}]")
-                    else:
-                        parts.append("[表情]")
-                else:
-                    text_val = seg_data.get("text", "")
-                    if text_val:
-                        parts.append(text_val)
-            elif isinstance(seg, dict):
-                seg_type = seg.get("type", "")
-                seg_data = seg.get("data", {})
-                if seg_type == "text":
-                    parts.append(seg_data.get("text", ""))
-                elif seg_type == "image":
-                    label = _resolve_image_label(seg_data.get("file", ""), use_meme_label)
-                    parts.append(label)
-                elif seg_type == "face":
-                    parts.append("[表情]")
-                elif seg_type == "record":
-                    parts.append("[语音]")
-                elif seg_type == "at":
-                    qq = seg_data.get("qq", "")
-                    parts.append(f"[@{qq}]")
-                elif seg_type == "reply":
-                    parts.append("[引用]")
-                elif seg_type == "mface":
-                    if use_meme_label:
-                        key = seg_data.get("key", "") or seg_data.get("summary", "[商城表情]")
-                        parts.append(f"[{key}]")
-                    else:
-                        parts.append("[表情]")
-                else:
-                    text_val = seg_data.get("text", "")
-                    if text_val:
-                        parts.append(text_val)
-            elif isinstance(seg, str):
-                parts.append(seg)
+            text = _segment_text(seg, use_meme_label)
+            if text is not None:
+                parts.append(text)
         return "".join(parts) if parts else "[空消息]"
 
     return str(message)
