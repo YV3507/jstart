@@ -54,6 +54,194 @@ def _extract_json(content: str) -> dict:
         raise
 
 
+_RECENT_FACTS_JSON = "recent_facts.json"
+_SAMPLE_MESSAGE_LIMIT = 20
+_SAMPLE_MESSAGE_CHARS = 200
+_NARRATIVE_MIN_RECORDS = 10
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _atomic_write(path, text: str) -> None:
+    """临时文件 + os.replace 原子写回，避免写入中途损坏。"""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def _filter_by_retention(all_records: list[dict], retention_days: int) -> list[dict]:
+    """按保留天数过滤记录；retention_days <= 0 表示不过滤。"""
+    if retention_days <= 0:
+        return all_records
+    cutoff = time.time() - retention_days * 86400
+    return [r for r in all_records if r.get("timestamp", 0) >= cutoff]
+
+
+def _collect_conversation_stats(all_records: list[dict]) -> defaultdict:
+    """按会话聚合消息数、用户集合与时间跨度。"""
+    stats = defaultdict(
+        lambda: {"count": 0, "user_ids": set(), "time_range": [float("inf"), 0]}
+    )
+    for rec in all_records:
+        conv_id = rec["conversation_id"]
+        stats[conv_id]["count"] += 1
+        uid = rec.get("user_id", "")
+        if uid:
+            stats[conv_id]["user_ids"].add(uid)
+        ts = rec.get("timestamp", 0)
+        stats[conv_id]["time_range"][0] = min(stats[conv_id]["time_range"][0], ts)
+        stats[conv_id]["time_range"][1] = max(stats[conv_id]["time_range"][1], ts)
+    return stats
+
+
+def _collect_sample_messages(all_records: list[dict]) -> list[str]:
+    """取最早的若干条对话作为样例片段。"""
+    samples: list[str] = []
+    for rec in all_records:
+        if len(samples) >= _SAMPLE_MESSAGE_LIMIT:
+            break
+        if rec.get("role") in ("user", "assistant"):
+            content = rec.get("content", "")
+            if content:
+                samples.append(f"[{rec['role']}] {content[:_SAMPLE_MESSAGE_CHARS]}")
+    return samples
+
+
+def _group_records_by_user(all_records: list[dict]) -> dict[str, list[dict]]:
+    """按 user_id 分组，忽略没有 user_id 的记录。"""
+    groups: defaultdict = defaultdict(list)
+    for rec in all_records:
+        uid = rec.get("user_id", "")
+        if uid:
+            groups[uid].append(rec)
+    return groups
+
+
+def _render_recent_only_facts(recent_facts: dict[str, list[str]], now_iso: str) -> str:
+    """只有近期发现事实时的人格文件内容。"""
+    text = f"# 用户事实\n\n> 自动整理生成 · {now_iso}\n\n"
+    for uid, facts in sorted(recent_facts.items()):
+        text += f"## 用户 {uid}\n"
+        text += "- 近期发现:\n"
+        for fact in facts:
+            text += f"  - {fact}\n"
+        text += "\n"
+    return text
+
+
+def _render_core_facts(
+    stats: dict, total: int, samples: list[str], now_iso: str, retention_days: int
+) -> str:
+    """生成 core_facts.md 的内容（概览 + 会话分布 + 对话样例）。"""
+    retention_note = (
+        f"\n> 仅展示近 {retention_days} 天的活跃记录\n" if retention_days > 0 else ""
+    )
+    text = (
+        f"# 核心人格事实\n\n"
+        f"> 自动整理生成 · {now_iso}{retention_note}"
+        f"\n## 概览\n\n"
+        f"- 总消息数: {total}\n"
+        f"- 总会话数: {len(stats)}\n\n"
+        f"## 会话分布\n\n"
+        f"| 会话 | 消息数 | 用户 | 时间跨度 |\n"
+        f"|------|--------|------|----------|\n"
+    )
+    for conv_id, s in sorted(
+        stats.items(), key=lambda x: x[1]["time_range"][1], reverse=True
+    ):
+        users = ", ".join(s["user_ids"]) if s["user_ids"] else "(未知)"
+        ts_start, ts_end = s["time_range"]
+        time_start = (
+            datetime.fromtimestamp(ts_start, tz=timezone.utc).strftime("%Y-%m-%d")
+            if ts_start != float("inf")
+            else "?"
+        )
+        time_end = (
+            datetime.fromtimestamp(ts_end, tz=timezone.utc).strftime("%Y-%m-%d")
+            if ts_end != 0
+            else "?"
+        )
+        text += (
+            f"| {conv_id[:32]} | {s['count']} | {users} | "
+            f"{time_start} ~ {time_end} |\n"
+        )
+    text += "\n## 对话样例片段\n\n```\n"
+    for msg in samples:
+        text += f"{msg}\n"
+    text += "```\n"
+    return text
+
+
+def _render_user_facts(
+    user_groups: dict[str, list[dict]],
+    recent_facts: dict[str, list[str]],
+    now_iso: str,
+) -> str:
+    """生成 user_facts.md 的内容（每个用户的消息数与样例）。"""
+    text = f"# 用户事实\n\n> 自动整理生成 · {now_iso}\n\n"
+    for uid, records in sorted(user_groups.items()):
+        sample = [r["content"][:150] for r in records[-5:] if r.get("content")]
+        text += f"## 用户 {uid}\n"
+        text += f"- 消息数: {len(records)}\n"
+        for msg in sample:
+            text += f"- {msg}\n"
+        recent = recent_facts.get(uid, [])
+        if recent:
+            text += "- 近期发现:\n"
+            for fact in recent:
+                text += f"  - {fact}\n"
+        text += "\n"
+    return text
+
+
+async def _clear_recent_facts(recent_facts, lock, personality_dir) -> None:
+    """清空内存中的近期事实并删除落盘副本。"""
+    async with lock:
+        recent_facts.clear()
+    facts_json = personality_dir / _RECENT_FACTS_JSON
+    if facts_json.exists():
+        facts_json.unlink()
+
+
+async def _append_narrative_summary(
+    personality_dir,
+    total: int,
+    conversation_count: int,
+    user_groups: dict[str, list[dict]],
+    samples: list[str],
+    cfg: Any,
+) -> None:
+    """用 LLM 生成叙事摘要并追加到 core_facts.md（失败只记日志）。"""
+    try:
+        user_names = []
+        for uid, recs in sorted(
+            user_groups.items(), key=lambda x: len(x[1]), reverse=True
+        ):
+            name = recs[-1].get("user_name", "") or uid
+            user_names.append(f"{name}({len(recs)}条)")
+        users_str = ", ".join(user_names[:5])
+        samples_str = "\n".join(m for m in samples[:10])
+        persona_text = getattr(cfg, "system_prompt", "") or ""
+        narrative = await generate_narrative_summary(
+            total=total,
+            conversations=conversation_count,
+            users=users_str,
+            samples=samples_str,
+            persona=persona_text,
+            cfg=cfg,
+        )
+        if not narrative:
+            return
+        core_file = personality_dir / "core_facts.md"
+        existing = core_file.read_text(encoding="utf-8")
+        _atomic_write(core_file, existing + f"\n\n## 小叽的记忆\n\n{narrative}\n")
+        logger.debug("叙事摘要已追加到 core_facts.md")
+    except Exception as e:
+        logger.error(f"生成叙事摘要失败: {e}")
+
+
 class FilePersonalityMixin:
     """人格文件生成与实体关系提取混入。"""
     if TYPE_CHECKING:
@@ -67,147 +255,58 @@ class FilePersonalityMixin:
         """汇总记忆记录生成 core_facts.md 与 user_facts.md（记录量大时追加叙事摘要）。"""
         self._personality_dir.mkdir(parents=True, exist_ok=True)
 
-        now = time.time()
-        if retention_days > 0:
-            cutoff = now - retention_days * 86400
-            all_records = [r for r in all_records if r.get("timestamp", 0) >= cutoff]
-
+        records = _filter_by_retention(all_records, retention_days)
         has_recent = bool(self._recent_facts)
-        if not all_records and not has_recent:
+        if not records and not has_recent:
             logger.debug("人格文件：无活跃记录，跳过更新")
             return
 
-        if not all_records and has_recent:
+        now_iso = _utc_now_iso()
+        if not records:
             logger.debug("人格文件：仅更新近期发现事实")
-            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-            user_facts = f"# 用户事实\n\n> 自动整理生成 · {now_iso}\n\n"
-            for uid, facts in sorted(self._recent_facts.items()):
-                user_facts += f"## 用户 {uid}\n"
-                user_facts += "- 近期发现:\n"
-                for f in facts:
-                    user_facts += f"  - {f}\n"
-                user_facts += "\n"
-            user_tmp = self._personality_dir / "user_facts.md.tmp"
-            user_tmp.write_text(user_facts, encoding="utf-8")
-            os.replace(str(user_tmp), str(self._personality_dir / "user_facts.md"))
+            _atomic_write(
+                self._personality_dir / "user_facts.md",
+                _render_recent_only_facts(self._recent_facts, now_iso),
+            )
             recent_count = len(self._recent_facts)
-            async with self._facts_lock:
-                self._recent_facts.clear()
-            facts_json = self._personality_dir / "recent_facts.json"
-            if facts_json.exists():
-                facts_json.unlink()
-            logger.debug(f"人格文件已更新: user_facts.md (仅 {recent_count} 个用户的事实)")
+            await _clear_recent_facts(
+                self._recent_facts, self._facts_lock, self._personality_dir
+            )
+            logger.debug(
+                f"人格文件已更新: user_facts.md (仅 {recent_count} 个用户的事实)"
+            )
             return
 
-        stats = defaultdict(lambda: {"count": 0, "user_ids": set(), "time_range": [float("inf"), 0]})
-        total = len(all_records)
-        for rec in all_records:
-            conv_id = rec["conversation_id"]
-            stats[conv_id]["count"] += 1
-            uid = rec.get("user_id", "")
-            if uid:
-                stats[conv_id]["user_ids"].add(uid)
-            ts = rec.get("timestamp", 0)
-            stats[conv_id]["time_range"][0] = min(stats[conv_id]["time_range"][0], ts)
-            stats[conv_id]["time_range"][1] = max(stats[conv_id]["time_range"][1], ts)
+        total = len(records)
+        stats = _collect_conversation_stats(records)
+        samples = _collect_sample_messages(records)
+        user_groups = _group_records_by_user(records)
 
-        max_sample = 20
-        sample_messages = []
-        for rec in all_records:
-            if len(sample_messages) >= max_sample:
-                break
-            if rec.get("role") in ("user", "assistant"):
-                content = rec.get("content", "")
-                if content:
-                    sample_messages.append(f"[{rec['role']}] {content[:200]}")
-
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-        retention_note = f"\n> 仅展示近 {retention_days} 天的活跃记录\n" if retention_days > 0 else ""
-        core_facts = (
-            f"# 核心人格事实\n\n"
-            f"> 自动整理生成 · {now_iso}{retention_note}"
-            f"\n## 概览\n\n"
-            f"- 总消息数: {total}\n"
-            f"- 总会话数: {len(stats)}\n\n"
-            f"## 会话分布\n\n"
-            f"| 会话 | 消息数 | 用户 | 时间跨度 |\n"
-            f"|------|--------|------|----------|\n"
+        _atomic_write(
+            self._personality_dir / "core_facts.md",
+            _render_core_facts(stats, total, samples, now_iso, retention_days),
         )
-        for conv_id, s in sorted(stats.items(), key=lambda x: x[1]["time_range"][1], reverse=True):
-            users = ", ".join(s["user_ids"]) if s["user_ids"] else "(未知)"
-            ts_start = s["time_range"][0]
-            ts_end = s["time_range"][1]
-            time_start = datetime.fromtimestamp(ts_start, tz=timezone.utc).strftime("%Y-%m-%d") if ts_start != float("inf") else "?"
-            time_end = datetime.fromtimestamp(ts_end, tz=timezone.utc).strftime("%Y-%m-%d") if ts_end != 0 else "?"
-            core_facts += f"| {conv_id[:32]} | {s['count']} | {users} | {time_start} ~ {time_end} |\n"
+        _atomic_write(
+            self._personality_dir / "user_facts.md",
+            _render_user_facts(user_groups, self._recent_facts, now_iso),
+        )
+        await _clear_recent_facts(
+            self._recent_facts, self._facts_lock, self._personality_dir
+        )
+        logger.debug(
+            f"人格文件已更新: core_facts.md ({total} 条记录) + "
+            f"user_facts.md ({len(user_groups)} 个用户)"
+        )
 
-        core_facts += "\n## 对话样例片段\n\n```\n"
-        for msg in sample_messages:
-            core_facts += f"{msg}\n"
-        core_facts += "```\n"
-
-        core_tmp = self._personality_dir / "core_facts.md.tmp"
-        core_tmp.write_text(core_facts, encoding="utf-8")
-        os.replace(str(core_tmp), str(self._personality_dir / "core_facts.md"))
-
-        user_groups = defaultdict(list)
-        for rec in all_records:
-            uid = rec.get("user_id", "")
-            if uid:
-                user_groups[uid].append(rec)
-
-        user_facts = f"# 用户事实\n\n> 自动整理生成 · {now_iso}\n\n"
-        for uid, records in sorted(user_groups.items()):
-            sample = [r["content"][:150] for r in records[-5:] if r.get("content")]
-            user_facts += f"## 用户 {uid}\n"
-            user_facts += f"- 消息数: {len(records)}\n"
-            for msg in sample:
-                user_facts += f"- {msg}\n"
-            recent = self._recent_facts.get(uid, [])
-            if recent:
-                user_facts += "- 近期发现:\n"
-                for f in recent:
-                    user_facts += f"  - {f}\n"
-            user_facts += "\n"
-
-        user_tmp = self._personality_dir / "user_facts.md.tmp"
-        user_tmp.write_text(user_facts, encoding="utf-8")
-        os.replace(str(user_tmp), str(self._personality_dir / "user_facts.md"))
-        async with self._facts_lock:
-            self._recent_facts.clear()
-        facts_json = self._personality_dir / "recent_facts.json"
-        if facts_json.exists():
-            facts_json.unlink()
-        logger.debug(f"人格文件已更新: core_facts.md ({total} 条记录) + user_facts.md ({len(user_groups)} 个用户)")
-
-        if total > 10:
-            try:
-                user_names = []
-                for uid, recs in sorted(user_groups.items(), key=lambda x: len(x[1]), reverse=True):
-                    name = recs[-1].get("user_name", "") or uid
-                    user_names.append(f"{name}({len(recs)}条)")
-                users_str = ", ".join(user_names[:5])
-                samples_str = "\n".join(m for m in sample_messages[:10])
-                cfg = self._get_cfg()
-                persona_text = getattr(cfg, "system_prompt", "") or ""
-                narrative = await generate_narrative_summary(
-                    total=total,
-                    conversations=len(stats),
-                    users=users_str,
-                    samples=samples_str,
-                    persona=persona_text,
-                    cfg=cfg,
-                )
-                if narrative:
-                    core_file = self._personality_dir / "core_facts.md"
-                    existing = core_file.read_text(encoding="utf-8")
-                    updated = existing + f"\n\n## 小叽的记忆\n\n{narrative}\n"
-                    core_tmp = self._personality_dir / "core_facts.md.tmp"
-                    core_tmp.write_text(updated, encoding="utf-8")
-                    os.replace(str(core_tmp), str(core_file))
-                    logger.debug("叙事摘要已追加到 core_facts.md")
-            except Exception as e:
-                logger.error(f"生成叙事摘要失败: {e}")
+        if total > _NARRATIVE_MIN_RECORDS:
+            await _append_narrative_summary(
+                self._personality_dir,
+                total,
+                len(stats),
+                user_groups,
+                samples,
+                self._get_cfg(),
+            )
 
     async def _extract_entities_from_summary(self, summary_text: str, conversation_id: str) -> None:
         """调用 LLM 从摘要中提取实体与关系并写入图谱表（受配置开关控制）。"""
