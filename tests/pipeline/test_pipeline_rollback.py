@@ -32,7 +32,6 @@ class TestMessageContextRollback(unittest.TestCase):
         ctx._audit_service = None
         ctx._meme_service = None
         ctx._image_caption_service = None
-        ctx._is_rate_limited = False
         return ctx
 
     def test_track_resource_adds_cleanup_task(self):
@@ -94,15 +93,6 @@ class TestMessageContextRollback(unittest.TestCase):
         asyncio.run(ctx.rollback())
 
         self.assertEqual(call_count, 1)
-
-    def test_rollback_resets_rate_limit_flag(self):
-        ctx = self._make_context()
-        ctx._is_rate_limited = True
-
-        import asyncio
-        asyncio.run(ctx.rollback())
-
-        self.assertFalse(ctx._is_rate_limited)
 
     def test_single_cleanup_failure_does_not_block_others(self):
         """验证单个清理失败不阻断后续清理。"""

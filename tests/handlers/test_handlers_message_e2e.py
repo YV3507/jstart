@@ -81,7 +81,6 @@ def _make_mock_context():
 
     ctx.initialize = AsyncMock()
     ctx.check_permission = AsyncMock(return_value=True)
-    ctx.check_rate_limit = AsyncMock(return_value=True)
     ctx.wait_rate_limit = AsyncMock()
     ctx.extract_images = AsyncMock()
     ctx.process_images = AsyncMock()

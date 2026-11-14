@@ -307,7 +307,7 @@ sequenceDiagram
 
 1. **注册**：管线步骤调用 `ctx.track_resource(cleanup)` 注册异步清理回调（如释放临时文件、撤销 API 调用副作用）。
 2. **回滚触发**：`handlers/message.py` 在 `RateLimitExceeded`、`OpenAIError`、`Exception` 三个异常分支中，在 `finish` 调用前执行 `await ctx.rollback()`。此外，handler 早期返回路径（权限/限流）中通过 `ctx._cancel_enhance_task()` 显式取消引用/转发解析后台任务。
-3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务，最后重置限流标志位。
+3. **清理**：先取消 `_enhance_task`（避免后台任务泄漏），再按注册顺序**逆序**执行所有清理任务。
 
 管线步骤中的使用示例见源码 [`pipeline/message_context.py`](../pipeline/message_context.py#L280-L286) 中的 `track_resource()` 方法签名及调用处。
 
@@ -315,7 +315,7 @@ sequenceDiagram
 
 - **幂等性**：多次调用 `rollback()` 安全，第二次调用时清理列表已清空。
 - **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务。
-- **限流复位**：无论是否注册了清理任务，`rollback()` 都会重置 `_is_rate_limited` 标志。
+- **无状态残留**：限流已改为阻塞等待（`wait_rate_limit`），不再有需要复位的 `_is_rate_limited` 标志；`rollback()` 只清理已注册资源。
 
 ### 2.4 配置管理与热重载
 

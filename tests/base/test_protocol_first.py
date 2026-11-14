@@ -9,7 +9,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -439,12 +439,17 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         result = await ctx.check_permission()
         self.assertFalse(result)
 
-    async def test_check_rate_limit_not_triggered(self):
+    async def test_wait_rate_limit_blocks_until_capacity(self):
         from pipeline.message_context import MessageContext
+
         ctx = MessageContext.from_base(self.base_event, self.mock_bot, cfg=self.cfg)
         await ctx.initialize()
-        result = await ctx.check_rate_limit()
-        self.assertTrue(result)
+        with patch(
+            "pipeline.message_context.wait_for_capacity",
+            new=AsyncMock(),
+        ) as mock_wait:
+            self.assertIsNone(await ctx.wait_rate_limit())
+        mock_wait.assert_awaited_once_with("qq:u:555555")
 
     async def test_extract_images_no_images(self):
         from pipeline.message_context import MessageContext
@@ -522,8 +527,8 @@ class TestMessageContextFromBase(unittest.IsolatedAsyncioTestCase):
         perm_ok = await ctx.check_permission()
         self.assertTrue(perm_ok)
 
-        rate_ok = await ctx.check_rate_limit()
-        self.assertTrue(rate_ok)
+        with patch("pipeline.message_context.wait_for_capacity", new=AsyncMock()):
+            await ctx.wait_rate_limit()
 
         await ctx.extract_images()
         self.assertEqual(len(ctx.images_data), 0)

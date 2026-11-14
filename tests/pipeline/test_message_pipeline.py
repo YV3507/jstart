@@ -127,7 +127,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         ctx = MessageContext.from_base(event, bot, cfg=cfg, original_event=event, original_bot=bot)
         await ctx.initialize()
         await ctx.check_permission()
-        await ctx.check_rate_limit()
+        await ctx.wait_rate_limit()
         await ctx.extract_images()
         await ctx.process_images()
         await ctx.build_final_text()
@@ -136,7 +136,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         _, _, is_injection = await ctx.route(None)
         self.assertTrue(is_injection)
 
-    async def test_pipeline_rate_limit_triggered(self):
+    async def test_pipeline_wait_rate_limit_awaits_capacity(self):
         from core.config_view import MessageContextConfig
         from pipeline.message_context import MessageContext
 
@@ -183,19 +183,17 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.initialize()
         await ctx.check_permission()
 
-        with patch(
-            "pipeline.message_context.is_rate_limited",
-            return_value=True,
-        ) as mock_rate_limited:
-            has_rate_limit = await ctx.check_rate_limit()
-        self.assertFalse(has_rate_limit)
         # 自校验：patch 必须真正命中（若运行环境存在陈旧模块缓存导致
-        # patch 失效，此处会先失败并给出明确诊断，而非含糊的 assertFalse）
-        mock_rate_limited.assert_awaited_once_with("qq:u:555555")
-        self.assertTrue(ctx._is_rate_limited)
+        # patch 失效，此处会先失败并给出明确诊断）
+        with patch(
+            "pipeline.message_context.wait_for_capacity",
+            new=AsyncMock(),
+        ) as mock_wait:
+            await ctx.wait_rate_limit()
+        mock_wait.assert_awaited_once_with("qq:u:555555")
 
-    async def test_pipeline_rate_limit_passed(self):
-        """未触发限流时 check_rate_limit 返回 True"""
+    async def test_pipeline_wait_rate_limit_returns_without_rejecting(self):
+        """限流改为阻塞等待语义：等待完成后流程继续，不再拒绝消息"""
         from core.config_view import MessageContextConfig
         from pipeline.message_context import MessageContext
 
@@ -243,13 +241,13 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         await ctx.check_permission()
 
         with patch(
-            "pipeline.message_context.is_rate_limited",
-            return_value=False,
-        ) as mock_rate_limited:
-            has_rate_limit = await ctx.check_rate_limit()
-        self.assertTrue(has_rate_limit)
-        mock_rate_limited.assert_awaited_once_with("qq:u:555555")
-        self.assertFalse(ctx._is_rate_limited)
+            "pipeline.message_context.wait_for_capacity",
+            new=AsyncMock(),
+        ) as mock_wait:
+            await ctx.wait_rate_limit()
+        mock_wait.assert_awaited_once_with("qq:u:555555")
+        # 硬拒绝标志已随 check_rate_limit 一并移除
+        self.assertFalse(hasattr(ctx, "_is_rate_limited"))
 
     async def test_pipeline_blacklist_user_blocked(self):
         from core.config_view import MessageContextConfig
@@ -350,7 +348,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         ctx = MessageContext.from_base(event, bot, cfg=cfg, original_event=event, original_bot=bot)
         await ctx.initialize()
         await ctx.check_permission()
-        await ctx.check_rate_limit()
+        await ctx.wait_rate_limit()
         await ctx.extract_images()
         await ctx.process_images()
         await ctx.build_final_text()
@@ -453,7 +451,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         ctx = MessageContext.from_base(event, bot, cfg=cfg, original_event=event, original_bot=bot)
         await ctx.initialize()
         await ctx.check_permission()
-        await ctx.check_rate_limit()
+        await ctx.wait_rate_limit()
         await ctx.extract_images()
         await ctx.process_images()
         await ctx.build_final_text()
@@ -514,7 +512,7 @@ class TestMessagePipelineIntegration(unittest.IsolatedAsyncioTestCase):
         ctx = MessageContext.from_base(event, bot, cfg=cfg, original_event=event, original_bot=bot)
         await ctx.initialize()
         await ctx.check_permission()
-        await ctx.check_rate_limit()
+        await ctx.wait_rate_limit()
         await ctx.extract_images()
         await ctx.process_images()
         await ctx.build_final_text()

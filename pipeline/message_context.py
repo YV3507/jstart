@@ -79,7 +79,7 @@ from pipeline.steps import (
 from utils.infra.logger import logger
 from utils.infra.metrics import jstart_pipeline_duration_seconds
 from utils.text.text_utils import mask_qq
-from utils.throttle import is_rate_limited, wait_for_capacity
+from utils.throttle import wait_for_capacity
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -139,7 +139,6 @@ class MessageContext:
     _audit_service: Any
     _meme_service: Any
     _image_caption_service: Any
-    _is_rate_limited: bool
     _cleanup_tasks: list[Callable[[], Awaitable[None]]]
     _enhance_task: asyncio.Task | None
 
@@ -170,7 +169,6 @@ class MessageContext:
         ctx._audit_service = None
         ctx._meme_service = None
         ctx._image_caption_service = None
-        ctx._is_rate_limited = False
         ctx._cleanup_tasks = []
         ctx._enhance_task = None
         return ctx
@@ -298,7 +296,6 @@ class MessageContext:
         self._cancel_enhance_task()
 
         if not self._cleanup_tasks:
-            self._is_rate_limited = False
             return
         errors = []
         tasks = list(reversed(self._cleanup_tasks))
@@ -308,7 +305,6 @@ class MessageContext:
                 await cleanup()
             except Exception as e:
                 errors.append(e)
-        self._is_rate_limited = False
         if errors:
             logger.warning(
                 f"管线回滚完成，{len(errors)} 个清理任务出错: {errors}"
@@ -406,26 +402,13 @@ class MessageContext:
     async def check_permission(self) -> bool:
         return await _timed_step("check_permission", _check_permission(self))
 
-    # ── 步骤 3：用户级限流检查 ────────────────────────────────────
-    async def check_rate_limit(self) -> bool:
-        start = _time.monotonic()
-        try:
-            if await is_rate_limited(self.user_id):
-                self._is_rate_limited = True
-                return False
-            logger.debug(f"限流检查通过 user={mask_qq(self.user_id)}")
-            return True
-        finally:
-            elapsed = _time.monotonic() - start
-            jstart_pipeline_duration_seconds.labels(step="check_rate_limit").observe(elapsed)
-
+    # ── 步骤 3：用户级限流等待 ────────────────────────────────────
     async def wait_rate_limit(self) -> None:
         """
         等待用户级限流配额（阻塞式等待，不拒绝消息）。
 
-        与 check_rate_limit() 不同，此方法在配额不足时不会返回 False，
-        而是 async sleep 等待直到窗口内有可用配额。
-        用于替代"超出限额直接丢弃"的硬拒绝行为。
+        配额不足时不会拒绝消息，而是 async sleep 等待直到窗口内有可用配额。
+        （历史实现在此处硬拒绝并返回 False，已于 2026-11 移除。）
         """
         start = _time.monotonic()
         try:

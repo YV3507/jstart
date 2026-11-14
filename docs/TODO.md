@@ -71,7 +71,7 @@
 
 ### 1.8 随本 ADR 一并清理的存量项
 
-- [ ] 移除 `MessageContext.check_rate_limit`（`pipeline/message_context.py:407`）与 `_is_rate_limited`（`utils/throttle` 之外仅它写入）：被 `wait_rate_limit` 取代，但被 6 个测试文件约 10 处调用，需单独一次改动并同步改写断言（硬拒绝 → 阻塞等待语义）
+- [x] ~~移除 `MessageContext.check_rate_limit` 与 `_is_rate_limited`~~（2026-11-14 已移除；`wait_rate_limit` 成为唯一限流入口，4 个测试文件的原断言改写为「等待配额」语义）
 - [x] ~~`_strip_internal_fields` 未剥离 `_plugin_meta`~~（2026-09-15 已修）
 - [x] ~~`ENABLE_MEME_DECISION` 死配置~~（2026-09-15 已删）
 
