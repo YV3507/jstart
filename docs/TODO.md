@@ -129,6 +129,6 @@
 - 生产目录中残留的测试垃圾 `data/tool-results/conv_test/`、`data/tool-results/test_cid/`
   （会话沙箱不允许删除 `data/` 下内容，下次在普通终端执行 `rm -rf` 即可，7 天后也会被 prune 自动清掉）。
 - 旧版 JSON 缓存遗留 `data/oni_wiki_cache.json`（markdown 数据库重构已移除该机制，文件无读者，可删）。
-- 观察项：[`utils/text/content_compressor.py`](../utils/text/content_compressor.py) 的 `PipelineCompressor`
-  另有一套 `.txt` 落盘（`compress_with_marker` → `data/tool-results/content_*.txt`），目前**生产零调用**（仅测试使用），
-  未纳入 store 的 TTL；若将来接入 Agent 路径，应改用 `write_result` 而不是另写一份。
+- [x] ~~[`utils/text/content_compressor.py`](../utils/text/content_compressor.py) 的 `PipelineCompressor`~~
+  （2026-11-14 已整套删除：生产零调用、自带第二套无人管理的 `.txt` 落盘；
+  工具输出压缩统一由 [`utils/text/rtk_filter.py`](../utils/text/rtk_filter.py) 的 `rtk_filter` 承担）

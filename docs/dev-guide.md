@@ -147,7 +147,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；技能注册表 / 子进程池单例见 [`core/services/skill_runner.py`](../core/services/skill_runner.py)；开关见 `SkillConfig`） |
 | `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 9 个注册工具 |
 
-> 另有 [`utils/text/content_compressor.py`](../utils/text/content_compressor.py)：内容类型感知的工具输出压缩器（`PipelineCompressor`，按 JSON / 日志 / 代码 / HTML 等类型选择压缩策略，`compress()` 为便捷入口）。与 RTK 过滤互补（先 `rtk_filter` 再压缩效果最佳）。**非注册工具**，当前为独立模块（仅带单测），尚未接入 Agent 主流程。
+> 工具输出压缩统一由 [`utils/text/rtk_filter.py`](../utils/text/rtk_filter.py) 的 `rtk_filter()` 承担；历史上独立的 `content_compressor` 模块因生产零调用已于 2026-11 删除。
 
 ### 缺氧知识库（data/oni_rag）— 明文 Markdown 即数据库
 
