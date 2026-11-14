@@ -64,11 +64,6 @@ _BROWSER_HEADERS: dict[str, str] = {
 }
 
 
-def impersonate_supported() -> bool:
-    """当前环境是否具备 TLS 指纹模拟能力（curl_cffi 可用）。"""
-    return HAS_CURL_CFFI
-
-
 async def _fingerprint_passes(
     session: Any, warmup_url: str, headers: dict[str, str], timeout: float
 ) -> bool:

@@ -109,23 +109,26 @@
 
 ---
 
-## 四、data/tool-results/ 清理机制（P3 — 暂不排期）
+## 四、data/tool-results/ 生命周期 ✅ 已实施（2026-11-14）
 
-> **背景**（2026-08 审查结论）：`agent_compaction._micro_compact` 会把过期工具结果
-> 落盘到 `data/tool-results/{conversation_id}/call_*.json`，占位符
-> `[tool_result expired, ref: path]` 仅作上下文标记，**当前无任何代码回读或删除这些文件**。
-> 现状：写后永不清理 → 磁盘随对话量线性增长（单文件 5–60KB），且工具结果（联网搜索/
-> Wiki/群聊记录）明文长期滞留。当前使用量尚不构成紧急问题，列入待办。
-> **与 ADR-0019 的关系**：该目录属"界外位置"（写入后可恢复但清理语义需显式声明），
-> 迁移到上下文范式后应作为某个组件的 effect/TTL 任务实现，而非再注册一个手工 cleaner。
+> **原问题**（2026-08 审查）：`agent_compaction._micro_compact` 把过期工具结果落盘到
+> `data/tool-results/{conversation_id}/call_*.json`，但**既无回读入口也无清理机制**——
+> 磁盘随对话量线性增长，且工具结果明文长期滞留。
 
-可选方案（按实施成本排序）：
-1. **TTL 清扫（推荐，最小改动）**：注册 cache cleaner（纳入既有 `utils/infra/cache_registry.py`），
-   启动 / 热重载时按文件 mtime 清扫超过 N 天（如 7 天）的 `data/tool-results/` 文件。
-2. **联动删除**：会话上下文被 LRU 淘汰 / 热重载清理时，一并删除该会话的 tool-results 目录。
-3. **补回读能力**：若设计意图是"占位符可回读"，需实现文件加载器并把占位符改为可解析格式
-   （如 `[tool_result expired, ref: {path}]` → 检索时按需载入）。
+**已落地（方案 1 + 方案 3 合并）**：
 
-实施时同步清理：
-- 生产目录中残留的测试垃圾 `data/tool-results/conv_test/`；
+- 落盘/回读/清理收敛到单一模块 [`utils/text/tool_result_store.py`](../utils/text/tool_result_store.py)：
+  `write_result` / `read_result`（越界路径与非法后缀一律 ValueError）/ `prune` / 节流的 `maybe_prune`。
+- 新增内置工具 `read_tool_result`（[`core/tools/read_tool_result.py`](../core/tools/read_tool_result.py)），
+  按占位符里的路径读回全文，默认截断 20000 字符，路径必须落在 `data/tool-results/` 内。
+- 清理策略：TTL + 总量双限（`DEFAULT_RETENTION_DAYS=7`、`DEFAULT_MAX_TOTAL_BYTES=200MB`），
+  每次落盘后触发、`PRUNE_MIN_INTERVAL_SECONDS=3600` 节流，先删过期再按最旧优先删到达标。
+- `AgentCompactionMixin._write_tool_result_file` 改为委托 store，预览末尾提示模型可调用 `read_tool_result`。
+
+**遗留（需人工在仓库外执行）**：
+- 生产目录中残留的测试垃圾 `data/tool-results/conv_test/`、`data/tool-results/test_cid/`
+  （会话沙箱不允许删除 `data/` 下内容，下次在普通终端执行 `rm -rf` 即可，7 天后也会被 prune 自动清掉）。
 - 旧版 JSON 缓存遗留 `data/oni_wiki_cache.json`（markdown 数据库重构已移除该机制，文件无读者，可删）。
+- 观察项：[`utils/text/content_compressor.py`](../utils/text/content_compressor.py) 的 `PipelineCompressor`
+  另有一套 `.txt` 落盘（`compress_with_marker` → `data/tool-results/content_*.txt`），目前**生产零调用**（仅测试使用），
+  未纳入 store 的 TTL；若将来接入 Agent 路径，应改用 `write_result` 而不是另写一份。

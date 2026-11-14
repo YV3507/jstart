@@ -87,11 +87,6 @@ def register_adapter(name: str, factory: AdapterFactory) -> None:
     _ADAPTER_FACTORIES[name] = factory
 
 
-def registered_adapters() -> tuple[str, ...]:
-    """返回已注册的适配器名称（按注册顺序）。"""
-    return tuple(_ADAPTER_FACTORIES)
-
-
 def create_adapter(name: str, cfg: Any) -> ProtocolAdapter:
     """按名称创建协议适配器实例。
 

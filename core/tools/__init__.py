@@ -14,6 +14,7 @@ Agent 工具包 — 每个文件严格对应一个 agent 可调用工具。
   - ListMemesTool            : 表情包图片表查询（分页 / 标签过滤）
   - GetMemeImageByIdTool     : 按表情包 ID 查看图片真实内容（视觉直连/图像描述）
   - GetMemeImageByKeywordTool: 按关键词/标签检索表情包并查看图片真实内容
+  - ReadToolResultTool       : 读回被卸载到本地文件的工具结果全文
   - SkillExecutionTool       : Skill 执行（沙箱隔离）
   - AdjustEffortTool         : Agent 循环内动态调整 effort（非独立注册，_run_loop 注入）
 
@@ -29,6 +30,7 @@ from .get_meme_image_by_id import GetMemeImageByIdTool
 from .get_meme_image_by_keyword import GetMemeImageByKeywordTool
 from .list_memes import ListMemesTool
 from .oni_wiki import OniWikiTool
+from .read_tool_result import ReadToolResultTool
 from .search_memory import SearchMemoryTool
 from .skill_execution import SkillExecutionTool, skill_execution_tool
 from .system_time import SystemTimeTool
@@ -43,6 +45,7 @@ __all__ = [
     "GetMemeImageByKeywordTool",
     "ListMemesTool",
     "OniWikiTool",
+    "ReadToolResultTool",
     "SearchMemoryTool",
     "SkillExecutionTool",
     "SystemTimeTool",

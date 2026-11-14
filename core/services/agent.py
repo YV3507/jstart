@@ -51,6 +51,7 @@ from core.tools import (
     GetMemeImageByKeywordTool,
     ListMemesTool,
     OniWikiTool,
+    ReadToolResultTool,
     SearchMemoryTool,
     SystemTimeTool,
     WebSearchTool,
@@ -148,6 +149,7 @@ _tool_registry.register(ListMemesTool())
 _tool_registry.register(GetMemeImageByIdTool())
 _tool_registry.register(GetMemeImageByKeywordTool())
 _tool_registry.register(SkillExecutionTool())
+_tool_registry.register(ReadToolResultTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
 # 保持强引用防止任务被 GC 提前回收，完成时自动清理（统一设施见 utils/state/bg_tasks.py）

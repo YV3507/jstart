@@ -117,22 +117,6 @@ PRIMARY_SOURCE: WikiSource = WIKI_CHAIN[0]
 FALLBACK_SOURCES: tuple[WikiSource, ...] = WIKI_CHAIN[1:]
 
 
-def get_source(source_id: str) -> WikiSource | None:
-    """按 id 取源定义（未知 id 返回 None）。"""
-    for src in WIKI_CHAIN:
-        if src.id == source_id:
-            return src
-    return None
-
-
-def source_for_url(url: str) -> WikiSource | None:
-    """某个 `source:` URL 归属哪个源（无法判定返回 None）。"""
-    for src in WIKI_CHAIN:
-        if src.owns_url(url):
-            return src
-    return None
-
-
 @dataclass
 class ChainResult:
     """全链查询的汇总结果。

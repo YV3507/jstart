@@ -209,4 +209,7 @@ dmypy.json
 
 .vscode/
 
+# 本地审查/度量临时产物（不进版本库）
+.analysis/
+
 # End of https://www.toptal.com/developers/gitignore/api/python

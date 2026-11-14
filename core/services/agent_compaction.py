@@ -9,7 +9,6 @@
   - 缓存预热
 """
 
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -32,6 +31,8 @@ from utils.state.compaction import (
     reset_backoff as _reset_compaction_backoff,
 )
 from utils.state.conversation_store import get_context as _get_conversation_context
+from utils.text.tool_result_store import conversation_dir as _tool_result_dir
+from utils.text.tool_result_store import write_result as _write_tool_result
 
 # 状态性工具（_adjust_effort）结果的内容前缀标记。
 # tool_call_id 是 LLM 生成的随机 call id（不含工具名），
@@ -420,10 +421,7 @@ class AgentCompactionMixin:
     @staticmethod
     def _tool_result_store_dir(conversation_id: str) -> Path:
         """返回工具结果落盘目录（data/tool-results/{conversation_id}）。"""
-        base_dir = Path("data/tool-results")
-        if not base_dir.is_absolute():
-            base_dir = Path.cwd() / base_dir
-        return base_dir / conversation_id
+        return _tool_result_dir(conversation_id)
 
     def _write_tool_result_file(self, content: str, tool_call_id: str, conversation_id: str) -> Path:
         """将工具结果落盘为 JSON 文件（同步 IO，供 async/sync 两处复用）。
@@ -434,16 +432,7 @@ class AgentCompactionMixin:
         Raises:
             OSError / json.JSONEncodeError: 落盘失败时抛出，由调用方决定降级策略
         """
-        store_dir = self._tool_result_store_dir(conversation_id)
-        store_dir.mkdir(parents=True, exist_ok=True)
-        file_path = store_dir / f"{tool_call_id}.json"
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(
-                {"content": content, "tool_call_id": tool_call_id, "timestamp": time.time()},
-                f,
-                ensure_ascii=False,
-            )
-        return file_path
+        return _write_tool_result(content, tool_call_id, conversation_id)
 
     def _build_preview_message(self, content: str, file_path: str) -> str:
         lines = content.split("\n")
@@ -455,7 +444,8 @@ class AgentCompactionMixin:
             f"路径: {file_path}\n"
             f"总大小: {total_size} 字符\n"
             f"预览:\n{preview}\n"
-            f"... (共 {len(lines)} 行, 已省略)"
+            f"... (共 {len(lines)} 行, 已省略)\n"
+            f"需要全文请调用 read_tool_result 工具，path 参数取上面的路径。"
         )
 
     def _build_inline_preview(self, content: str, max_chars: int = 3000) -> str:

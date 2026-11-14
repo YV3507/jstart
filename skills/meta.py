@@ -22,14 +22,6 @@ class SkillValidationError(SkillRegistryError):
     """Skill 元数据校验失败。"""
 
 
-class SkillASTError(SkillRegistryError):
-    """Skill AST 静态分析未通过。"""
-
-
-class SkillNotFoundError(SkillRegistryError):
-    """Skill 未找到。"""
-
-
 # ── SkillMeta 数据模型 ──────────────────────────────────────
 
 

@@ -505,7 +505,13 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 
 Agent 基于 OpenAI Function Calling 实现工具调用循环。`AgentService` 的实现（含 RTK 实时裁剪、消息序列清理 `_sanitize_messages`、逐工具启用开关 `get_tools()`、缓存预热 `warm_cache`）详见 [`core/services/agent.py`](../core/services/agent.py)。工具结果去重由 [`core/services/read_gate.py`](../core/services/read_gate.py) 的 `ReadGate` 处理（per-conversation SHA256 哈希去重，TTL 300s），避免重复工具结果浪费 token。
 
-所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`base/tool_base.py`](../base/tool_base.py)。`ToolRegistry` 类定义于 [`base/tool_base.py`](../base/tool_base.py#L117)，全局实例 `_tool_registry` 及 9 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)。
+所有工具定义继承 `BaseTool` 并提供 `name`/`description`/`parameters`/`execute`/`output_filter`，见 [`base/tool_base.py`](../base/tool_base.py)。`ToolRegistry` 类定义于 [`base/tool_base.py`](../base/tool_base.py#L117)，全局实例 `_tool_registry` 及 12 个内置工具的注册清单见 [`core/services/agent.py`](../core/services/agent.py#L141-L152)。
+
+**超长工具结果的两段式处理**：工具输出超限时，`AgentCompactionMixin` 只把预览 + 占位符 + 文件路径留在上下文里，
+原文落到 `data/tool-results/{conversation_id}/{tool_call_id}.json`（统一由
+[`utils/text/tool_result_store.py`](../utils/text/tool_result_store.py) 写入）。模型可调用 `read_tool_result` 工具
+按路径读回全文（默认截断 20000 字符，路径必须落在 `data/tool-results/` 内）。目录清理为 TTL + 总量双限：
+每次落盘后按 `DEFAULT_RETENTION_DAYS=7` 天 / `DEFAULT_MAX_TOTAL_BYTES=200MB` 节流（1 小时最多一次）清扫过期与最旧文件。
 
 **《缺氧》知识库（data/oni_rag）**：`query_oni_wiki` 是唯一缺氧知识工具（2026-08 将原 `oni_rag_search` 搜索能力并入），以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT，运行时解析、无落盘二进制索引 / JSON 缓存；检索用内存派生索引 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)：CJK bigram 倒排 + BM25 + 标题/标签加权）：`top_k=1` 查找语义返回最佳条目完整内容（同页多块按 `page_key` 聚合）、`top_k>1` 搜索语义返回排序列表（支持分类过滤），本地命中即后台刷新保持最新。该数据库是《缺氧》Wiki 的**镜像**（Wiki 侧持续新增/删除/大改词条），后台刷新拉取 bwiki API 后按变更类型写回 Markdown（[`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）：新增按分类落到 `<分类目录>/_auto.md`（判定不出落 `99_uncategorized/`）并按标题序插入、大改就地更新、重命名就地改名（依据 MediaWiki 解析重定向后的规范化页名）、删除仅在确认真实缺页时移除本地副本——上游信号严格区分：缺页只认 `missingtitle`/`pageid=-1`，"有页面无正文"与 opensearch 请求失败都算"不确定"，API 故障/被拦截/网络抖动一律不删；页面标题统一经 `strip_wiki_markup()` 净化，避免 `[[..]]` 标记污染条目名；网络不可用自动回退纯本地检索；`data/oni_rag/INDEX.md` 由 `scripts/build_oni_index.py` 重新生成。
 

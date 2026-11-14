@@ -36,13 +36,6 @@ def get_container_path(host_path: Path) -> Path:
     return host_path
 
 
-def init_meme_storage() -> Path:
-    """确保表情包存储目录存在并返回其绝对路径。"""
-    storage_path = Path(_get_cfg().meme_storage_path).absolute()
-    storage_path.mkdir(parents=True, exist_ok=True)
-    return storage_path
-
-
 def calculate_file_hash(file_path: Path) -> str:
     """分块计算文件的 SHA256 哈希；读取失败时返回空字符串。"""
     try:
