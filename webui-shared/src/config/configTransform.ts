@@ -1,4 +1,4 @@
-// webui-frontend/src/pages/Settings/configTransform.ts
+// webui-shared/src/config/configTransform.ts
 /**
  * 配置值类型转换与记忆权重复合字段拆分/合并。
  *
@@ -9,13 +9,55 @@
 
 import type { ConfigMap, ConfigSection } from '../types';
 
-export const INT_LIST_FIELDS = [
+/**
+ * 含用户/群 ID 的列表字段。
+ *
+ * 这些 ID 不一定是纯数字：QQ 官方 bot 的群 openid / 用户 openid 是字母数字长串
+ * （如 A1B2C3...），微信侧还有命名空间形式（qqbot:g:<openid>）。
+ * 因此这一组绝不能按 Number() 过滤或转换，否则长串 ID 会在保存时被静默丢弃。
+ */
+export const ID_LIST_FIELDS = [
   'admin_ids',
   'allowed_group_ids',
   'allowed_friend_ids',
-  'rag_multi_recall_topk_list',
   'blacklist_user_ids',
 ];
+
+/** 纯数字列表字段（如多路召回 topk），非数字项应被拒绝 */
+export const INT_LIST_FIELDS = ['rag_multi_recall_topk_list'];
+
+/** ID 列表规范化结果 */
+export interface SanitizeIdListResult {
+  /** 去首尾空白、去空项、去重后的字符串数组 */
+  values: string[];
+  /** 无法接受的原始项（含空白或逗号） */
+  invalid: string[];
+}
+
+/**
+ * 规范化 ID 列表：去除首尾空白与空项，按字符串去重。
+ *
+ * 含空白或逗号的项视为非法并放入 invalid，交由调用方提示用户——
+ * 静默丢弃会让用户以为已经添加成功（历史 bug：QQ 官方 bot 长群号被过滤后无法添加）。
+ */
+export function sanitizeIdList(values: readonly unknown[]): SanitizeIdListResult {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const invalid: string[] = [];
+  for (const raw of values) {
+    if (raw === null || raw === undefined) continue;
+    const text = String(raw).trim();
+    if (!text) continue;
+    if (/[\s,]/.test(text)) {
+      invalid.push(text);
+      continue;
+    }
+    if (seen.has(text)) continue;
+    seen.add(text);
+    result.push(text);
+  }
+  return { values: result, invalid };
+}
 
 /** 5 个后端原始记忆排序字段——前端合并为 2 个复合组件，不应单独渲染 */
 export const RAW_MEMORY_WEIGHT_FIELDS = [
@@ -102,12 +144,14 @@ export const transformConfigValues = (
     delete result.memory_role_bonus;
   }
 
-  // 处理整数列表字段
+  // 列表字段：ID 列表去空白（ID 可能是 alnum 长串），纯数字列表才做 Number 转换
   for (const key of Object.keys(result)) {
-    if (INT_LIST_FIELDS.includes(key) && Array.isArray(result[key])) {
+    if (ID_LIST_FIELDS.includes(key) && Array.isArray(result[key])) {
+      result[key] = sanitizeIdList(result[key]).values;
+    } else if (INT_LIST_FIELDS.includes(key) && Array.isArray(result[key])) {
       result[key] = result[key].map((v: any) => {
         const num = Number(v);
-        return isNaN(num) ? v : num;
+        return Number.isFinite(num) ? num : v;
       });
     }
 

@@ -11,7 +11,12 @@ import { testLLM } from '@shared/services/connectionTest';
 import ConfigCard from './ConfigCard';
 import ApiKeysPanel from './ApiKeysPanel';
 import { useConfig } from '../../hooks/useConfig';
-import { transformConfigValues, INT_LIST_FIELDS } from '@shared/config/configTransform';
+import {
+  transformConfigValues,
+  ID_LIST_FIELDS,
+  INT_LIST_FIELDS,
+  sanitizeIdList,
+} from '@shared/config/configTransform';
 
 const { Text } = Typography;
 
@@ -47,8 +52,15 @@ const Settings: React.FC = () => {
   }, [fetchConfig, message]);
 
   const normalizeValue = useCallback((key: string, val: any) => {
+    // ID 列表按字符串比较：后端可能给数字、表单给字符串，统一后避免"看似没改"
+    if (ID_LIST_FIELDS.includes(key) && Array.isArray(val)) {
+      return val.map((v) => String(v).trim());
+    }
     if (INT_LIST_FIELDS.includes(key) && Array.isArray(val)) {
-      return val.map(v => (typeof v === 'number' ? v : Number(v)));
+      return val.map((v) => {
+        const num = Number(v);
+        return Number.isFinite(num) ? num : v;
+      });
     }
     return val;
   }, []);
@@ -82,9 +94,23 @@ const Settings: React.FC = () => {
       }
     }
 
+    // ID 列表：只去空白/去重，绝不按数字过滤——QQ 官方 bot 的群号是 alnum 长串。
+    // 存在非法项时明确报错并中止保存，避免静默丢弃后"添加不上"。
+    for (const field of ID_LIST_FIELDS) {
+      if (diff[field] && Array.isArray(diff[field])) {
+        const { values: cleaned, invalid } = sanitizeIdList(diff[field]);
+        if (invalid.length > 0) {
+          message.error(`"${field}"包含无效项（不能含空格或逗号）：${invalid.join('、')}`);
+          return;
+        }
+        diff[field] = cleaned;
+      }
+    }
+
+    // 纯数字列表（如多路召回 topk）：仍要求每项可转数字，避免后端校验失败
     for (const field of INT_LIST_FIELDS) {
       if (diff[field] && Array.isArray(diff[field])) {
-        const cleaned = diff[field].filter((v: any) => !isNaN(Number(v)));
+        const cleaned = diff[field].filter((v: any) => Number.isFinite(Number(v)));
         if (cleaned.length < diff[field].length) {
           message.warning(`"${field}"包含非数字内容，已自动移除无效项`);
           diff[field] = cleaned;
