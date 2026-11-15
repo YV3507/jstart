@@ -171,7 +171,6 @@ const WeChatManage: React.FC = () => {
     { label: '活跃/超时/被动', value: `${status.active_users}/${status.expired_users}/${status.passive_users}`, ok: true },
     { label: '消息统计', value: String(status.message_count), ok: true },
     { label: '回调 成功/失败', value: `${status.callback_success_count}/${status.callback_error_count}`, ok: status.callback_error_count === 0 },
-    { label: '拦截 白名单/限流', value: `${status.whitelist_blocked}/${status.ratelimit_blocked}`, ok: true },
   ];
 
   return (
@@ -221,9 +220,6 @@ const WeChatManage: React.FC = () => {
           <StatBadge ok={status.start_completed} label="就绪" />
           <StatBadge ok={status.callback_registered} label="回调" />
         </div>
-        {status.allow_users && (
-          <div style={{ fontSize: 12, color: '#888', marginTop: 10 }}>白名单: {status.allow_users}</div>
-        )}
         {status.login_error && (
           <div style={{ marginTop: 10, color: '#ff4d4f', fontSize: 13 }}>{status.login_error}</div>
         )}

@@ -140,7 +140,6 @@ class WeChatBotAdapter:
         self._callback_success_count: int = 0
         self._callback_error_count: int = 0
         self._callback_last_error: str | None = None
-        self._whitelist_blocked: int = 0
         self._ratelimit_blocked: int = 0
         self._dedup_skipped: int = 0
 
@@ -442,12 +441,11 @@ class WeChatBotAdapter:
 
         流程：
           1. 消息去重（会话过期重登后 SDK 会重置 cursor，导致重复投递）
-          2. 白名单检查
-          3. 限流检查
-          4. 更新活跃时间（心跳用）
-          5. 分配/获取伪 QQ 号
-          6. 转换为 base.events.MessageEvent
-          7. 调用 on_message_callback 注入主管线
+          2. 限流检查
+          3. 更新活跃时间（心跳用）
+          4. 分配/获取伪 QQ 号
+          5. 转换为 base.events.MessageEvent
+          6. 调用 on_message_callback 注入主管线
 
         Args:
             msg: WeChatBot SDK IncomingMessage 对象
@@ -467,12 +465,6 @@ class WeChatBotAdapter:
 
         self._message_count += 1
         self._last_message_time = __import__("time").time()
-
-        # ── 白名单检查 ────────────────────────────────────────────
-        allowed = self._parse_allow_users()
-        if allowed is not None and wx_user_id not in allowed:
-            self._whitelist_blocked += 1
-            return
 
         # ── 限流等待（不吞消息，阻塞直到有配额） ──────────────────
         await self._wait_rate_limit()
@@ -561,21 +553,6 @@ class WeChatBotAdapter:
             heartbeat_interval=interval,
         )
 
-    # ────────────────────────── 白名单 ────────────────────────────
-
-    def _parse_allow_users(self) -> set | None:
-        """
-        解析 wechat_allow_users 配置为集合。
-
-        Returns:
-            None 表示允许所有用户
-            集合对象表示仅允许集合中的微信用户 ID
-        """
-        raw = self._cfg.wechat_allow_users.strip()
-        if not raw:
-            return None
-        return {u.strip() for u in raw.split(",") if u.strip()}
-
     # ────────────────────────── 表情标签 ──────────────────────────
 
     def _resolve_meme_tag(self, file_hash: str) -> str | None:
@@ -661,7 +638,6 @@ class WeChatBotAdapter:
             "self_id": bot_user_id(),
             "degrade_mode": self._cfg.wechat_degrade_mode,
             "rate_limit": self._cfg.wechat_rate_limit,
-            "allow_users": self._cfg.wechat_allow_users or None,
             "cred_path": str(self._cred_path),
             "cred_exists": self._cred_path.exists(),
             "login_error": self._login_error,
@@ -673,7 +649,6 @@ class WeChatBotAdapter:
             "callback_success_count": self._callback_success_count,
             "callback_error_count": self._callback_error_count,
             "callback_last_error": self._callback_last_error,
-            "whitelist_blocked": self._whitelist_blocked,
             "ratelimit_blocked": self._ratelimit_blocked,
             "dedup_skipped": self._dedup_skipped,
             "known_users": [

@@ -18,7 +18,7 @@
   label             — 中文标签覆盖，默认按字段名自动生成
   restart_required  — 需重启生效，默认 False
   numeric_list      — 数字列表字段（before-validator Any 类型），默认 False
-  picker            — WebUI 来源选择器类型（user/group/wechat_raw_user），默认无
+  picker            — WebUI 来源选择器类型（user/group），默认无
   section           — WebUI 展示位置（section/card），默认不展示
 
 新增配置项时只需在对应 fields 模块中定义常量并补充一条 FIELD_META 记录，

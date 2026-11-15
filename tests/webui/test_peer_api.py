@@ -48,7 +48,6 @@ class TestPeerApi(unittest.TestCase):
         peers_api._configured_lists = lambda: {  # type: ignore[assignment]
             "users": {"admin_ids": {"qqbot:u:admin"}, "allowed_friend_ids": set(), "blacklist_user_ids": set()},
             "groups": {"allowed_group_ids": {"qqbot:g:allowed"}},
-            "wechat": {"wechat_allow_users": {"wx_123"}},
         }
         peers_api.Services = _FakeServices  # type: ignore[assignment]
 
@@ -78,10 +77,11 @@ class TestPeerApi(unittest.TestCase):
         data = self._run(peers_api.list_peers(platform=None, kind=None, q="wx_123", limit=10, _=None))
         self.assertEqual(len(data["items"]), 1)
 
-    def test_wechat_configured_in_uses_raw_id(self) -> None:
+    def test_wechat_user_uses_unified_lists(self) -> None:
         self.registry.record("wechat:u:wx_123", kind="user")
         data = self._run(peers_api.list_peers(platform=None, kind=None, q=None, limit=10, _=None))
-        self.assertEqual(data["items"][0]["configured_in"], ["wechat_allow_users"])
+        # 微信身份不再走独立白名单，configured_in 只反映全局列表
+        self.assertNotIn("wechat_allow_users", data["items"][0]["configured_in"])
 
     def test_alias_update(self) -> None:
         self.registry.record("qq:u:1", kind="user")

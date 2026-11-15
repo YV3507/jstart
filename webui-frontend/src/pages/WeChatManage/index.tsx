@@ -289,16 +289,6 @@ const WeChatManage: React.FC = () => {
             />
           </Card>
         </Col>
-        <Col span={4}>
-          <Card>
-            <Statistic
-              title="已拦截"
-              value={`${status.whitelist_blocked} / ${status.ratelimit_blocked}`}
-              suffix={<span style={{ fontSize: 12 }}>白名单/限流</span>}
-              valueStyle={{ fontSize: 20 }}
-            />
-          </Card>
-        </Col>
       </Row>
 
       <Row gutter={16} style={{ marginBottom: 24 }}>
@@ -314,9 +304,6 @@ const WeChatManage: React.FC = () => {
                   <StatBadge ok={status.cred_exists} label="凭证" />
                   <StatBadge ok={status.start_completed} label="就绪" />
                   <StatBadge ok={status.callback_registered} label="回调" />
-                  {status.allow_users && (
-                    <span style={{ fontSize: 13, color: '#888' }}>白名单: {status.allow_users}</span>
-                  )}
                 </Space>
                 {status.login_error && (
                   <div style={{ marginTop: 8, color: '#ff4d4f', fontSize: 13 }}>

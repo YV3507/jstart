@@ -139,7 +139,7 @@ async def get_config(_=Depends(verify_admin)):
                 "visibility": visibility,
                 "label": get_field_label(field_name),
                 "needs_restart": field_name in RESTART_REQUIRED_FIELDS,
-                # 来源选择器类型（user/group/wechat_raw_user）；无则为 None，
+                # 来源选择器类型（user/group）；无则为 None，
                 # 前端据此在列表字段上渲染「从最近消息添加」入口。
                 "picker": FIELD_META.get(field_name, {}).get("picker"),
             }

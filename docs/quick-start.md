@@ -181,14 +181,13 @@ Jstart 内置 `adapters/wechat/` 适配器（基于 iLink SDK），可将微信�
 ```ini
 WECHAT_ENABLE=true
 WECHAT_FAKE_QQ_BASE=800000000
-WECHAT_ALLOW_USERS=user_abc123,user_def456
 ```
 
-**注意**：微信用户 ID 现为命名空间字符串 `wechat:u:<wx_user_id>`，白名单（`WECHAT_ALLOW_USERS` / `ALLOWED_FRIEND_IDS`）请填原始 `wx_user_id` 或该命名空间 ID。`WECHAT_FAKE_QQ_BASE` 与伪 QQ 号仅为旧数据展示/诊断兼容保留，不再参与身份判定。
+**注意**：微信用户 ID 为命名空间字符串 `wechat:u:<wx_user_id>`，白名单/黑名单统一由 `ALLOWED_FRIEND_IDS` / `BLACKLIST_USER_IDS`（access 配置）控制（填原始 `wx_user_id` 或该命名空间 ID 都会归一化比较）。`WECHAT_FAKE_QQ_BASE` 与伪 QQ 号仅为旧数据展示/诊断兼容保留，不再参与身份判定。
 
 ### 10.3 完整配置项
 
-完整配置项（`WECHAT_ENABLE`、`WECHAT_ALLOW_USERS`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/wechat.py`](../config/fields/wechat.py) 中的常量及其注释。
+完整配置项（`WECHAT_ENABLE`、`WECHAT_RATE_LIMIT`、`WECHAT_FAKE_QQ_BASE`、`WECHAT_DEGRADE_MODE`、`WECHAT_HEARTBEAT_*` 等）的默认值与说明详见 [`config/fields/wechat.py`](../config/fields/wechat.py) 中的常量及其注释。
 
 ### 10.4 降级模式
 

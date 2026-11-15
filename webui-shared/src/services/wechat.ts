@@ -25,7 +25,6 @@ export interface WeChatStatus {
   self_id: string;
   degrade_mode: 'normal' | 'text_only';
   rate_limit: number;
-  allow_users: string | null;
   cred_path: string;
   cred_exists: boolean;
   login_error: string | null;
@@ -36,7 +35,6 @@ export interface WeChatStatus {
   callback_success_count: number;
   callback_error_count: number;
   callback_last_error: string | null;
-  whitelist_blocked: number;
   ratelimit_blocked: number;
   known_users: { wx_user_id: string; user_id?: string; fake_qq: number }[];
 }

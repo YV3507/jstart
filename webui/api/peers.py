@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
-from base.identity import normalize_group_id, normalize_user_id, raw_id
+from base.identity import normalize_group_id, normalize_user_id
 from base.service_registry import Services
 from config.config_loader import config
 from core.peer_activity import get_peer_activity
@@ -59,9 +59,7 @@ def _configured_lists() -> dict[str, Any]:
         field: {normalize_group_id(value) for value in _split_raw_list(getattr(config, field, None))}
         for field in _GROUP_LIST_FIELDS
     }
-    # 微信用原始 wxid 字符串（不带 wechat:u: 前缀）
-    wechat = {"wechat_allow_users": _split_raw_list(getattr(config, "wechat_allow_users", None))}
-    return {"users": users, "groups": groups, "wechat": wechat}
+    return {"users": users, "groups": groups}
 
 
 def _configured_in(peer_id: str, kind: str, lists: dict[str, Any]) -> list[str]:
@@ -77,10 +75,6 @@ def _configured_in(peer_id: str, kind: str, lists: dict[str, Any]) -> list[str]:
     for field, values in lists["users"].items():
         if normalized in values:
             result.append(field)
-    if peer_id.startswith("wechat:"):
-        for field, values in lists["wechat"].items():
-            if raw_id(peer_id) in values:
-                result.append(field)
     return result
 
 

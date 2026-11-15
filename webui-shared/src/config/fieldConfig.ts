@@ -199,7 +199,6 @@ export const FIELD_TOOLTIPS: Record<string, string> = {
   webui_enable_docs: '是否启用 Swagger UI (/docs) 和 ReDoc (/redoc) API 文档页',
   // ===== 微信桥接 =====
   wechat_enable: '是否启用微信桥接功能',
-  wechat_allow_users: '微信用户白名单（wx_user_id），逗号分隔，一般无需配置',
   wechat_rate_limit: '微信消息限流，每分钟允许的最大消息数',
   wechat_fake_qq_base: '微信伪QQ号段基址，用于为微信用户计算假QQ号',
   wechat_degrade_mode: 'normal(正常) / text_only(仅文本，降级模式)',

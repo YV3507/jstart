@@ -6,9 +6,8 @@
  * （在权限过滤之前记录），因此新群/新用户也能直接勾选加入白名单。
  *
  * 关键行为：
- *  - 按 picker 类型过滤：user → 用户；group → 群；wechat_raw_user → 微信原始 wxid；
+ *  - 按 picker 类型过滤：user → 用户（含微信身份 wechat:u:<wxid>）；group → 群；
  *  - 已经存在于目标列表、或已配置到其它等价列表的记录置灰不可选；
- *  - 微信字段写入时去掉 `wechat:u:` 前缀（后端字段存原始 wxid）；
  *  - 支持「从记忆库导入」作为历史会话兜底；
  *  - 提交时只返回新增值，由父组件合并去重。
  */
@@ -25,7 +24,7 @@ export interface PeerPickerModalProps {
   open: boolean;
   /** 目标配置字段名（用于标注「已配置」） */
   field: string;
-  /** 选择器类型：user / group / wechat_raw_user */
+  /** 选择器类型：user / group */
   picker: string;
   /** 当前列表已有值（用于置灰与去重） */
   existing: string[];
@@ -36,13 +35,11 @@ export interface PeerPickerModalProps {
 /** 按 picker 类型换算查询参数 */
 function pickerQuery(picker: string): { kind?: 'user' | 'group'; platform?: string } {
   if (picker === 'group') return { kind: 'group' };
-  if (picker === 'wechat_raw_user') return { platform: 'wechat', kind: 'user' };
   return { kind: 'user' };
 }
 
-/** 记录 → 写入配置字段的值 */
-function peerValue(rec: PeerItem, picker: string): string {
-  if (picker === 'wechat_raw_user') return rec.raw_id;
+/** 记录 → 写入配置字段的值（统一使用命名空间 ID） */
+function peerValue(rec: PeerItem, _picker: string): string {
   return rec.id;
 }
 

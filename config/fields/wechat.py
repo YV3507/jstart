@@ -4,19 +4,13 @@
 #
 # 注意：微信桥接配置仅在 wechat_enable=true 时生效。
 # 修改 wechat_enable 需要重启进程才能生效。
-# wechat_fake_qq_base 建议使用 800000000 开始号段，避免与真实 QQ 号冲突。
-# 映射后的伪 QQ 号需加入 ALLOWED_FRIEND_IDS 中才能被机器人响应。
+# 微信用户身份统一为命名空间字符串 wechat:u:<wx_user_id>，白名单/黑名单
+# 统一由 access 配置的 ALLOWED_FRIEND_IDS / BLACKLIST_USER_IDS 控制。
+# wechat_fake_qq_base 仅为旧数据展示/诊断兼容保留，不再参与身份判定。
 # =============================================================================
 
 WECHAT_ENABLE = True
 """是否启用微信桥接服务。修改此值需要重启进程。"""
-
-WECHAT_ALLOW_USERS = ""
-"""
-微信用户白名单（逗号分隔的用户 ID 字符串）。
-示例: "user_abc123,user_def456"
-为空则允许所有微信用户使用机器人。
-"""
 
 WECHAT_RATE_LIMIT = 10
 """微信消息发送频率限制（每分钟最多 N 条）。设为 0 或负数则不限速。"""
@@ -82,8 +76,6 @@ FIELD_META = {
                       "label": "启用微信桥接", "section": "wechat/wechat_general"},
     "wechat_fake_qq_base": {"visibility": "read_only", "restart_required": True,
                             "label": "微信伪QQ号段基址", "section": "wechat/wechat_general"},
-    "wechat_allow_users": {"label": "微信用户白名单", "picker": "wechat_raw_user",
-                           "section": "wechat/wechat_general"},
     "wechat_rate_limit": {"label": "微信消息限流(条/分钟)", "section": "wechat/wechat_general"},
     "wechat_degrade_mode": {"label": "微信降级模式", "section": "wechat/wechat_general"},
     "wechat_heartbeat_interval": {"label": "微信心跳间隔(秒)", "section": "wechat/wechat_heartbeat"},

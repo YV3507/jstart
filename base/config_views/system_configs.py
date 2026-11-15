@@ -203,10 +203,11 @@ class WeChatConfig(ConfigViewBase):
     """微信桥接配置视图。
 
     用于 handlers/wechat_bridge.py，控制微信 iLink 连接的启用、
-    用户白名单、降级模式、心跳保活和伪 QQ 号映射。
+    降级模式、心跳保活与伪 QQ 号展示兼容。用户身份统一由
+    access 配置（ALLOWED_FRIEND_IDS / BLACKLIST_USER_IDS）控制。
     """
     _FIELD_NAMES = [
-        "wechat_enable", "wechat_allow_users", "wechat_rate_limit",
+        "wechat_enable", "wechat_rate_limit",
         "wechat_fake_qq_base", "wechat_degrade_mode",
         "wechat_meme_db_path", "wechat_heartbeat_interval",
         "wechat_heartbeat_message", "wechat_max_no_reply_heartbeats",

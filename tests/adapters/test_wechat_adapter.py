@@ -62,7 +62,6 @@ def _make_mock_cfg(overrides=None):
     """构造模拟的 WeChatConfig，用于实例化 WeChatBotAdapter。"""
     cfg = MagicMock()
     cfg.wechat_enable = True
-    cfg.wechat_allow_users = ""
     cfg.wechat_rate_limit = 10
     cfg.wechat_fake_qq_base = 800000000
     cfg.wechat_degrade_mode = "normal"
