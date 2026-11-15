@@ -68,7 +68,7 @@ from base.tool_base import BaseTool
 from utils.infra.cache_registry import register_cache_cleaner
 from utils.infra.logger import logger
 from utils.oni_rag import OniRagLoader, RagChunk
-from utils.oni_rag_index import OniRagIndex, page_key
+from utils.oni_rag_index import OniRagIndex, page_key, rebuild_index_file
 from utils.oni_rag_writer import (
     CATEGORY_DIRS,
     convert_api_text_to_markdown,
@@ -111,6 +111,10 @@ _API_STORAGE_MAX_LENGTH = 6000
 
 # 内容确认未变 / 已更新后，跳过再次拉取 API 的时长（秒）
 _SKIP_UPDATE_SECONDS = 6 * 3600  # 6 小时
+
+# 知识库变更后重建 INDEX.md 的去抖延迟（秒）：一次回复可能连续写多个块，
+# 合并为一次重建，避免重复解析全部 Markdown。
+_INDEX_REBUILD_DELAY = 3.0
 
 # 本地未命中且**已确认** Wiki 上无该词条后，短期内不再重复拉取 API（秒）。
 # 只缓存"确定不存在"：上游异常（网络抖动 / 被拦截）不缓存，允许立即重试。
@@ -220,6 +224,8 @@ class OniWikiTool(BaseTool):
 
     # 所有实例（弱引用集合）：热重载时统一失效 loader 缓存
     _instances: "weakref.WeakSet[OniWikiTool]" = weakref.WeakSet()
+    # 去抖重建 INDEX.md 的后台任务（类级，实例间共享）
+    _index_rebuild_task: "asyncio.Task[None] | None" = None
 
     def __init__(self, data_dir: str | None = None) -> None:
         super().__init__()
@@ -668,6 +674,7 @@ class OniWikiTool(BaseTool):
         # 已落盘 → 显式失效自身 loader（不依赖 mtime/size 签名时序，
         # 保证本实例下一次查询立即读到最新内容）
         self._rag_loader.invalidate()
+        self._schedule_index_rebuild()
         self._skip_until[final_title] = time.time() + _SKIP_UPDATE_SECONDS
         return body
 
@@ -763,6 +770,7 @@ class OniWikiTool(BaseTool):
                 logger.error(f"[OniWikiTool] 本地副本删除失败 {file_path}: {e}")
         if removed:
             self._rag_loader.invalidate()
+            self._schedule_index_rebuild()
             logger.info(f"[OniWikiTool] Wiki 词条已不存在，本地副本已移除: '{title}'")
         return removed
 
@@ -798,6 +806,7 @@ class OniWikiTool(BaseTool):
                 logger.error(f"[OniWikiTool] 本地副本改名失败 {file_path}: {e}")
         if renamed:
             self._rag_loader.invalidate()
+            self._schedule_index_rebuild()
             logger.info(f"[OniWikiTool] Wiki 词条已重命名: '{old_title}' → '{new_title}'")
         return renamed
 
@@ -963,6 +972,7 @@ class OniWikiTool(BaseTool):
             if written:
                 # 已落盘 → 显式失效自身 loader（不依赖 mtime/size 签名时序）
                 self._rag_loader.invalidate()
+                self._schedule_index_rebuild()
             self._skip_until[final_title] = time.time() + _SKIP_UPDATE_SECONDS
         except Exception as e:
             logger.error(
@@ -1014,6 +1024,43 @@ class OniWikiTool(BaseTool):
                 touched += 1
         return touched
 
+
+    # ── INDEX.md 自动重建（知识库不入库后的索引新鲜度保障） ────────
+
+    def _autobuild_index_enabled(self) -> bool:
+        """仅对生产默认数据目录自动重建索引（测试注入的临时目录跳过）。"""
+        return self._data_root == Path(_DATA_DIR).resolve()
+
+    def _schedule_index_rebuild(self) -> None:
+        """去抖重建 INDEX.md（后台执行；失败只告警，不影响知识库写入）。"""
+        if not self._autobuild_index_enabled():
+            return
+
+        async def _run() -> None:
+            try:
+                await asyncio.sleep(_INDEX_REBUILD_DELAY)
+                await asyncio.to_thread(rebuild_index_file, str(self._data_root))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # 索引是派生数据，失败不阻断主流程
+                logger.warning(f"[OniWikiTool] INDEX.md 重建失败: {e}")
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # 无事件循环（同步调用路径）：直接重建
+            try:
+                rebuild_index_file(str(self._data_root))
+            except Exception as e:
+                logger.warning(f"[OniWikiTool] INDEX.md 重建失败: {e}")
+            return
+
+        task = type(self)._index_rebuild_task
+        if task is not None and not task.done():
+            task.cancel()
+        task = loop.create_task(_run())
+        type(self)._index_rebuild_task = task
+        bg_tasks.track(task)
 
     # ── 热重载清理 ───────────────────────────────────────────────
 

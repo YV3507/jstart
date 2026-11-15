@@ -325,5 +325,16 @@ tags: ["tag1", "tag2"]
             titles = {c.title for c in chunks}
             self.assertEqual(titles, {"水草", "复制人"})
 
+class TestLoaderMissingDirectory(unittest.TestCase):
+    """数据目录尚未创建时（按需增长），load 应返回空列表而不是报错。"""
+
+    def test_load_returns_empty_without_creating_dir(self):
+        with workspace_tmpdir() as tmpdir:
+            missing = Path(tmpdir, "oni_rag_not_created")
+            loader = OniRagLoader(data_dir=str(missing))
+            self.assertEqual(loader.load(), [])
+            self.assertFalse(missing.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

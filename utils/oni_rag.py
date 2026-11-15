@@ -203,7 +203,8 @@ class OniRagLoader:
             文档块列表
         """
         if not self.data_dir.exists():
-            logger.warning(f"RAG 数据目录不存在: {self.data_dir}")
+            # 正常初始状态：知识库不随仓库分发，目录在首次写入时才创建。
+            logger.debug(f"RAG 数据目录尚未创建（按需增长）: {self.data_dir}")
             return []
 
         current_sig = self._scan_signatures()

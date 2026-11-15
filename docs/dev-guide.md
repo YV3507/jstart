@@ -138,7 +138,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 |--------|------|------|
 | `SearchMemoryTool` | [`core/tools/search_memory.py`](../core/tools/search_memory.py) | 检索长期记忆，支持按会话限定/跨会话全局检索/精确实体检索 |
 | `WebSearchTool` | [`core/tools/web_search.py`](../core/tools/web_search.py) | 联网搜索，默认阿里云 IQS，支持 DuckDuckGo/Brave/Tavily |
-| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》知识库查询（2026-08 并入原 oni_rag_search）：`top_k=1` 查找 / `top_k>1` 搜索 + 分类过滤（检索走内存 bigram 倒排 + BM25，见 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)）；本地 Markdown 数据库（data/oni_rag）优先，命中即后台刷新保持最新，未命中经 MediaWiki API 拉取并写回（已有条目就地更新；新条目按分类落到 `<分类目录>/_auto.md` 并按标题序插入；Wiki 侧重命名/删除时同步改名/移除，改名只认 API 规范化页名即真实重定向，删除仅在确认真实缺页时执行），网络不可用回退纯本地 |
+| `OniWikiTool` | [`core/tools/oni_wiki.py`](../core/tools/oni_wiki.py) | 《缺氧》知识库查询（2026-08 并入原 oni_rag_search）：`top_k=1` 查找 / `top_k>1` 搜索 + 分类过滤（检索走内存 bigram 倒排 + BM25，见 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)）；本地 Markdown 数据库（`data/oni_rag`，**不入库**，初始为空、按需抓取增长）优先，命中即后台刷新保持最新，未命中经 MediaWiki API 拉取并写回（已有条目就地更新；新条目按分类落到 `<分类目录>/_auto.md` 并按标题序插入；Wiki 侧重命名/删除时同步改名/移除，改名只认 API 规范化页名即真实重定向，删除仅在确认真实缺页时执行），网络不可用回退纯本地 |
 
 | `FetchUrlTool` | [`core/tools/fetch_url.py`](../core/tools/fetch_url.py) | 获取 URL 内容并提取结构化文本（curl_cffi TLS 指纹模拟 → httpx 降级；wiki.gg / huijiwiki 站点走 MediaWiki API 直取，绕开 Cloudflare 403；多语言路径变体 `/zh/wiki/标题` 自动映射到 `/zh/api.php`；API 被 Cloudflare 交互式挑战硬拦时短路常规链路并提示改用 oni_wiki；连接不可达时跳过剩余 TLS 指纹快速降级） |
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
@@ -149,14 +149,16 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 > 工具输出压缩统一由 [`utils/text/rtk_filter.py`](../utils/text/rtk_filter.py) 的 `rtk_filter()` 承担；历史上独立的 `content_compressor` 模块因生产零调用已于 2026-11 删除。
 
-### 缺氧知识库（data/oni_rag）— 明文 Markdown 即数据库
+### 缺氧知识库（data/oni_rag）— 明文 Markdown 即数据库（不入库，按需增长）
+
+该目录**不随仓库分发**（`data/*` 全量 gitignore），初始为空，由 `query_oni_wiki` 按需从 Wiki 抓取增长；部署后首次查询即自动创建分类目录与 Markdown 文件。
 
 《缺氧》知识库以 `data/oni_rag/**/*.md` **明文 Markdown 为唯一事实来源**（SSOT）：无二进制索引、无 JSON 缓存，运行时由 [`utils/oni_rag.py`](../utils/oni_rag.py) 的 `OniRagLoader` 解析为文档块（每个 `---\n\n---` 分隔的 front-matter 块一个条目），检索用内存派生索引 [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)（CJK bigram 倒排 + BM25 + 标题/标签加权，随块列表身份变化自动重建，不落盘）。
 
 - **读取**：`query_oni_wiki` 统一承载搜索与查找（2026-08 并入原 oni_rag_search）——`top_k>1` 关键词检索、`top_k=1` 标题查找（同页多块按 `page_key` 聚合：`source` URL → `id` 前缀 → 文件+标题），都只读 Markdown。
 - **更新**：`query_oni_wiki` 的后台刷新拉取 bwiki API 后**直接写回 Markdown**（见 [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)）。数据库是 Wiki 的镜像，Wiki 侧会持续新增/删除/大改词条，因此写回按变更类型分别路由：**新增** → 按分类落到 `data/oni_rag/<分类目录>/_auto.md`（分类来源：调用方 `category` → Wiki categories 映射 → 判定不出落 `99_uncategorized/_auto.md`），并在文件内**按标题序插入**（同标题块相邻）；**大改** → 已有条目就地更新正文（保留其余 front-matter 字段）；**重命名/重定向** → 同页块就地改名（**仅当**标题取自"直接查询该标题"得到的 API 规范化页名，即 MediaWiki 已解析重定向——opensearch 模糊命中的标题不作为改名依据）；**删除** → 移除本地副本（仅当确认为真实缺页）。分类词汇分两层：用户输入词汇（`CATEGORY_DIRS`）与 Wiki 分类词汇（`WIKI_CATEGORY_ALIASES`，如"气体/液体/固体/金属 → 资源"，见 `resolve_wiki_category`）。数据库随工具使用持续演进，人工可直接编辑任一 Markdown 文件，改动即时生效（loader 按文件 (mtime_ns, size) 签名自动重载，同一 mtime 刻度内的连续写入由 size 变化兜底识别）。
 - **写入防线**：① 结果校验——API 故障 / 错误码 / 空或过短正文在 `oni_wiki` 层被阻断，不落盘；② **状态区分**——写回前先把拉取结果判为「命中 / 真实不存在 / 上游异常」三态（[`oni_wiki.py`](../core/tools/oni_wiki.py) 的 `_fetch_page`），且每一态都有独立的上游信号：`页面「X」不存在` 只能由 API 明确的 `missingtitle` / `pageid=-1` 产生（[`bwiki_api_parser.py`](../utils/parser/bwiki_api_parser.py) 的 `fetch_wikitext_with_meta`），"页面存在但未返回正文"改为抛 `BWikiPageUnavailableError`；opensearch **请求失败（返回 `None`）与"无候选"（返回 `[]`）严格区分**。因此 API 故障、被拦截、网络抖动、分类查询失败一律视为"不确定"，**绝不执行删除**，宁可保留过期本地副本（已确认不存在的词条仅进入 15 分钟内存缓存，避免重复打 API；上游异常不缓存，网络恢复即重试）；③ **标题净化**——页面标题取 API 回报的规范化页名（已解析重定向），并经 `strip_wiki_markup()` 去掉 `[[A|B]]`/`'''`/`{{模板}}` 等标记，避免 `'''[[精炼金属]]'''` 这类正文写法污染 front-matter 的 title（否则按标题的精确匹配会全部失效，库里留下无法收敛的重复条目）；④ 写前校验——写入器用与 loader 相同的切分规则回读验证（块数不变 + 标题存在），序列化缺陷（如正文误含 `---\n\n---` 块分隔符）在落盘前被拦截，原文件保持不动；⑤ 原子写（tmp + `os.replace`），失败清理残留 tmp。
-- **索引**：`data/oni_rag/INDEX.md` 由 [`scripts/build_oni_index.py`](../scripts/build_oni_index.py) 重新生成（与运行期解析结果完全一致），知识库内容变化后需重跑。
+- **索引**：`data/oni_rag/INDEX.md` 为**生成物且不入库**——每次写入/刷新后由 `OniWikiTool` 去抖（3s）自动重建，也可手动跑 [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)；知识库为空（尚未拉取任何词条）时不生成空索引。
 - **测试纪律**：写入器与工具测试一律使用工作区临时目录（`tests/.tmp/`，见 `tests/tmp_utils.py`），**绝不触碰真实数据目录**；`tests/core/tools/test_oni_wiki.py` 内置真实数据只读校验（执行后文件 mtime 快照必须不变）。
 
 工具基类规范见 [`base/tool_base.py`](../base/tool_base.py)（`BaseTool` 的 `name`/`description`/`parameters`/`execute`/`output_filter`/`enable_rtk` 定义）。
@@ -330,7 +332,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 模块 | 实现文件 | 用途 |
 |------|---------|------|
 | 缺氧 Wiki API 解析器 | [`utils/parser/bwiki_api_parser.py`](../utils/parser/bwiki_api_parser.py) | 通过 MediaWiki API 获取 Wikitext，解析 HTML 信息框，供 oni_wiki Agent 工具使用 |
-| 缺氧知识库读取层 | [`utils/oni_rag.py`](../utils/oni_rag.py) | `RagChunk` + `OniRagLoader`：扫描 `data/oni_rag/**/*.md`、解析 front-matter、切分文档块、(mtime_ns, size) 签名热加载；供 oni_rag_search / oni_wiki / 索引脚本共用 |
+| 缺氧知识库读取层 | [`utils/oni_rag.py`](../utils/oni_rag.py) | `RagChunk` + `OniRagLoader`：扫描 `data/oni_rag/**/*.md`（不入库、按需增长，目录缺失时返回空列表）、解析 front-matter、切分文档块、(mtime_ns, size) 签名热加载；供 oni_rag_search / oni_wiki / 索引脚本共用 |
 | 缺氧知识库写入器 | [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py) | 知识库 Markdown 写入：front-matter 序列化、按标题就地更新（保留未知键）、追加新块、API 文本→Markdown 转换、写前校验回退；由 oni_wiki 后台刷新调用 |
 | Token 估算 | [`utils/infra/token_counter.py`](../utils/infra/token_counter.py) | 使用 tiktoken 本地估算消息列表 token 数，用于 Agent 水位检测 |
 | 自动黑名单 | [`utils/text/auto_blacklist.py`](../utils/text/auto_blacklist.py) | 跟踪注入检测/安全扫描触发次数，超过阈值自动加入黑名单并热重载生效 |
@@ -380,5 +382,5 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | [`migrate_chromadb_to_file.py`](../scripts/migrate_chromadb_to_file.py) | ChromaDB → 文件记忆后端迁移 |
 | [`migrate_file_to_chromadb.py`](../scripts/migrate_file_to_chromadb.py) | 文件记忆后端 → ChromaDB 迁移 |
 | [`gen_tree.py`](../scripts/gen_tree.py) | 生成项目目录结构树，自动读取 `.gitignore` 排除规则 |
-| [`build_oni_index.py`](../scripts/build_oni_index.py) | 重新生成 `data/oni_rag/INDEX.md` 知识库索引（经 `OniRagLoader` 解析，统计数与运行期完全一致；知识库内容变化后需重跑） |
+| [`build_oni_index.py`](../scripts/build_oni_index.py) | 重建 `data/oni_rag/INDEX.md` 知识库索引（**生成物、不入库**；经 `OniRagLoader` 解析，统计数与运行期一致；知识库为空时不生成；写入/刷新后 `OniWikiTool` 会自动去抖重建，本脚本用于手动兜底/首次生成） |
 | [`inspect_oni_message.py`](../scripts/inspect_oni_message.py) | OniChat 消息格式分析工具，dump 后分析 JSON 结构 |

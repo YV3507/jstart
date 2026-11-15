@@ -17,8 +17,9 @@
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from utils.oni_rag import RagChunk
 
@@ -220,3 +221,119 @@ class OniRagIndex:
     def blocks_of_page(self, key: str) -> list[RagChunk]:
         """返回同一页面的全部文档块（保持加载顺序）。"""
         return [self._chunks[i] for i in self._page_map.get(key, [])]
+
+
+# ── INDEX.md 渲染 / 重建（与 scripts/build_oni_index.py 共用） ──────────
+#
+# data/oni_rag 不入库后，INDEX.md 变成纯生成的运行时产物：
+#   - 知识库可能从零开始（目录都不存在），此时不生成空索引；
+#   - 后台刷新/写入后由 OniWikiTool 去抖触发重建，保证计数与实际内容一致；
+#   - 仍可用 `python scripts/build_oni_index.py` 手动重建。
+
+# 分类展示顺序（沿用历史 INDEX.md 的顺序，保持既有阅读习惯）
+CATEGORY_ORDER = [
+    "建筑", "资源", "植物", "小动物", "复制人", "房间", "疾病",
+    "游戏机制", "故事特质", "教程", "物品", "DLC", "食物", "技术", "小行星",
+]
+
+_UNCATEGORIZED = "未分类"
+
+
+def _group_chunks(
+    chunks: Sequence[RagChunk],
+) -> dict[str, dict[str, list[RagChunk]]]:
+    """按 分类 → 文件路径 → 文档块 分组（dict 保持插入顺序）。"""
+    groups: dict[str, dict[str, list[RagChunk]]] = {}
+    for chunk in chunks:
+        category = chunk.category.strip() or _UNCATEGORIZED
+        if category not in groups:
+            groups[category] = {}
+        if chunk.file_path not in groups[category]:
+            groups[category][chunk.file_path] = []
+        groups[category][chunk.file_path].append(chunk)
+    return groups
+
+
+def _ordered_categories(groups: Mapping[str, object]) -> list[str]:
+    """分类输出顺序：既有约定顺序在前，其余按名称排序在后。"""
+    known = [c for c in CATEGORY_ORDER if c in groups]
+    extra = sorted(c for c in groups if c not in CATEGORY_ORDER)
+    return known + extra
+
+
+def render_index(chunks: Sequence[RagChunk]) -> str:
+    """渲染 INDEX.md 全文（格式与历史版本一致）。"""
+    groups = _group_chunks(chunks)
+    total = len(chunks)
+    unique_titles = len({c.title for c in chunks})
+    file_count = len({Path(c.file_path) for c in chunks})
+
+    lines: list[str] = [
+        "# 缺氧 Wiki RAG 文档索引",
+        "",
+        f"> **总计**: {total} 个文档块 | {unique_titles} 个页面 | {file_count} 个 Markdown 文件",
+        "",
+        "---",
+    ]
+
+    for category in _ordered_categories(groups):
+        cat_chunks = sum(len(v) for v in groups[category].values())
+        lines.append("")
+        lines.append(f"## {category} ({cat_chunks} 块)")
+        for file_path, file_chunks in groups[category].items():
+            stem = Path(file_path).stem
+            lines.append("")
+            lines.append("<details>")
+            lines.append(f"<summary><strong>{stem}</strong> — {len(file_chunks)} 块</summary>")
+            lines.append("")
+            lines.append("| 标题 | 标签 | 原文链接 |")
+            lines.append("|------|------|----------|")
+            for chunk in file_chunks:
+                tags = ", ".join(chunk.tags)
+                source = chunk.source_url
+                link = f"[原文]({source})" if source else " "
+                lines.append(f"| {chunk.title} | {tags} | {link} |")
+            lines.append("")
+            lines.append("</details>")
+        lines.append("")
+        lines.append("---")
+
+    return "\n".join(lines) + "\n"
+
+
+def rebuild_index_file(
+    data_dir: str | Path,
+    chunks: Sequence[RagChunk] | None = None,
+    *,
+    output_path: str | Path | None = None,
+) -> Path | None:
+    """从数据目录重建 INDEX.md（原子写）。
+
+    Args:
+        data_dir: 知识库根目录（通常是 data/oni_rag）。
+        chunks: 已解析的文档块；为空时内部用 OniRagLoader 解析。
+        output_path: 输出路径，默认 ``<data_dir>/INDEX.md``。
+
+    Returns:
+        写入的路径；目录不存在或没有任何文档块时返回 ``None``
+        （知识库从零开始时不应生成空索引）。
+    """
+    import os
+
+    from utils.oni_rag import OniRagLoader
+
+    root = Path(data_dir)
+    if not root.is_dir():
+        return None
+    if chunks is None:
+        chunks = OniRagLoader(str(root)).load(force=True)
+    chunks = list(chunks)
+    if not chunks:
+        return None
+
+    target = Path(output_path) if output_path else root / "INDEX.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.with_name(target.name + ".tmp")
+    tmp_path.write_text(render_index(chunks), encoding="utf-8")
+    os.replace(tmp_path, target)
+    return target

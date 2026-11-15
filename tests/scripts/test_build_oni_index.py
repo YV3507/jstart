@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # tests/scripts/test_build_oni_index.py
 """
 测试 data/oni_rag/INDEX.md 生成脚本（scripts/build_oni_index.py）。
@@ -129,6 +129,23 @@ class TestRenderIndex(unittest.TestCase):
         index_path = Path(self.tmpdir, "INDEX.md")
         self.assertTrue(index_path.exists())
         self.assertEqual(index_path.read_text(encoding="utf-8"), expected)
+    def test_rebuild_index_file_writes_index(self):
+        path = build_oni_index.rebuild_index_file(str(self.tmpdir))
+        self.assertIsNotNone(path)
+        self.assertEqual(Path(path).name, "INDEX.md")
+        text = Path(path).read_text(encoding="utf-8")
+        self.assertIn("> **总计**", text)
+        self.assertIn("## 建筑", text)
+
+    def test_rebuild_index_file_missing_dir_returns_none(self):
+        missing = Path(self.tmpdir, "missing")
+        self.assertIsNone(build_oni_index.rebuild_index_file(str(missing)))
+        self.assertFalse(missing.exists())
+
+    def test_rebuild_index_file_empty_dir_returns_none(self):
+        with workspace_tmpdir() as empty:
+            self.assertIsNone(build_oni_index.rebuild_index_file(str(empty)))
+            self.assertFalse(Path(empty, "INDEX.md").exists())
 
 
 if __name__ == "__main__":

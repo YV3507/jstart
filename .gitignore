@@ -9,11 +9,12 @@
 # 运行时日志
 /logs/
 
-# 运行时数据（忽略顶层内容，但保留核心子目录）
+# 运行时数据（全部不入库）
 data/*
-# data/oni_rag 是核心知识库，代码无法自动生成，需要跟踪
-!data/oni_rag/
-!data/oni_rag/**/*
+# data/oni_rag 是《缺氧》知识库的本地明文副本，不随仓库分发与部署：
+# 初始为空，由 query_oni_wiki 在查询命中前按需从 Wiki 拉取并落盘（从零增长），
+# INDEX.md 由运行时/脚本自动生成——两者都在运行时生成，故一并忽略。
+
 
 # WebUI 运行时配置
 config/settings.json
