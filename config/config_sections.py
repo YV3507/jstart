@@ -34,6 +34,7 @@ _SECTION_SKELETON = [
             {"key": "whitelist", "label": "私聊黑白名单"},
             {"key": "group", "label": "白名单群"},
             {"key": "keyword", "label": "关键词触发"},
+            {"key": "peer", "label": "来源选择器"},
         ]
     },
     {

@@ -99,6 +99,13 @@ export interface ConfigItem {
   label: string;
   /** 此字段是否需要重启才能生效（与 visibility 正交） */
   needs_restart?: boolean;
+  /**
+   * 来源选择器类型（由 FIELD_META.picker 透出）：
+   * - 'user' / 'group'：QQ / OneBot / 官方 QQ Bot 的用户 / 群 ID 列表
+   * - 'wechat_raw_user'：微信原始 wxid 列表
+   * - 空值：不提供「从最近消息添加」入口
+   */
+  picker?: 'user' | 'group' | 'wechat_raw_user' | string | null;
 }
 
 /** GET /api/config 完整响应 */
@@ -109,6 +116,8 @@ export interface ConfigResponse {
 
 /** 后端返回的配置字段字典 */
 export type ConfigMap = Record<string, ConfigItem>;
+
+export * from './peers';
 
 /** API Key 更新响应 */
 export interface ApiKeyUpdateResponse {

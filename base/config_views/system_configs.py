@@ -315,3 +315,18 @@ class WebUIConfig(ConfigViewBase):
         "webui_enable_docs", "webui_app_version_check", "webui_trust_proxy_headers",
         "webui_app_download_url", "meme_storage_path",
     ]
+
+
+class PeerActivityConfig(ConfigViewBase):
+    """最近消息来源记录配置视图。
+
+    供 ``core/peer_activity`` 与 WebUI 白名单选择器使用：控制是否记录、
+    保留天数、最大条数以及持久化文件路径。
+    """
+    _FIELD_NAMES = [
+        "peer_activity_enabled",
+        "peer_activity_ttl_days",
+        "peer_activity_max_entries",
+        "peer_activity_path",
+    ]
+

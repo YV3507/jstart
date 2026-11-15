@@ -19,6 +19,7 @@ from base.message import OutgoingMessage
 from base.service_registry import Services
 from core.command_dispatch import dispatch_command
 from core.config_view import MessageContextConfig
+from core.peer_activity import record_inbound_peer
 from pipeline import MessageContext
 from pipeline.runner import run_message_pipeline
 from utils.infra.logger import logger
@@ -27,6 +28,8 @@ from utils.state import bg_tasks
 
 async def _on_wechat_base_event(event: Any, adapter: Any) -> None:
     """微信消息到达 → 命令分发 / MessageContext → 消息处理管线。"""
+    # 记录来源（权限过滤之前），供 WebUI 白名单选择器使用
+    record_inbound_peer(event)
 
     def _wechat_send_func(message: OutgoingMessage):
         return adapter.send_message(

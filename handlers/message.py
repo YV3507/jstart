@@ -36,6 +36,7 @@ from base.service_registry import Services as _Services
 from base.service_registry import registry as _service_registry
 from base.service_registry import set_current_bot_adapter as _set_bot_adapter
 from core.config_view import HandlerConfig, MessageContextConfig
+from core.peer_activity import record_inbound_peer
 from pipeline import MessageContext
 from pipeline.message_aggregator import MessageAggregator
 from pipeline.runner import run_message_pipeline
@@ -184,6 +185,8 @@ async def handle_message(event: MessageEvent, bot: Bot):
 
         _adapter = _get_adapter()
         base_event = _adapter.convert_message_event(event, str(bot.self_id))
+        # 记录来源（权限过滤之前），供 WebUI 白名单/管理员选择器使用
+        record_inbound_peer(base_event)
         bot_adapter = _adapter.create_bot_adapter(bot)
         # 注册 Bot 适配器到 ServiceRegistry（旧路径兼容）+ contextvar（并发安全）
         _service_registry.register(_Services.BOT, bot_adapter)

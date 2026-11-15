@@ -36,6 +36,7 @@ from config.config_loader import (
     write_json_settings,
 )
 from config.config_sections import CONFIG_SECTIONS
+from config.field_meta import FIELD_META
 from config.field_registry import RESTART_REQUIRED_FIELDS, get_field_label
 from utils.infra.logger import logger
 
@@ -138,6 +139,9 @@ async def get_config(_=Depends(verify_admin)):
                 "visibility": visibility,
                 "label": get_field_label(field_name),
                 "needs_restart": field_name in RESTART_REQUIRED_FIELDS,
+                # 来源选择器类型（user/group/wechat_raw_user）；无则为 None，
+                # 前端据此在列表字段上渲染「从最近消息添加」入口。
+                "picker": FIELD_META.get(field_name, {}).get("picker"),
             }
         except Exception as e:
             logger.warning(f"获取配置字段 {field_name} 失败: {e}")

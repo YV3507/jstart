@@ -23,6 +23,23 @@ BLACKLIST_USER_IDS = []
 
 
 # =============================================================================
+# 最近来源（WebUI 选择器数据源）
+# =============================================================================
+
+PEER_ACTIVITY_ENABLED = True
+"""是否记录机器人最近接收到的消息来源（用户/群），供 WebUI 白名单选择器使用。"""
+
+PEER_ACTIVITY_TTL_DAYS = 30
+"""来源记录保留天数（超过后自动清理）。"""
+
+PEER_ACTIVITY_MAX_ENTRIES = 500
+"""来源记录最大条数（超出时淘汰最久未活跃的记录）。"""
+
+PEER_ACTIVITY_PATH = "data/peer_activity.json"
+"""来源记录持久化文件路径（相对项目根目录；data/ 已被 gitignore）。"""
+
+
+# =============================================================================
 # 关键词触发
 # =============================================================================
 
@@ -50,19 +67,25 @@ KEYWORD_AT_PRIORITY = True
 
 FIELD_META = {
     "admin_ids": {"numeric_list": True,
+                  "picker": "user",
                   "label": "管理员QQ号",
                   "section": ["access/admin", "ratelimit/user_ratelimit"]},
     "admin_ratelimit_exemption": {"label": "管理员豁免限流",
                                   "section": ["access/admin", "ratelimit/user_ratelimit"]},
-    "allowed_group_ids": {"numeric_list": True,
+    "allowed_group_ids": {"numeric_list": True, "picker": "group",
                           "label": "允许群号", "section": "access/group"},
-    "allowed_friend_ids": {"numeric_list": True,
+    "allowed_friend_ids": {"numeric_list": True, "picker": "user",
                            "label": "聊天对象", "section": "access/whitelist"},
     "private_chat_list_mode": {"label": "私聊列表模式", "section": "access/whitelist"},
-    "blacklist_user_ids": {"numeric_list": True,
+    "blacklist_user_ids": {"numeric_list": True, "picker": "user",
                            "label": "用户黑名单", "section": "access/whitelist"},
     "enable_keyword_trigger": {"label": "关键词触发", "section": "access/keyword"},
     "keyword_list": {"label": "关键词列表", "section": "access/keyword"},
     "keyword_match_mode": {"label": "匹配模式", "section": "access/keyword"},
     "keyword_at_priority": {"label": "@优先于关键词", "section": "access/keyword"},
+    "peer_activity_enabled": {"label": "记录最近消息来源", "section": "access/peer"},
+    "peer_activity_ttl_days": {"label": "来源记录保留天数", "section": "access/peer"},
+    "peer_activity_max_entries": {"label": "来源记录最大条数", "section": "access/peer"},
+    "peer_activity_path": {"label": "来源记录文件路径", "section": "access/peer"},
 }
+

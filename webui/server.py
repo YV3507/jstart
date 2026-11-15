@@ -47,6 +47,7 @@ from .api import (
     files,
     meme,
     memory,
+    peers,
     status,
     test_endpoints,
     wechat,
@@ -189,6 +190,7 @@ def create_webui_app() -> FastAPI:
     api_router.include_router(config_api.router, prefix="/config", tags=["配置管理"])
     api_router.include_router(test_endpoints.test_router, prefix="/config", tags=["模型测试"])
     api_router.include_router(memory.router, prefix="/memory", tags=["记忆管理"])
+    api_router.include_router(peers.router, prefix="/peers", tags=["来源选择器"])
     api_router.include_router(metrics_api.router, prefix="", tags=["指标"])
     api_router.include_router(app_version.router, prefix="/app", tags=["版本"])
     api_router.include_router(files.router, prefix="/files", tags=["文件管理"])

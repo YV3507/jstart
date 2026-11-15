@@ -22,6 +22,7 @@ from base.message import OutgoingMessage
 from base.service_registry import Services
 from core.command_dispatch import dispatch_command
 from core.config_view import MessageContextConfig, QQBotConfig
+from core.peer_activity import record_inbound_peer
 from pipeline import MessageContext
 from pipeline.runner import run_message_pipeline
 from utils.infra.logger import logger
@@ -30,6 +31,8 @@ from utils.state import bg_tasks
 
 async def _on_qqbot_base_event(event: Any, adapter: Any) -> None:
     """官方 QQ Bot 消息到达 → 命令分发 / MessageContext → 公共管线。"""
+    # 记录来源（权限过滤之前），供 WebUI 白名单/管理员选择器使用
+    record_inbound_peer(event)
     is_group = bool(event.is_group)
     # 群消息的发送目标是群 openid（不是成员 openid，否则官方会返回
     # 400 11255「请求的资源不存在(用户/群已注销)」）；单聊才是用户 openid。
