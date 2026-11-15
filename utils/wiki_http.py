@@ -54,11 +54,10 @@ _BLOCKED_STATUS = frozenset({401, 403, 405, 406, 429, 503})
 
 _WARMUP_TIMEOUT = 8.0
 
+# 注意：绝不覆盖 User-Agent。curl_cffi 的 impersonate 会下发与所选 TLS 指纹
+# 匹配的浏览器头；若强行改成 Chrome/120 之类，会造成 UA 与 TLS 指纹版本不一致，
+# Cloudflare 直接 403（2026-11 实测：带自定义 UA 403、去掉 UA 200）。
 _BROWSER_HEADERS: dict[str, str] = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    ),
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 }
@@ -153,6 +152,6 @@ async def wiki_client(
     from utils.network.http_client import build_async_client
 
     async with build_async_client(
-        timeout=timeout, follow_redirects=follow_redirects
+        timeout=timeout, follow_redirects=follow_redirects, headers=merged
     ) as client:
         yield client

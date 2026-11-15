@@ -29,6 +29,7 @@ wiki.gg 对普通 HTTP 客户端返回 Cloudflare 拦截页（403），需 TLS �
 
 from __future__ import annotations
 
+import urllib.parse
 from dataclasses import dataclass, field
 
 from utils.parser.bwiki_api_parser import (
@@ -70,8 +71,6 @@ class WikiSource:
 
     def article_url(self, title: str) -> str:
         """按本源的 URL 规则构造条目地址（标题做百分号编码）。"""
-        import urllib.parse
-
         return f"{self.article_base.rstrip('/')}/{urllib.parse.quote(title)}"
 
     def owns_url(self, url: str) -> bool:
@@ -83,13 +82,18 @@ class WikiSource:
 
     @property
     def warmup_url(self) -> str:
-        """指纹预热地址：**站点根而非 api.php**。
+        """指纹预热地址：**站点根（origin）而非 api.php 或目录页**。
 
         预热的作用是让前置防线（Cloudflare）下发 cookie，并据此判断该指纹是否
         被拦。站点根是防线覆盖最完整、也最像真实浏览器首访的入口；直接拿
         api.php 当预热地址会因为"缺少首访 cookie"而被判定为拦截。
+        也不能用 `article_base + "/"`：wiki.gg 的 `/zh/wiki/` 目录页本身就会被
+        Cloudflare 拦成 403，会让所有指纹被误判为不可用。
         """
-        return self.article_base.rstrip("/") + "/"
+        parts = urllib.parse.urlsplit(self.api_base or self.article_base)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}/"
+        return self.article_base.rstrip("/") + "/" + "/"
 
 
 # ── 源链定义（顺序即回退优先级；第一个是主源） ──────────────────────
