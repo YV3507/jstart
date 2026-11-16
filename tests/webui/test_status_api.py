@@ -144,5 +144,24 @@ class TestProtocolStatuses(unittest.IsolatedAsyncioTestCase):
         self.assertIn("error", onebot["detail"])
 
 
+class TestProtocolsEndpoint(unittest.IsolatedAsyncioTestCase):
+    """协议监测页轻量轮询端点（/status/protocols）。"""
+
+    async def test_protocols_snapshot_returns_three_protocols(self) -> None:
+        with (
+            patch.object(status_mod.Services, "wechat", staticmethod(lambda: _FakeWechat())),
+            patch.object(status_mod.Services, "qqbot", staticmethod(lambda: _FakeQQBot())),
+            patch("nonebot.get_bots", return_value={}),
+        ):
+            data = await status_mod.get_protocols()
+
+        protocols = {item["key"]: item for item in data["protocols"]}
+        self.assertEqual(set(protocols), {"onebot_v11", "wechat", "qqbot"})
+        self.assertFalse(protocols["onebot_v11"]["online"])
+        self.assertTrue(protocols["wechat"]["online"])
+        self.assertTrue(protocols["qqbot"]["online"])
+        self.assertTrue(data["generated_at"])
+
+
 if __name__ == "__main__":
     unittest.main()

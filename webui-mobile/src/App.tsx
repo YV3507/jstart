@@ -21,6 +21,7 @@ import MemoryManage from './pages/MemoryManage';
 import WeChatManage from './pages/WeChatManage';
 import ExpressionManage from './pages/ExpressionManage';
 import ConnectionTest from './pages/ConnectionTest';
+import Observe from './pages/Observe';
 import { useBackButton } from './hooks/useBackButton';
 
 const App: React.FC = () => {
@@ -42,6 +43,7 @@ const App: React.FC = () => {
           {/* 二级页面 */}
           <Route path="/memory" element={<PageLayout><MemoryManage /></PageLayout>} />
           <Route path="/wechat" element={<PageLayout><WeChatManage /></PageLayout>} />
+          <Route path="/observe" element={<PageLayout><Observe /></PageLayout>} />
           <Route path="/expressions" element={<PageLayout><ExpressionManage /></PageLayout>} />
           <Route path="/test" element={<PageLayout><ConnectionTest /></PageLayout>} />
         </Route>

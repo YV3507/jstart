@@ -173,10 +173,15 @@ class AgentTrace:
             if isinstance(value, str):
                 payload[key] = _preview(value, self._text_limit)
             elif isinstance(value, (list, tuple)):
-                payload[key] = [_preview(item, self._text_limit) for item in value]
+                payload[key] = [
+                    _preview(item, self._text_limit) if isinstance(item, str) else item
+                    for item in value
+                ]
             elif isinstance(value, dict):
+                # 保留数字/布尔等标量类型（usage 等统计字段不能被转成字符串）
                 payload[key] = {
-                    k: _preview(v, self._text_limit) for k, v in value.items()
+                    k: _preview(v, self._text_limit) if isinstance(v, str) else v
+                    for k, v in value.items()
                 }
             else:
                 payload[key] = value
@@ -201,6 +206,7 @@ class AgentTrace:
         tool_count: int | None = None,
         tool_names: str = "",
         finish_reason: str | None = None,
+        usage: dict[str, int] | None = None,
         error: str | None = None,
     ) -> None:
         self.llm_calls += 1
@@ -216,6 +222,8 @@ class AgentTrace:
             tool_count=tool_count,
             tool_names=tool_names,
             finish_reason=finish_reason,
+            # token 用量（成本观测）：prompt/completion/cache_hit 等，缺失时为 None
+            usage=usage,
             error=error,
         )
 

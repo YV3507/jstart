@@ -10,7 +10,8 @@ import { useNavigate, useLocation } from 'react-router-dom';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/memory': '记忆管理',
-  '/wechat': '微信桥接',
+  '/wechat': '协议监测',
+  '/observe': '运行观测',
   '/expressions': '表情映射',
   '/test': '连接测试',
 };

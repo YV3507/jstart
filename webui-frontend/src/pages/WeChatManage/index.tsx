@@ -23,6 +23,8 @@ import {
 } from '@ant-design/icons';
 import { getWeChatStatus, getWeChatQrcode, disconnectWeChat, reconnectWeChat, reloginWeChat, calcFakeQq } from '@shared/services/wechat';
 import type { WeChatStatus } from '@shared/services/wechat';
+import { getProtocols } from '@shared/services/status';
+import type { ProtocolStatus } from '@shared/types';
 
 const { Text } = Typography;
 
@@ -51,6 +53,7 @@ const WeChatManage: React.FC = () => {
   const [fakeQqInput, setFakeQqInput] = useState('');
   const [fakeQqResult, setFakeQqResult] = useState<{ fake_qq: number; wx_user_id: string } | null>(null);
   const [fakeQqLoading, setFakeQqLoading] = useState(false);
+  const [protocols, setProtocols] = useState<ProtocolStatus[]>([]);
   const { message } = App.useApp();
 
   const stopQrPoll = useCallback(() => {
@@ -96,6 +99,25 @@ const WeChatManage: React.FC = () => {
     fetchStatus();
     return () => stopQrPoll();
   }, [fetchStatus, stopQrPoll]);
+
+  // 协议监测：三协议在线状态轻量轮询（15s）
+  useEffect(() => {
+    let disposed = false;
+    const fetchProtocols = async () => {
+      try {
+        const res = await getProtocols();
+        if (!disposed) setProtocols(res.protocols || []);
+      } catch {
+        // 协议状态获取失败不阻塞微信管理主流程
+      }
+    };
+    void fetchProtocols();
+    const timer = setInterval(() => void fetchProtocols(), 15000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (status && !status.logged_in) {
@@ -180,6 +202,39 @@ const WeChatManage: React.FC = () => {
 
   return (
     <div>
+      <Card title="协议监测" size="small" style={{ marginBottom: 24 }}>
+        {protocols.length === 0 ? (
+          <Text type="secondary">暂无协议状态数据</Text>
+        ) : (
+          <Row gutter={16}>
+            {protocols.map((item) => (
+              <Col xs={24} md={8} key={item.key} style={{ marginBottom: 8 }}>
+                <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                  <Space>
+                    <Text strong>{item.label}</Text>
+                    <Tag color={item.online ? 'green' : item.enabled ? 'red' : 'default'}>
+                      {item.online ? '在线' : item.enabled ? '离线' : '未启用'}
+                    </Tag>
+                  </Space>
+                  {item.self_id ? (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      账号：{item.self_id}
+                    </Text>
+                  ) : null}
+                  {item.detail && Object.keys(item.detail).length > 0 ? (
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {Object.entries(item.detail)
+                        .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`)
+                        .join(' · ')}
+                    </Text>
+                  ) : null}
+                </Space>
+              </Col>
+            ))}
+          </Row>
+        )}
+      </Card>
+
       <Row gutter={16} style={{ marginBottom: 24 }}>
         <Col span={6}>
           <Card>

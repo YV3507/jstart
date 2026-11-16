@@ -60,7 +60,7 @@ flowchart LR
 | **表情包系统** | SQLite 本地库 + 五级回退链（本地 → 商城 → 小黄豆 → emoji → 静默），自动收集 / 学习 |
 | **热重载** | `/重载服务` 运行时更新绝大多数配置，事务性回滚，自动清理缓存 |
 | **配置预设** | 内置 `minimal` / `balanced` / `full` 三套场景预设，启动自动应用（默认满配置，bot 进程自身常驻约 170 MB；任意字段可被 env / WebUI 单独覆盖 |
-| **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端，共享 `webui-shared/`）：状态监控、实时日志（xterm 终端流）、配置编辑与备份、来源选择器（从最近消息添加 QQ 号 / 群号）、表情包 / 记忆 / 微信管理、文件管理 |
+| **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端，共享 `webui-shared/`）：状态监控、Agent 运行观测面板（LLM/工具/耗时/token/兜底，聚合 `logs/agent.log`）、协议监测（OneBot / 微信 / 官方 QQ Bot 分协议在线状态）、实时日志（xterm 终端流）、配置编辑与备份、来源选择器（从最近消息添加 QQ 号 / 群号）、表情包 / 记忆 / 微信管理、文件管理 |
 | **运维脚本** | `botctl`（systemd 管理 / 记忆导出 / ChromaDB 容器）、`init_env.py`（.env 一键生成引导）、`build_webui.py`（前端一键构建，跨平台） |
 
 ---

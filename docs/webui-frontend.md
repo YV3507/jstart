@@ -41,12 +41,13 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 | 路由 | 页面 | 说明 |
 |------|------|------|
 | `/login` | 登录 | 公开，WebUI 账号 + 密码（`WEBUI_USERNAME` / `WEBUI_PASSWORD`，与平台账号无关） |
-| `/` | 仪表盘 | 多协议在线状态（OneBot / 微信桥接 / 官方 QQ Bot 分别显示）、CPU/内存、记忆条数、一言 |
+| `/` | 仪表盘 | 多协议在线状态（OneBot / 微信 / 官方 QQ Bot 分别显示）、CPU/内存、记忆条数、一言 |
+| `/observe` | 运行观测 | 聚合 `logs/agent.log`：会话/回复/沉默/兜底/异常、平均与 P95 延迟、token 用量、工具使用、会话排行与最近会话（1h/24h/7d 窗口） |
 | `/memes` | 表情包管理 | 分页表格、上传、标签编辑、删除 |
 | `/logs` | 实时日志 | 结构化解析、列宽拖拽、正序/倒序；**表格 / xterm 终端双视图**（终端为 SSE 实时流） |
 | `/memory` | 记忆管理 | 会话列表 + 记忆表格 |
 | `/expressions` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
-| `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
+| `/wechat` | 协议监测 | 三协议层在线状态（OneBot / 微信 / 官方 QQ Bot，轮询 `/api/status/protocols`）+ 微信桥接状态查看与控制 |
 | `/settings` | 系统配置 | 后端驱动渲染的配置管理；ID 列表字段支持「从最近消息添加」（来源选择器） |
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
 | `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 + 白名单文本在线编辑（CodeMirror，懒加载） |
@@ -69,7 +70,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 ### 3.3 路由懒加载与过渡动画
 
-- 全部 10 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
+- 全部 11 个页面经 `React.lazy(() => import(...))` 分包，外层 `Suspense` 兜底。
   构建收益：桌面主包从 1.39MB 降至 ~282KB，各页面独立 chunk 按需加载。
 - 路由切换动画：`AnimatedOutlet`（`AnimatePresence mode="wait"` + `motion.div`，按 `location.pathname` 淡入上移 0.2s），布局（AppLayout）不参与动画。
 
@@ -129,10 +130,17 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 - 终端视图下暂停 useStatus 轮询（`useStatus` 新增 `enabled` 选项）。
 
 ### 6.2 文件在线编辑（Files 页 EditorModal）
-
 - 后端 `GET /api/files/read` + `PUT /api/files/write`（verify_admin 保护）：仅白名单文本扩展名、≤256KB、UTF-8/GBK 编码嗅探（写回用同一编码防乱码）、保存前自动生成 `.bak` 备份、settings.json 拒绝文件级直写（改配置走设置页或导入）。
 - **刻意不可编辑**：`.log`（进程实时追加的运行日志，编辑会篡改运行记录且易被覆盖，查看走日志页/下载/删除）；`.jsonl`（`data/raw_logs` 机器生成数据，手改会造成与派生索引不一致，修正走数据管理 API）。
 - 前端 `pages/Files/EditorModal.tsx`：`React.lazy` 懒加载 CodeMirror + 动态 `import` 语言包（json/markdown/yaml/python），仅打开编辑器才加载，不进主 bundle（服务器内存受限，主包不增重）；按钮显隐用与后端一致的前端白名单（`isEditable`），最终校验仍在后端。
+
+### 6.3 Agent 运行观测面板（Observe 页）
+
+- 数据源：`GET /api/agent/stats`（[`webui/api/agent_stats.py`](../webui/api/agent_stats.py)），只读聚合 `logs/agent.log`（`core/agent_trace.py` 写入的 JSONL：`session_start / llm_call / tool_call / reply / reply_fallback / finish`）。
+- 聚合内容：窗口内会话数、已回复 / 沉默 / 兜底 / 异常、平均与 P50/P95 运行耗时、LLM 调用耗时、token 用量（llm `usage`）、工具调用与失败、会话排行、时间分桶趋势、最近 20 次会话（含 `aborted` 未完成标记）。
+- 参数：`window_minutes`（5–10080，默认 1440）、`conversations`（1–50）、`recent`（1–100）；`GET /api/agent/health` 返回日志存在性/大小/最后修改/行数，便于排查「无数据」。
+- 性能：文件按 `(mtime_ns, size)` 缓存解析结果并放入线程池；单次最多解析 5 万行，半行/损坏行跳过。
+- 前端：桌面 `pages/Observe/`（窗口切换 + 30s 自动刷新 + CSS 柱状趋势，项目未引入图表库）；移动端 `webui-mobile/src/pages/Observe/` 为统计卡 + 最近会话精简版。
 
 ## 七、构建优化
 
@@ -150,7 +158,8 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 |------|------|---------|
 | [`webui/api/auth.py`](../webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`verify_admin` 依赖 |
 | [`webui/api/config.py`](../webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
-| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志 + `protocols` 各协议在线状态）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
+| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志 + `protocols` 各协议在线状态）；`GET /protocols`（仅协议在线状态快照，供协议监测页轮询）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
+| [`webui/api/agent_stats.py`](../webui/api/agent_stats.py) | `/api/agent/` | `GET /stats`（聚合 `logs/agent.log`：会话/回复/沉默/兜底/异常、延迟分位、token、工具、会话排行、时间分桶、最近会话；`window_minutes`/`conversations`/`recent` 参数）；`GET /health`（日志存在性/大小/最后修改/行数） |
 | [`webui/api/meme.py`](../webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
 | [`webui/api/files.py`](../webui/api/files.py) | `/api/files/` | 目录浏览（list）/ 下载 / 删除 / 上传（严格路径校验防目录穿越）；`GET /read` + `PUT /write`（在线编辑：扩展名白名单 + ≤256KB + UTF-8/GBK 嗅探 + 保存前 `.bak` 备份 + settings.json 拒绝直写）；`GET /config/export` + `POST /config/import`（配置备份，白名单校验 + 热重载回滚） |
 | [`webui/api/memory.py`](../webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |
@@ -183,7 +192,7 @@ webui-frontend/src/
 │       ├── MemoryRankWeights.tsx  # 记忆评分权重滑块
 │       ├── RoleBonusSlider.tsx    # 角色加成滑块
 │       └── ResizableHeader.tsx    # 可调宽表头（表格列宽拖动）
-└── pages/                # 10 个页面，均懒加载
+└── pages/                # 11 个页面，均懒加载
     ├── ConnectionTest/   # 连接测试页（LLM/Embedding/Rerank/IQS/代理/百度/WebSocket 子面板）
     │   └── panels/       # WebSocketTestPanel（浏览器直连 WS 调试）
     ├── Dashboard/        # 仪表盘
@@ -193,8 +202,9 @@ webui-frontend/src/
     ├── Logs/             # 实时日志（表格 / xterm 终端双视图）
     ├── MemeManage/       # 表情包管理
     ├── MemoryManage/     # 记忆管理
+    ├── Observe/          # Agent 运行观测（聚合 logs/agent.log：会话/回复/兜底/延迟/token/工具）
     ├── Settings/         # 系统配置（fields/ 组件 + ApiKeysPanel + ConfigCard，useConfig 事务化）
-    └── WeChatManage/     # 微信管理
+    └── WeChatManage/     # 协议监测（三协议在线状态 + 微信桥接管理）
 ```
 
 > API 服务层、类型与通用 utils（request/format/logParser/stringify）已迁至 `webui-shared/` 并经 `@shared/*` 别名引用，frontend 本地不再维护（见上文 [五、共享代码层](#五共享代码层webui-shared)）。

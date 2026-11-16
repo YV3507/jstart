@@ -90,7 +90,8 @@ webui-mobile/
 │   ├── main.tsx              # 入口：全局错误边界 + 原生平台 CapacitorHttp adapter 注入
 │   ├── components/           # AppErrorBoundary（antd-mobile ErrorBlock）、ProtectedRoute、TabBarLayout、PageLayout、ScanQrModal 等
 │   ├── pages/                # Login / Dashboard / MemeManage / Logs / MemoryManage /
-│   │                         # WeChatManage / ExpressionManage / ConnectionTest / Settings
+│   │                         # WeChatManage（协议监测）/ Observe（运行观测）/
+│   │                         # ExpressionManage / ConnectionTest / Settings
 │   ├── utils/                # flexible.ts（视口 rem 适配，替代 amfe-flexible）
 │   ├── hooks/ types/         # 共享工具与类型
 ├── android/                  # Capacitor 生成的 Android 工程（需提交版本控制，build/ 除外）

@@ -17,6 +17,7 @@ const MemeManage = lazy(() => import('./pages/MemeManage'));
 const Logs = lazy(() => import('./pages/Logs'));
 const MemoryManage = lazy(() => import('./pages/MemoryManage'));
 const WeChatManage = lazy(() => import('./pages/WeChatManage'));
+const Observe = lazy(() => import('./pages/Observe'));
 const ExpressionManage = lazy(() => import('./pages/ExpressionManage'));
 const Settings = lazy(() => import('./pages/Settings'));
 const ConnectionTest = lazy(() => import('./pages/ConnectionTest'));
@@ -54,6 +55,7 @@ const App: React.FC = () => {
               <Route path="/logs" element={<Logs />} />
               <Route path="/memory" element={<MemoryManage />} />
               <Route path="/wechat" element={<WeChatManage />} />
+              <Route path="/observe" element={<Observe />} />
               <Route path="/expressions" element={<ExpressionManage />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/test" element={<ConnectionTest />} />

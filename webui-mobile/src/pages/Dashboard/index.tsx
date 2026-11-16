@@ -38,9 +38,10 @@ const Dashboard: React.FC = () => {
 
   const quickEntries = [
     { icon: '🧠', label: '记忆管理', path: '/memory' },
-    { icon: '💬', label: '微信桥接', path: '/wechat' },
+    { icon: '📈', label: '运行观测', path: '/observe' },
+    { icon: '🔌', label: '协议监测', path: '/wechat' },
     { icon: '😀', label: '表情映射', path: '/expressions' },
-    { icon: '🔌', label: '连接测试', path: '/test' },
+    { icon: '🔗', label: '连接测试', path: '/test' },
   ];
 
   return (

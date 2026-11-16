@@ -27,6 +27,8 @@ import {
   calcFakeQq,
 } from '@shared/services/wechat';
 import type { WeChatStatus } from '@shared/services/wechat';
+import { getProtocols } from '@shared/services/status';
+import type { ProtocolStatus } from '@shared/types';
 
 /** 状态指示灯徽章 */
 const StatBadge: React.FC<{ ok: boolean; label: string }> = ({ ok, label }) => (
@@ -54,6 +56,7 @@ const WeChatManage: React.FC = () => {
   const [fakeQqInput, setFakeQqInput] = useState('');
   const [fakeQqResult, setFakeQqResult] = useState<{ fake_qq: number; wx_user_id: string } | null>(null);
   const [fakeQqLoading, setFakeQqLoading] = useState(false);
+  const [protocols, setProtocols] = useState<ProtocolStatus[]>([]);
 
   const stopQrPoll = useCallback(() => {
     if (qrPollRef.current) {
@@ -99,6 +102,25 @@ const WeChatManage: React.FC = () => {
     fetchStatus();
     return () => stopQrPoll();
   }, [fetchStatus, stopQrPoll]);
+
+  // 协议监测：三协议在线状态轻量轮询（15s）
+  useEffect(() => {
+    let disposed = false;
+    const fetchProtocols = async () => {
+      try {
+        const res = await getProtocols();
+        if (!disposed) setProtocols(res.protocols || []);
+      } catch {
+        // 协议状态失败不阻塞微信管理
+      }
+    };
+    void fetchProtocols();
+    const timer = setInterval(() => void fetchProtocols(), 15000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (status && !status.logged_in) {
@@ -175,6 +197,35 @@ const WeChatManage: React.FC = () => {
 
   return (
     <div className="page-container">
+      {/* 协议监测：OneBot / 微信 / 官方 QQ Bot 三协议在线状态 */}
+      <Card title="协议监测" className="card-gap">
+        {protocols.length === 0 ? (
+          <div style={{ color: '#999', fontSize: 13 }}>暂无协议状态数据</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {protocols.map((item) => (
+              <div
+                key={item.key}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+              >
+                <span style={{ fontSize: 14 }}>{item.label}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {item.self_id ? (
+                    <span style={{ fontSize: 11, color: '#999' }}>{item.self_id}</span>
+                  ) : null}
+                  <Tag
+                    color={item.online ? 'success' : item.enabled ? 'danger' : 'default'}
+                    fill="outline"
+                  >
+                    {item.online ? '在线' : item.enabled ? '离线' : '未启用'}
+                  </Tag>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
       {/* 状态摘要 */}
       <Card title="状态摘要" className="card-gap">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>

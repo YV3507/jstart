@@ -458,6 +458,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                     finish_reason=getattr(
                         llm_service, "_last_finish_reason", None
                     ),
+                    # token 用量（成本观测）；服务未提供时为 None
+                    usage=getattr(llm_service, "_last_usage", None),
                 )
 
             # 备选：API 返回后也更新（本地估算不可用时兜底）

@@ -41,6 +41,7 @@ def _get_cfg() -> WebUIConfig:
 
 
 from .api import (
+    agent_stats,
     app_version,
     auth,
     expression,
@@ -192,6 +193,7 @@ def create_webui_app() -> FastAPI:
     api_router.include_router(memory.router, prefix="/memory", tags=["记忆管理"])
     api_router.include_router(peers.router, prefix="/peers", tags=["来源选择器"])
     api_router.include_router(metrics_api.router, prefix="", tags=["指标"])
+    api_router.include_router(agent_stats.router, prefix="/agent", tags=["Agent 观测"])
     api_router.include_router(app_version.router, prefix="/app", tags=["版本"])
     api_router.include_router(files.router, prefix="/files", tags=["文件管理"])
 

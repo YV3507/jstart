@@ -50,8 +50,8 @@
 
 - [x] 默认全量 agent；移除 direct reply 主路径（保留故障兜底开关）
   - 已完成：默认全量（私聊 + 群聊）；`AGENT_ONLY_ADMIN_PRIVATE=True` 可回滚为仅管理员私聊；direct 路径代码保留作故障兜底。
-- [ ] 观测：session 决策日志（事件/是否发言/延迟/token 成本）与指标面板
-  - 已有基础：`logs/agent.log` JSONL 逐轮记录 LLM/工具/reply/finish 与延迟；聚合面板待做。
+- [x] 观测：session 决策日志（事件/是否发言/延迟/token 成本）与指标面板
+  - 已完成（2026-11-16）：`logs/agent.log` JSONL 逐轮记录 LLM/工具/reply/finish、`usage` token 与延迟；WebUI「运行观测」页（`/observe`）与 `GET /api/agent/stats` 聚合会话/回复/沉默/兜底/异常、P50/P95 延迟、token、工具使用、会话排行与时间趋势；`GET /api/status/protocols` + 协议监测页展示三协议在线状态。
 - [ ] 文档与运维：架构/开发指南/运维手册、灰度与回滚说明
   - 架构/开发指南已更新全量与回滚开关；运维手册（本地 runbook）补充回滚步骤。
 

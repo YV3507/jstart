@@ -247,6 +247,20 @@ def get_log_lines(lines: int | None = None):
         return [f"读取日志失败: {e}"]
 
 
+@router.get("/protocols")
+async def get_protocols(_=Depends(verify_admin)):
+    """
+    各协议层在线状态快照（协议监测页轮询数据源）。
+
+    不包含系统资源、日志等重量级字段，供前端高频轮询；返回结构：
+    `{protocols: [{key,label,enabled,online,self_id,detail}], generated_at}`
+    """
+    return {
+        "protocols": _protocol_statuses(),
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 @router.get("/")
 async def get_status(
     logs_limit: int = Query(

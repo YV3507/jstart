@@ -337,6 +337,15 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 - 隐私：用户 ID 脱敏；工具参数/结果、LLM 文本均按上限截断。
 - 关闭后 `create_agent_trace()` 返回 `None`，调用方（runner / agent loop / ReplySink）零开销。
 
+### 运行观测面板
+
+追踪日志由 WebUI「运行观测」页（`/observe`）可视化，后端为 [`webui/api/agent_stats.py`](../webui/api/agent_stats.py)：
+
+- `GET /api/agent/stats`：按 `window_minutes`（默认 1440）聚合会话数、已回复 / 沉默 / 兜底 / 异常、运行与 LLM 延迟分位、token 用量（`llm_call.usage`）、工具调用与失败、会话排行、时间分桶、最近会话；未收到 `finish` 的运行标记为 `aborted`。
+- `GET /api/agent/health`：日志存在性、大小、最后修改、行数。
+- 性能：文件按 `(mtime_ns, size)` 缓存解析结果并放入线程池，最多解析 5 万行；移动端为精简版（统计卡 + 最近会话）。
+- 「协议监测」页（原「微信桥接」，`/wechat`）轮询 `GET /api/status/protocols` 展示 OneBot / 微信 / 官方 QQ Bot 分协议在线状态，微信桥接管理操作保留在同一页面。
+
 ---
 
 ## 九、外部服务集成

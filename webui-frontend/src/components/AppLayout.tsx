@@ -22,6 +22,7 @@ import {
   WechatOutlined,
   NodeIndexOutlined,
   FolderOpenOutlined,
+  LineChartOutlined,
 } from '@ant-design/icons';
 import CommandPalette from './CommandPalette';
 import type { CommandItem } from './CommandPalette';
@@ -33,7 +34,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/memes': '表情包管理',
   '/logs': '实时日志',
   '/memory': '记忆管理',
-  '/wechat': '微信桥接',
+  '/wechat': '协议监测',
+  '/observe': '运行观测',
   '/expressions': '表情映射',
   '/settings': '系统配置',
   '/test': '连接测试',
@@ -46,7 +48,8 @@ const PALETTE_COMMANDS: CommandItem[] = [
   { id: '/memes', title: '表情包管理', group: '页面' },
   { id: '/logs', title: '实时日志', group: '页面' },
   { id: '/memory', title: '记忆管理', group: '页面' },
-  { id: '/wechat', title: '微信桥接', group: '页面' },
+  { id: '/wechat', title: '协议监测', group: '页面' },
+  { id: '/observe', title: '运行观测', group: '页面' },
   { id: '/expressions', title: '表情映射', group: '页面' },
   { id: '/settings', title: '系统配置', group: '页面' },
   { id: '/test', title: '连接测试', group: '页面' },
@@ -106,6 +109,15 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
       },
     },
     {
+      key: '/observe',
+      icon: <LineChartOutlined />,
+      label: '运行观测',
+      onClick: () => {
+        setSelectedKeys(['/observe']);
+        navigate('/observe');
+      },
+    },
+    {
       key: '/memes',
       icon: <SmileOutlined />,
       label: '表情包管理',
@@ -135,7 +147,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     {
       key: '/wechat',
       icon: <WechatOutlined />,
-      label: '微信桥接',
+      label: '协议监测',
       onClick: () => {
         setSelectedKeys(['/wechat']);
         navigate('/wechat');

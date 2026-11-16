@@ -221,3 +221,97 @@ export interface MemoryListResponse {
   page: number;
   page_size: number;
 }
+
+/* ── Agent 运行观测（/agent/stats）────────────────────────────── */
+
+/** 窗口内 Agent 运行总量与结果分布 */
+export interface AgentTotals {
+  runs: number;
+  replied: number;
+  silent: number;
+  errors: number;
+  fallbacks: number;
+  llm_calls: number;
+  llm_errors: number;
+  tool_calls: number;
+  reply_sent: number;
+  reply_audit_blocked: number;
+  reply_send_failed: number;
+  conversations: number;
+}
+
+/** 运行 / LLM 调用耗时（毫秒） */
+export interface AgentLatency {
+  run_avg: number;
+  run_p50: number;
+  run_p95: number;
+  llm_avg: number;
+  llm_p95: number;
+}
+
+/** token 用量（llm usage 累计） */
+export interface AgentTokens {
+  prompt: number;
+  completion: number;
+  total: number;
+  avg_per_run: number;
+}
+
+/** 工具调用次数与失败次数 */
+export interface AgentToolUsage {
+  name: string;
+  count: number;
+  failures: number;
+}
+
+/** 会话维度聚合 */
+export interface AgentConversation {
+  conversation_id: string;
+  platform: string;
+  user: string;
+  runs: number;
+  replies: number;
+  silent: number;
+  fallbacks: number;
+  last_ts: string | null;
+  last_text: string;
+}
+
+/** 时间分桶点（趋势柱状图） */
+export interface AgentHourlyPoint {
+  start: string;
+  sessions: number;
+  replies: number;
+  llm_calls: number;
+}
+
+/** 单次运行摘要（最近会话列表） */
+export interface AgentRunSummary {
+  trace_id: string;
+  ts: string;
+  conversation_id: string;
+  platform: string;
+  user: string;
+  status: string;
+  duration_ms: number | null;
+  llm_calls: number;
+  tool_calls: number;
+  fallback: boolean;
+  text: string;
+}
+
+/** 后端 /agent/stats 返回的观测面板数据 */
+export interface AgentStats {
+  generated_at: string;
+  last_event_ts: string | null;
+  window_minutes: number;
+  log_available?: boolean;
+  log_path?: string;
+  totals: AgentTotals;
+  latency_ms: AgentLatency;
+  tokens: AgentTokens;
+  tools: AgentToolUsage[];
+  conversations: AgentConversation[];
+  hourly: AgentHourlyPoint[];
+  recent: AgentRunSummary[];
+}

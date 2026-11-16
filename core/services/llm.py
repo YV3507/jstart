@@ -289,6 +289,15 @@ class OpenAIService(Configurable, LLMService):
             self._last_finish_reason = response.choices[0].finish_reason
         except Exception:  # 追踪字段失败不影响主流程
             self._last_finish_reason = None
+        # 记录本次 token 用量，供 agent trace 记录成本（观测面板聚合）
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self._last_usage = {
+                "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+                "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
+            }
+        else:
+            self._last_usage = None
         return message
 
     @common_retry_with_5xx

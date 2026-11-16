@@ -73,6 +73,7 @@ class TestAgentTraceFile(unittest.IsolatedAsyncioTestCase):
         trace.llm_call(
             model="m", iteration=1, message_count=3, duration_ms=12,
             response="hi", tool_calls=["send_reply"],
+            usage={"prompt_tokens": 10, "completion_tokens": 2},
         )
         trace.tool_call(
             name="send_reply", arguments={"text": "hi"},
@@ -90,6 +91,9 @@ class TestAgentTraceFile(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("10001", events[0]["user"])  # 脱敏
         self.assertEqual(events[1]["response"], "hi")
         self.assertEqual(events[1]["tool_calls"], ["send_reply"])
+        self.assertEqual(
+            events[1]["usage"], {"prompt_tokens": 10, "completion_tokens": 2}
+        )
         self.assertTrue(events[2]["ok"])
         self.assertEqual(events[3]["status"], "sent")
         self.assertEqual(events[4]["status"], "replied")
