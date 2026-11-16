@@ -11,7 +11,18 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from pipeline.runner import _agent_only_fallback_text, _run_agent_only
+
+
+@pytest.fixture(autouse=True)
+def _fast_send_plumbing(monkeypatch):
+    """跳过真实发送限流与退避睡眠，保持单元测试快速、确定。"""
+    monkeypatch.setattr(
+        "pipeline.message_sender.wait_for_send_capacity", AsyncMock()
+    )
+    monkeypatch.setattr("pipeline.message_sender.asyncio.sleep", AsyncMock())
 
 
 class _FakeTrace:
@@ -151,6 +162,35 @@ class TestRunAgentOnlyFallback(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(kind == "reply_fallback" for kind, _ in trace.events))
         self.assertEqual(trace.finished["status"], "replied")
         commit.assert_awaited_once()
+
+    async def test_fallback_keeps_meme_tag_for_image_resolution(self):
+        """兜底正文保留表情标签，交由富回复管线解析成本地表情包图片。"""
+
+        class _FakeMemeService:
+            async def get_meme_by_tag_fuzzy(self, tag):
+                self.last_tag = tag
+                return "data/memes/images/probe.jpg"
+
+        meme_service = _FakeMemeService()
+        trace = _FakeTrace()
+        adapter = _FakeAdapter()
+        ctx = _make_ctx(adapter, "叽！在呢～[表情:思考]")
+
+        with patch(
+            "base.service_registry.Services.meme",
+            return_value=meme_service,
+        ):
+            ok = await self._run(ctx, _make_cfg(), trace, AsyncMock())
+
+        self.assertTrue(ok)
+        self.assertEqual(meme_service.last_tag, "思考")
+        segments = [
+            seg
+            for entry in adapter.sent
+            for seg in entry["message"].segments
+            if getattr(seg, "data", None) and "host_path" in seg.data
+        ]
+        self.assertTrue(segments, "表情标签应解析为图片段发送")
 
     async def test_empty_final_text_stays_silent(self):
         trace = _FakeTrace()
