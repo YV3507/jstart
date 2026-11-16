@@ -344,6 +344,11 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         # 注入 AdjustEffortTool
         adjust_effort_tool = AdjustEffortTool()
         all_tools = [*tools, adjust_effort_tool.to_openai_function()]
+        # 追踪用：请求侧实际传给 LLM 的工具名（判断是否「没把 tools 给模型」）
+        tool_names = ",".join(
+            str((tool or {}).get("function", {}).get("name", ""))
+            for tool in all_tools
+        )
 
         while iteration < max_iterations:
             iteration += 1
@@ -405,6 +410,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         iteration=iteration,
                         message_count=len(messages_with_effort),
                         duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        tool_count=len(all_tools),
+                        tool_names=tool_names,
                         error=f"RateLimitExceeded: {e}",
                     )
                 return "系统繁忙，请稍后再试。"
@@ -416,6 +423,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         iteration=iteration,
                         message_count=len(messages_with_effort),
                         duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        tool_count=len(all_tools),
+                        tool_names=tool_names,
                         error=f"OpenAIError: {e}",
                     )
                 return "AI服务暂时不可用，请稍后再试。"
@@ -427,6 +436,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         iteration=iteration,
                         message_count=len(messages_with_effort),
                         duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        tool_count=len(all_tools),
+                        tool_names=tool_names,
                         error=f"HTTPError: {e}",
                     )
                 return "AI服务网络异常，请稍后再试。"
@@ -442,6 +453,11 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         tc.function.name
                         for tc in (getattr(message, "tool_calls", None) or [])
                     ],
+                    tool_count=len(all_tools),
+                    tool_names=tool_names,
+                    finish_reason=getattr(
+                        llm_service, "_last_finish_reason", None
+                    ),
                 )
 
             # 备选：API 返回后也更新（本地估算不可用时兜底）

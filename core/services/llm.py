@@ -282,7 +282,14 @@ class OpenAIService(Configurable, LLMService):
             **kwargs
         )
         self._record_usage(response)
-        return response.choices[0].message
+        message = response.choices[0].message
+        # 记录结束原因（stop / tool_calls / length …），供 Agent 追踪判断
+        # 模型是「没看到 tools」还是「看到了但选择用文本回答」。
+        try:
+            self._last_finish_reason = response.choices[0].finish_reason
+        except Exception:  # 追踪字段失败不影响主流程
+            self._last_finish_reason = None
+        return message
 
     @common_retry_with_5xx
     async def adaptive_router(self, query: str, send_func=None) -> tuple[int, str, bool]:

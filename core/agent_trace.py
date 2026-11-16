@@ -198,6 +198,9 @@ class AgentTrace:
         duration_ms: int,
         response: str = "",
         tool_calls: Any = (),
+        tool_count: int | None = None,
+        tool_names: str = "",
+        finish_reason: str | None = None,
         error: str | None = None,
     ) -> None:
         self.llm_calls += 1
@@ -209,6 +212,10 @@ class AgentTrace:
             duration_ms=duration_ms,
             response=response,
             tool_calls=list(tool_calls or []),
+            # 请求侧工具列表与模型返回的结束原因：用于判断「是否把 tools 展示给 LLM」
+            tool_count=tool_count,
+            tool_names=tool_names,
+            finish_reason=finish_reason,
             error=error,
         )
 
