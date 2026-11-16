@@ -19,6 +19,7 @@ from base.identity import (
     make_user_id,
     normalize_group_id,
     normalize_user_id,
+    platform_of,
     raw_id,
     same_id,
     short_id,
@@ -110,6 +111,15 @@ class TestIdentityNormalization(unittest.TestCase):
         self.assertEqual(short_id(None), "")
         # 非命名空间值也裁断
         self.assertEqual(short_id("1234567890", head=3, tail=2), "123…90")
+
+    def test_platform_of(self):
+        self.assertEqual(platform_of("qqbot:u:openid"), "qqbot")
+        self.assertEqual(platform_of("qq:g:123"), "qq")
+        self.assertEqual(platform_of("wechat:u:wx_abc"), "wechat")
+        self.assertIsNone(platform_of("123456"))
+        self.assertIsNone(platform_of(None))
+        self.assertEqual(platform_of("123456", default="qq"), "qq")
+        self.assertEqual(platform_of(None, default="qq"), "qq")
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from base.identity import normalize_user_id
+from base.identity import normalize_user_id, platform_of
 from core.config_view import HandlerConfig
 from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
@@ -271,7 +271,6 @@ async def run_message_pipeline(
     if _agent_only_active(ctx, cfg):
         # P1：同会话严格串行；执行中的会话把新消息投进 inbox，
         # 由正在运行的 agent loop 在 LLM 调用边界 drain（思考期间同轮感知）。
-        from base.identity import platform_of
         from core.agent_session import (
             InboundEvent,
             get_session_manager,

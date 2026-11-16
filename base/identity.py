@@ -103,6 +103,13 @@ def raw_id(value: object) -> str:
     return str(value)
 
 
+def platform_of(value: object, default: str | None = None) -> str | None:
+    """返回命名空间 ID 的平台名；非命名空间格式返回 ``default``。"""
+    if value is None or not is_namespaced(value):
+        return default
+    return split_id(value)[0]
+
+
 def normalize_user_id(value: object, platform: str = PLATFORM_QQ) -> str:
     """把任意用户 ID 规范化为命名空间字符串。
 
