@@ -339,5 +339,34 @@ class TestAllGetCfgModulesCovered(unittest.TestCase):
             )
 
 
+class TestGetattrFallbacksDeclared(unittest.TestCase):
+    """验证 ``getattr(cfg, "xxx", 默认值)`` 依赖的开关在 ConfigView 中有声明。
+
+    ``getattr(..., 默认值)`` 不会因为 ConfigView 漏声明而报错，默认值会
+    静默生效（agent_only_fallback_send 曾因此被误放进 ToolConfig，
+    HandlerConfig 读不到、配置页也无法关闭）。此处静态扫描 runner
+    中的 getattr 开关，要求 HandlerConfig 真实声明。
+    """
+
+    _GETATTR_RE = re.compile(r'getattr\(\s*cfg\s*,\s*"([a-z_][a-z0-9_]*)"')
+
+    def test_runner_getattr_switches_declared_in_config_views(self):
+        runner = PROJECT_ROOT / "pipeline" / "runner.py"
+        content = runner.read_text(encoding="utf-8")
+        keys = set(self._GETATTR_RE.findall(content))
+        self.assertTrue(keys, "pipeline/runner.py 未扫描到 getattr(cfg, ...) 开关")
+        declared = get_declared_fields(HandlerConfig) | get_declared_fields(MessageContextConfig)
+        missing = keys - declared
+        self.assertFalse(
+            missing,
+            "pipeline/runner.py 通过 getattr(cfg, ...) 读取但 HandlerConfig/MessageContextConfig 未声明: "
+            + ", ".join(sorted(missing)),
+        )
+
+    def test_agent_only_fallback_send_in_handler_config(self):
+        """runner 通过 HandlerConfig 读取兜底开关，必须声明在 HandlerConfig。"""
+        self.assertIn("agent_only_fallback_send", get_declared_fields(HandlerConfig))
+
+
 if __name__ == "__main__":
     unittest.main()
