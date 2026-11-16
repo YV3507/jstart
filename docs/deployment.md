@@ -98,7 +98,7 @@ sudo ln -s /etc/nginx/sites-available/jstart-webui /etc/nginx/sites-enabled/jsta
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-> 前端构建产物生成：`cd webui-frontend && npm run build`（或使用 [快速开始 §6](quick-start.md) 的一键脚本）。
+> 前端构建产物：仓库已包含 `webui-frontend/dist/`，部署时 nginx 直接托管，无需构建；仅修改前端源码后需重建 —— `cd webui-frontend && npm run build`（或使用 [快速开始 §6](quick-start.md) 的一键脚本）。
 
 ## 6. 可选：ChromaDB 向量记忆后端
 
@@ -132,7 +132,7 @@ sudo nginx -t && sudo systemctl reload nginx
 | **OCR 不工作** | API Key 未配置 | 填写 `.env` 中百度 OCR 密钥 |
 | | QPS 超限 | 降低 `OCR_CONCURRENCY` |
 | **记忆检索无结果** | 长期记忆关闭 | 启用 `ENABLE_LONG_TERM_MEMORY` |
-| **WebUI 无法访问** | 静态文件未构建 | `python scripts/build_webui.py` 一键构建 |
+| **WebUI 无法访问** | `webui-frontend/dist/` 缺失或未重建 | 仓库已带构建产物；若缺失或前端有改动，执行 `python scripts/build_webui.py` 一键构建 |
 | | `.env` 中显式设置了 `WEBUI_ENABLED=false` | 移除或改为 `true` 后重启 |
 | **热重载后行为异常** | 需重启字段未重启 | 修改 `HOST`/`PORT`/`LOG_LEVEL` 等需重启 |
 | **微信桥接不工作** | `WECHAT_ENABLE=false` | 设置 `WECHAT_ENABLE=true` 并重启 |

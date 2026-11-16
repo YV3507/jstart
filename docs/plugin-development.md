@@ -12,7 +12,7 @@
 > 支持 `priority`/`prepend`/可否决的 `waterfall`，监听器随组件自动释放），
 > 组件改为声明 `inject`/`provision` 并强制通过 `ctx.effect` 登记副作用，
 > 启用方式由全局开关升级为**声明式组件树 + 会话级"约定启用"**。
-> 该演进按 P0–P5 分期实施（见 [docs/TODO.md](TODO.md#一上下文范式与插件树adr-0019--p0p5-分期实施)），
+> 该演进按 P0–P5 分期实施（见 [docs/TODO.md](TODO.md#二上下文范式与插件树adr-0019-p0p5-分期实施)），
 > 在 P2 落地前，本页的钩子写法仍然有效；P2 之后本页将整体重写。
 
 > **插件放在哪里（重要）**：插件是**仓库内代码**，唯一位置是 `core/plugins/builtin/<plugin_name>/`。

@@ -39,7 +39,7 @@
 Jstart 采用**协议前置（Protocol-First）+ 前后端分离 + 分层服务化**的架构：
 
 - **协议层**（`base/`）：定义协议无关的抽象（`MessageEvent`、`BotProtocol`、`IncomingMessage`、`OutgoingMessage`），使所有业务逻辑与具体通信协议解耦。
-- **适配器层**（`adapters/`）：存放各协议的实现（当前内置 `onebot_v11/` 和 `wechat/`），负责将平台原生事件/API 转换为协议抽象。
+- **适配器层**（`adapters/`）：存放各协议的实现（当前内置 `onebot_v11/`、`wechat/` 和 `qqbot/`），负责将平台原生事件/API 转换为协议抽象；平台身份统一为命名空间字符串。
 - **后端**：核心业务逻辑（LLM、记忆、审核等）完全依赖协议抽象，通过**服务定位器模式**管理服务实例，通过 `MessageContext` + 处理步骤管道串联完整生命周期。
 - **管理面**：基于 FastAPI 的 WebUI 子应用，通过 RESTful API 提供管理界面（可选 SPA 前端）。
 
@@ -56,11 +56,13 @@ graph LR
     subgraph Platform[外部平台]
         A["QQ (NapCat / LLOneBot)"]
         A2["微信"]
+        A4["QQ 官方机器人"]
         A3["Telegram / Discord / ... (未来)"]
     end
     subgraph Adapters[适配器层]
         B["adapters/onebot_v11/"]
         B2["adapters/wechat/"]
+        B4["adapters/qqbot/"]
         B3["adapters/telegram/ (未来)"]
     end
     subgraph Core[核心引擎]
@@ -85,6 +87,7 @@ graph LR
     end
     A --> B
     A2 --> B2
+    A4 --> B4
     A3 --> B3
     B --> C
     B2 --> C
@@ -119,7 +122,7 @@ graph LR
 | 层级 | 目录/模块 | 职责 |
 |------|-----------|------|
 | **协议层** | `base/` (message.py, events.py, bot_protocol.py) | 协议无关的抽象定义：消息模型、事件模型、Bot 接口 |
-| **适配器层** | `adapters/` | 将各平台协议转换为协议抽象（当前：OneBot V11、微信）。通过 `adapters.ProtocolAdapter` 接口 + `set_adapter()/get_adapter()` 工厂注入，核心入口不硬编码具体适配器 |
+| **适配器层** | `adapters/` | 将各平台协议转换为协议抽象（当前：OneBot V11、微信、QQ 官方机器人）。通过 `adapters.ProtocolAdapter` 接口 + `register_adapter()/create_adapter()` 工厂注册、`set_adapter()/get_adapter()` 注入，核心入口不硬编码具体适配器（`PROTOCOL_ADAPTER` 配置选择） |
 | **表现层** | `handlers/`, `commands/` | **纯函数**，接收协议无关的 `MessageEvent`，解析参数，委托给应用层处理。与 NoneBot 零耦合 |
 | **绑定层** | `core/dispatcher.py`, `core/event_bindings.py` | 事件注册中心 + NoneBot 绑定薄层。将纯函数 handler 注册到 NoneBot matcher |
 | **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
@@ -317,6 +320,22 @@ sequenceDiagram
 - **单任务容错**：单个清理任务失败仅记录日志，不阻断其余任务。
 - **无状态残留**：限流已改为阻塞等待（`wait_rate_limit`），不再有需要复位的 `_is_rate_limited` 标志；`rollback()` 只清理已注册资源。
 
+### 2.3.2 Agent-only 模式与回复工具
+
+默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only 灰度（`ENABLE_AGENT_ONLY`，可再限 `AGENT_ONLY_ADMIN_PRIVATE`）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 显式发言（`sent` / `audit_blocked` / `send_failed` 三态），未调用则静默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
+
+### 2.3.3 文字卡片降级
+
+协议不支持合并转发（如官方 QQBot、微信）且长回复超过 `FORWARD_THRESHOLD` 时，发送器把文本与表情包合成为单张 PNG（[`utils/text/text_card.py`](../utils/text/text_card.py)）：表情包按标记位置块级插入、GIF 取首帧、按内容哈希缓存到 `data/text_card_cache/`；渲染失败或 Pillow/字体缺失时回退分段发送。
+
+### 2.3.4 协议能力门控与命令分发
+
+各适配器通过 `capabilities` 声明能力（`CAP_SEND_TEXT/SEND_MEDIA/SEND_POKE/EMOJI_REACTION/GROUP_SIGN/ONLINE_STATUS/...`，定义见 [`base/bot_protocol.py`](../base/bot_protocol.py)）；命令注册时声明 `required_capabilities`，由 [`core/command_dispatch.py`](../core/command_dispatch.py) 在官方 QQBot/微信等非 NoneBot 通道上统一解析与阻断（缺能力返回提示），OneBot 通道仍经 NoneBot 绑定，行为等价。详见 [commands.md](commands.md#六协议能力门控命令分发)。
+
+### 2.3.5 身份命名空间与 Peer 来源
+
+平台身份统一为 `{platform}:{kind}:{raw}` 字符串（[`base/identity.py`](../base/identity.py)）：`qq:u:`（OneBot）、`qqbot:u:` / `qqbot:gu:`（官方单聊/群内成员）、`qqbot:g:`（群）、`wechat:u:`（微信）。配置列表、权限、限流、记忆与 WebUI 均按归一化后的字符串比较，原始数字仅在适配器边界使用。WebUI 的「来源选择器」由 [`core/peer_activity.py`](../core/peer_activity.py) 记录每个入站事件的身份（TTL/上限/去抖落盘 `data/peer_activity.json`），[`webui/api/peers.py`](../webui/api/peers.py) 提供 `GET /api/peers` 与别名/删除/导入接口，前端在 ID 列表字段上一键添加。
+
 ### 2.4 配置管理与热重载
 
 > **迁移中（[ADR-0019](archive/adr/0019-context-paradigm-and-plugin-tree.md)）**：53 个 `ENABLE_*` 开关将收敛为
@@ -345,7 +364,7 @@ sequenceDiagram
 
 场景化配置预设存储在 `config/presets/` 目录下，采用 **Delta 架构**：`minimal` 是唯一完整基底，其余预设（`balanced`、`full`）只存相对于 `minimal` 的差异项。`config/presets/__init__.py` 的 `_merge_preset()` 在构建 `CONFIG_PRESETS` 时自动将各预设差异与基底合并，生成完整的 `suggested_overrides`。**预设于启动时自动应用到字段默认值层**（`config/__init__.py` 末尾），未设置 `CONFIG_PRESET` 时默认使用 `full`；切换预设需重启进程，任一字段仍可被 `.env` / `settings.json` / 系统环境变量单独覆盖。详见源码。
 
-> **配置字段定义文件**：各配置项的默认值、说明、分组定义在 `config/fields/` 目录下的 **12 个文件**中（按业务域拆分）：
+> **配置字段定义文件**：各配置项的默认值、说明、分组定义在 `config/fields/` 目录下的 **13 个文件**中（按业务域拆分）：
 >
 > | 文件 | 内容 |
 > |------|------|
@@ -361,6 +380,7 @@ sequenceDiagram
 > | [`config/fields/security.py`](../config/fields/security.py) | 内容审核 + 智能路由与注入检测 + 上下文安全扫描 + 自动黑名单 |
 > | [`config/fields/vision.py`](../config/fields/vision.py) | OCR 配置 + 图像描述与并发 |
 > | [`config/fields/wechat.py`](../config/fields/wechat.py) | 微信桥接 + 心跳保活 + 表情包映射 |
+> | [`config/fields/qqbot.py`](../config/fields/qqbot.py) | 官方 QQ Bot：AppID/AppSecret、intent、接收模式（WebSocket/Webhook）、白名单、被动回复与主动消息、富媒体 |
 >
 > 分组描述以 [`config/__init__.py`](../config/__init__.py) 模块 docstring 为准。
 >
@@ -798,7 +818,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 8 个工具：search_memory / web_search / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / execute_skill，注册详见 [`core/services/agent.py`](../core/services/agent.py#L92-L100)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 14 个工具：search_memory / send_reply / web_search / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / list_memes / get_meme_image_by_id / get_meme_image_by_keyword / execute_skill / read_tool_result / wait，注册详见 [`core/services/agent.py`](../core/services/agent.py#L144-L157)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |
@@ -887,7 +907,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 
 `Application` 不直接依赖 NoneBot。NoneBot 的初始化/事件循环/生命周期钩子统一封装在 [`core/runtime.py`](../core/runtime.py) 的 `NoneBotRuntime` 中，Application 以组合方式委托调用。若替换框架，只需提供新的 Runtime 实现。
 
-协议适配器通过工厂模式解耦：`adapters.set_adapter()` 在 `init_framework` 阶段注册当前适配器（`OneBotProtocolAdapter`），核心入口通过 `adapters.get_adapter()` 获取，不再硬编码 OneBot 类型。
+协议适配器通过工厂模式解耦：`core/application.py` 的 `init_framework` 向 `adapters/__init__.py` 注册 `onebot_v11` / `wechat` / `qqbot` 工厂，按 `PROTOCOL_ADAPTER` 配置用 `create_adapter()` 选择，再 `set_adapter()`；核心入口通过 `adapters.get_adapter()` 获取，不再硬编码 OneBot 类型。
 
 ### A.2 MessageContext 状态机
 

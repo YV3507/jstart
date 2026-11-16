@@ -9,7 +9,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 
-当前内置 **OneBot V11**（QQ）和 **WeChat**（微信）协议适配器，可接入 QQ 生态（NapCat / LLOneBot）和微信生态（iLink）；协议抽象层使得添加新平台（Telegram、Discord 等）无需修改业务代码。所有业务逻辑只依赖 `base/` 中的协议抽象，对具体通信协议零耦合。
+当前内置 **OneBot V11**（QQ）、**WeChat**（微信）与 **QQ 官方机器人 QQBot** 三个协议适配器：OneBot 可接入 QQ 生态（NapCat / LLOneBot），WeChat 走 iLink 桥接，QQBot 直连官方开放平台（WebSocket / Webhook）。协议抽象层使得添加新平台（Telegram、Discord 等）无需修改业务代码；所有业务逻辑只依赖 `base/` 中的协议抽象，平台身份统一为命名空间字符串（如 `qq:u:` / `qqbot:u:` / `wechat:u:`）。
 
 ---
 
@@ -20,6 +20,7 @@ flowchart LR
     subgraph 接入层["接入层 (Adapters)"]
         QQ["OneBot V11<br/>NapCat / LLOneBot"]
         WX["WeChat<br/>iLink SDK"]
+        QB["QQ 官方机器人<br/>QQBot（WebSocket / Webhook）"]
     end
     subgraph 抽象层["协议抽象层 (base/)"]
         EV["MessageEvent / BotProtocol"]
@@ -37,6 +38,7 @@ flowchart LR
 
     QQ --> EV
     WX --> EV
+    QB --> EV
     EV --> RT --> DM --> AG
     AG --> MEM
     CFG -.-> DM
@@ -53,11 +55,12 @@ flowchart LR
 | **长期记忆** | 文件记忆（JSONL + SQLite FTS5），可选 ChromaDB；叙事摘要、实体提取、即时事实、热迁移 |
 | **多模态** | 百度 OCR 文字识别 + 阿里云百炼 / 百度图像描述，看图回忆 |
 | **多层安全** | 本地黑名单 → PII 检测 → 百度审核 → 注入检测 → 上下文渐进式安全扫描（多路独立防线） |
-| **Agent 工具** | Function Calling：记忆检索、联网搜索、知识库查询（《缺氧》知识库为本地 `data/oni_rag/` 明文 Markdown，**不随仓库分发**，按需从 Wiki 抓取并增长；写入后自动重建索引）、URL 抓取、系统时间；RTK 实时输出过滤 + 缓存预热 |
+| **Agent 工具** | Function Calling：记忆检索、联网搜索、知识库查询（《缺氧》知识库为本地 `data/oni_rag/` 明文 Markdown，**不随仓库分发**，按需从 Wiki 抓取并增长；写入后自动重建索引）、表情包检索/看图、URL 抓取、系统时间；RTK 实时输出过滤 + 缓存预热 |
+| **Agent 主动回复（灰度）** | `send_reply` / `wait` 工具 + 会话 inbox：回复成为显式动作（不调用即静默），可感知思考期间的新消息；拟人延迟、被动回复配额与决策闸门均可配置，当前默认仅管理员私聊灰度 |
 | **表情包系统** | SQLite 本地库 + 五级回退链（本地 → 商城 → 小黄豆 → emoji → 静默），自动收集 / 学习 |
 | **热重载** | `/重载服务` 运行时更新绝大多数配置，事务性回滚，自动清理缓存 |
 | **配置预设** | 内置 `minimal` / `balanced` / `full` 三套场景预设，启动自动应用（默认满配置，bot 进程自身常驻约 170 MB；任意字段可被 env / WebUI 单独覆盖 |
-| **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端，共享 `webui-shared/`）：状态监控、实时日志（xterm 终端流）、配置编辑与备份、表情包 / 记忆 / 微信管理、文件管理 |
+| **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端，共享 `webui-shared/`）：状态监控、实时日志（xterm 终端流）、配置编辑与备份、来源选择器（从最近消息添加 QQ 号 / 群号）、表情包 / 记忆 / 微信管理、文件管理 |
 | **运维脚本** | `botctl`（systemd 管理 / 记忆导出 / ChromaDB 容器）、`init_env.py`（.env 一键生成引导）、`build_webui.py`（前端一键构建，跨平台） |
 
 ---
@@ -71,7 +74,7 @@ python scripts/init_env.py
 # 2. 启动机器人（需先对接 OneBot 实现，如 NapCat，见文档 §4）
 python bot.py
 
-# 3. （可选）构建 WebUI 管理后台
+# 3. （可选）前端有改动时才重建 WebUI 管理后台（仓库已含 dist，可直接使用）
 python scripts/build_webui.py
 ```
 
@@ -84,7 +87,7 @@ python scripts/build_webui.py
 | 类别 | 技术 |
 |------|------|
 | 框架 | 协议前置抽象层 + NoneBot2 绑定层（命令绑定层 `core/event_bindings.py`、`core/runtime.py` 与 OneBot 适配器 `adapters/onebot_v11/` 直接依赖 nonebot，业务逻辑经 `base/` 抽象） |
-| 适配器 | `adapters/onebot_v11/`（QQ）+ `adapters/wechat/`（微信） |
+| 适配器 | `adapters/onebot_v11/`（QQ）+ `adapters/wechat/`（微信）+ `adapters/qqbot/`（QQ 官方机器人，WebSocket / Webhook） |
 | LLM | OpenAI Python SDK（兼容 DeepSeek、通义千问等） |
 | 记忆 | 文件记忆（JSONL + FTS5 + 实体关系表），可选 ChromaDB |
 | Web | FastAPI（后端）+ React 19 + Ant Design 6（桌面端）+ antd-mobile + Capacitor（Android APK 移动端），双端共享 `webui-shared/` 代码层 |

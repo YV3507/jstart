@@ -61,6 +61,8 @@
 
 **事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
+> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口（未调用则静默），输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。
+
 ---
 
 ## Mermaid 图表渲染与图片发送
@@ -111,6 +113,15 @@ Mermaid 渲染的整个流程（API 调用、文件写入、路径映射）均�
 - 发送时图片文件不存在 → 合并转发降级为分段发送，分段发送跳过该段
 - 容器路径映射后文件仍不可达 → 降级为文本占位 `[Mermaid: UUID]`
 
+### 文字卡片降级（协议不支持合并转发时）
+
+当协议没有合并转发能力（如官方 QQBot、微信）且长回复超过 `FORWARD_THRESHOLD` 时，发送器把文本与表情包合成为**单张 PNG**（[`utils/text/text_card.py`](../utils/text/text_card.py)）发送，避免多段刷屏：
+
+- 表情包按标记位置块级插入；GIF 取首帧合成；
+- 按内容哈希缓存到 `data/text_card_cache/`；
+- 配置：`TEXT_IMAGE_FALLBACK` / `TEXT_IMAGE_WIDTH` / `TEXT_IMAGE_FONT_PATH` / `TEXT_IMAGE_CACHE_DIR`；
+- Pillow 或中文字体缺失时自动回退为原分段发送。
+
 ### URL 编码格式
 
 mermaid.ink 的 `/img/` 端点使用 URL-safe base64 编码 mermaid 定义（无 padding），格式为：
@@ -132,7 +143,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`base/tool_base.py`](../base/tool_base.py)。
 
-内置 8 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 14 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
@@ -144,8 +155,14 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `SystemTimeTool` | [`core/tools/system_time.py`](../core/tools/system_time.py) | 获取服务器系统时间（零外部依赖） |
 | `GetGroupMsgHistoryTool` | [`core/tools/get_group_msg_history.py`](../core/tools/get_group_msg_history.py) | 获取指定群聊的最近消息记录 |
 | `GetFriendMsgHistoryTool` | [`core/tools/get_friend_msg_history.py`](../core/tools/get_friend_msg_history.py) | 获取与指定好友的最近私聊记录 |
+| `ReadToolResultTool` | [`core/tools/read_tool_result.py`](../core/tools/read_tool_result.py) | 回读被卸载的超长工具结果（`data/tool-results/{conversation_id}/…json`），默认截断 20000 字符，只读 |
 | `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；技能注册表 / 子进程池单例见 [`core/services/skill_runner.py`](../core/services/skill_runner.py)；开关见 `SkillConfig`） |
-| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 9 个注册工具 |
+| `ListMemesTool` | [`core/tools/list_memes.py`](../core/tools/list_memes.py) | 表情包图片表查询：分页 + 标签过滤，返回 ID/标签/使用次数/文件名 |
+| `GetMemeImageByIdTool` | [`core/tools/get_meme_image_by_id.py`](../core/tools/get_meme_image_by_id.py) | 按表情包 ID 查看图片：视觉开启时把原图附给主模型，否则调图像描述服务并把实际内容写进结果（禁止仅凭标签想象） |
+| `GetMemeImageByKeywordTool` | [`core/tools/get_meme_image_by_keyword.py`](../core/tools/get_meme_image_by_keyword.py) | 按关键词检索表情包并查看图片（精确 → 模糊匹配，行为同上） |
+| `SendReplyTool` | [`core/tools/send_reply.py`](../core/tools/send_reply.py) | Agent 唯一发言入口（含审核、被动回复配额、拟人延迟），三态返回 `sent` / `audit_blocked` / `send_failed` |
+| `WaitTool` | [`core/tools/wait.py`](../core/tools/wait.py) | 让 Agent 主动等待（静默继续听），单次上限 `AGENT_WAIT_MAX_SECONDS` |
+| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 14 个注册工具 |
 
 > 工具输出压缩统一由 [`utils/text/rtk_filter.py`](../utils/text/rtk_filter.py) 的 `rtk_filter()` 承担；历史上独立的 `content_compressor` 模块因生产零调用已于 2026-11 删除。
 
@@ -334,6 +351,10 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 | 缺氧 Wiki API 解析器 | [`utils/parser/bwiki_api_parser.py`](../utils/parser/bwiki_api_parser.py) | 通过 MediaWiki API 获取 Wikitext，解析 HTML 信息框，供 oni_wiki Agent 工具使用 |
 | 缺氧知识库读取层 | [`utils/oni_rag.py`](../utils/oni_rag.py) | `RagChunk` + `OniRagLoader`：扫描 `data/oni_rag/**/*.md`（不入库、按需增长，目录缺失时返回空列表）、解析 front-matter、切分文档块、(mtime_ns, size) 签名热加载；供 oni_rag_search / oni_wiki / 索引脚本共用 |
 | 缺氧知识库写入器 | [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py) | 知识库 Markdown 写入：front-matter 序列化、按标题就地更新（保留未知键）、追加新块、API 文本→Markdown 转换、写前校验回退；由 oni_wiki 后台刷新调用 |
+| 身份命名空间 | [`base/identity.py`](../base/identity.py) | 平台前缀 ID 构造/解析/规范化（`qq:u:` / `qqbot:u:` / `qqbot:g:` / `qqbot:gu:` / `wechat:u:`），`make_conversation_id` / `same_id` 等 |
+| CQ 码解析层 | [`base/message.py`](../base/message.py) | `parse_cq_codes` / `segment_to_cq_text` / `expand_cq_segments`：把 CQ 码按适配器字典翻译为平台原生段（无能力时丢弃或文本降级） |
+| 回复工具与会话 | [`core/reply_sink.py`](../core/reply_sink.py)、[`core/tools/send_reply.py`](../core/tools/send_reply.py)、[`core/agent_session.py`](../core/agent_session.py)、[`core/event_bus.py`](../core/event_bus.py) | 发送回执三态、拟人延迟、被动回复配额、会话 inbox/快照、事件总线最小内核 |
+| 文字卡片 | [`utils/text/text_card.py`](../utils/text/text_card.py) | 长回复合成 PNG（文本 + 表情包块级插入、GIF 首帧、磁盘缓存），用于无合并转发能力的协议 |
 | Token 估算 | [`utils/infra/token_counter.py`](../utils/infra/token_counter.py) | 使用 tiktoken 本地估算消息列表 token 数，用于 Agent 水位检测 |
 | 自动黑名单 | [`utils/text/auto_blacklist.py`](../utils/text/auto_blacklist.py) | 跟踪注入检测/安全扫描触发次数，超过阈值自动加入黑名单并热重载生效 |
 

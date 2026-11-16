@@ -45,11 +45,12 @@ python -m pytest tests/benchmarks/test_benchmarks.py -v
 | **服务层** | 表情包 CRUD、内容审核、Agent 工具调用、OCR、长期记忆 |
 | **Agent 工具** | 本地 RAG、URL 获取（含 MediaWiki API 直取）、工具注册表、**知识库 Markdown 写入器**（front-matter 序列化 / 就地更新 / 追加 round-trip / 块分隔符注入拒绝 / 写前校验回退）与 `oni_wiki` 工具（本地命中 / API 写回 / 后台刷新 / 跳过窗口 / 故障错误码阻断写入；写测试全部走 `tests/.tmp/` 临时目录，内置真实数据只读校验） |
 | **记忆系统** | FTS5 全文检索、CJK 相关性评分、多路召回策略、实体提取、叙事摘要、事实缓冲、备份维护 |
-| **协议适配** | OneBot 核心方法、消息编解码、协议前置通路 |
+| **协议适配** | OneBot 核心方法、消息编解码、协议前置通路、官方 QQ Bot 适配器（事件/发送/网关/Webhook/队列）、CQ 码解析层、命名空间身份、最近来源注册表 |
 | **插件框架** | 插件基类、注册表（注册/发现/过滤）、钩子混入（异常隔离/超时/链式传递） |
 | **WebUI** | ~95 项无外部依赖的 API 端点测试（含文件管理在线编辑：白名单 / 编码嗅探 / 二进制拒绝 / .bak 备份 / settings.json 拒绝直写） |
 | **集成测试** | 端到端流程、协议前置通路 |
-| **命令模块** | 动作命令、表情包 CRUD、管理员命令、事件注册中心 |
+| **命令模块** | 动作命令、表情包 CRUD、管理员命令、事件注册中心、协议能力门控分发 |
+| **Agent 化（P0–P2）** | 回复工具三态与审核、拟人延迟、被动回复配额、会话 inbox/快照/去重、事件总线、wait 工具、决策闸门、token 预算（`tests/core/test_reply_sink.py`、`test_agent_session.py`、`test_session_drain.py`、`test_agent_p2.py`、`test_event_bus.py`、`tests/core/tools/test_wait_tool.py`、`tests/utils/text/test_human_pacing.py`） |
 | **事件处理器** | 戳一戳响应、表情包自动收集、消息去重 |
 | **管线步骤** | 审核/图像处理/路由/记忆步骤、上下文安全扫描 |
 | **配置** | 预设完整性、ConfigView 字段覆盖 |
@@ -108,7 +109,7 @@ def test_isolated_registry():
 
 | 指标 | 数值 |
 |------|------|
-| 测试文件数 | 98 个（另有 `tests/conftest.py`、`tests/run_all_tests.py`、`tests/__init__.py` 三个非测试 .py 文件） |
+| 测试文件数 | 125 个（另有 `tests/conftest.py`、`tests/run_all_tests.py`、`tests/__init__.py`、`tests/tmp_utils.py` 四个非测试 .py 文件） |
 | 测试用例数（`def test_` + subtests） | ~1896 个（以全量 pytest 运行输出为准，`-n 4` 实测 1893 passed + 3 subtests） |
 | 覆盖子目录 | 25 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
 | pytest 配置 | [`pyproject.toml`](../pyproject.toml#L121-L125)（testpaths + filterwarnings，**无 `--cov` 配置**） |

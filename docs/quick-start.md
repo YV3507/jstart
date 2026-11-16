@@ -55,8 +55,8 @@ python scripts/init_env.py
 
 | 配置项 | 说明 |
 |---|---|
-| `ADMIN_IDS` | 管理员 QQ 号 |
-| `ALLOWED_GROUP_IDS` | 允许机器人响应的群号（私聊响应则填 `ALLOWED_FRIEND_IDS`） |
+| `ADMIN_IDS` | 管理员平台 ID（可直接填 QQ 号，或命名空间 ID 如 `qqbot:u:<openid>`、`wechat:u:<wxid>`） |
+| `ALLOWED_GROUP_IDS` | 允许机器人响应的群号（也支持命名空间群 ID，如 `qqbot:g:<group_openid>`；私聊响应则填 `ALLOWED_FRIEND_IDS`） |
 | `LLM_API_KEY` | LLM API Key |
 
 ### 配置预设（init_env 引导，也可手动设置）
@@ -109,7 +109,7 @@ MM-DD HH:mm:ss [SUCCESS] jstart | 机器人 123****789 已连接
 
 ## 6. WebUI 管理后台（主要配置入口）
 
-构建前端静态文件（脚本自动检查 Node 版本、安装依赖、构建并复制产物到后端静态目录，跨平台）：
+仓库已包含构建产物 `webui-frontend/dist/`，通常无需构建；仅当修改前端源码后才需重建（脚本自动检查 Node 版本、安装依赖、构建并复制产物，跨平台）：
 
 ```bash
 python scripts/build_webui.py
@@ -121,6 +121,7 @@ python scripts/build_webui.py
 
 - **系统配置**：按业务分组在线修改全部可写字段，保存后**热重载即时生效**；需重启的字段会明确提示。
 - **API Keys**：单独管理各类密钥（写入后脱敏展示）。
+- **来源选择器**：管理员 / 群 / 好友 / 黑名单等 ID 列表字段支持「从最近消息添加」——按 bot 实际收到的来源（含昵称/别名、最近时间、已配置状态）多选写入，无需手工查 ID。
 - 状态监控、实时日志、表情包 / 记忆 / 微信管理、文件管理。
 
 > 启动级字段（`HOST`、`PORT`、`LOG_LEVEL`、`WECHAT_ENABLE`、`WEBUI_ENABLED` 等）需在 `.env` 中修改并重启，WebUI 配置页中这类字段会标注"需重启"。
@@ -197,3 +198,22 @@ WECHAT_FAKE_QQ_BASE=800000000
 |------|------|
 | `normal`（默认） | 保留 `[表情:标签]` 标记，非文本段替换为文字描述（发送时查询 memes.db 解析图片表情标签） |
 | `text_only` | 所有非文本段统一替换为 `[图片]`、`[语音]`、`[表情]` 等通用文字标记（跳过表情标签解析） |
+
+---
+
+## 11. 官方 QQ Bot 接入（可选）
+
+除 OneBot 外，也可直连 QQ 官方开放平台机器人（WebSocket 或 Webhook 两种接收方式）。在 `.env` 或 WebUI 中设置：
+
+```ini
+PROTOCOL_ADAPTER=qqbot
+QQBOT_ENABLE=true
+QQBOT_APP_ID=<机器人 AppID>
+QQBOT_APP_SECRET=<机器人 AppSecret>
+QQBOT_RECEIVE_MODE=websocket   # 或 webhook（需在开放平台配置回调地址）
+```
+
+- 凭证仅在服务端使用（`.env` 不入库）；建议把 `QQBOT_ENABLE` 放进 `config/settings.json`（WebUI 可改），只把 `QQBOT_APP_ID/APP_SECRET` 放 `.env`。
+- 身份为 `qqbot:u:<user_openid>` / `qqbot:g:<group_openid>`；白名单需填对应命名空间 ID，可用 WebUI「从最近消息添加」或先私聊机器人后从来源列表选择。
+- 群消息默认只在 @ 机器人时推送；要用关键词触发，需群主在群设置里把「机器人可获取的群聊消息范围」改为「获取群内全部消息」（全量模式）。
+- 平台无戳一戳 / 表情回应 / 签到 / 在线状态能力，这 4 条命令会被自动阻断并回复提示；被动回复受同 `msg_id` 5 分钟 / 5 次限制。

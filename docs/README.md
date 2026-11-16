@@ -44,7 +44,7 @@
 
 - **配置参考**：[`config/fields/`](../config/fields/)（代码即文档，所有配置项的默认值与说明）
 - **API 文档**：启动 WebUI 后访问 `{mount_path}/docs`（OpenAPI/Swagger）
-- **架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因（最新：[ADR-0019 上下文范式与插件树](archive/adr/0019-context-paradigm-and-plugin-tree.md)，分期实施中）
+- **架构决策**：[archive/adr/](archive/adr/) 归档了关键设计决策的背景和选型原因（最新：[ADR-0019 上下文范式与插件树](archive/adr/0019-context-paradigm-and-plugin-tree.md)，分期规划中、尚未开工）
 
 ## 模块速览（源码位置 → 对应文档）
 
@@ -54,6 +54,8 @@
 | **OneBot V11 适配器** | [`adapters/onebot_v11/`](../adapters/onebot_v11/) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **NapCat 兼容层** | [`adapters/onebot_v11/napcat_compat.py`](../adapters/onebot_v11/napcat_compat.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **微信适配器** | [`adapters/wechat/`](../adapters/wechat/) | [quick-start.md#10-微信适配器配置可选](quick-start.md#10-微信适配器配置可选) |
+| **QQ 官方机器人适配器** | [`adapters/qqbot/`](../adapters/qqbot/) | [quick-start.md#11-官方-qq-bot-接入可选](quick-start.md#11-官方-qq-bot-接入可选) |
+| **身份命名空间** | [`base/identity.py`](../base/identity.py) | [architecture.md#235-身份命名空间与-peer-来源](architecture.md#235-身份命名空间与-peer-来源) |
 | **应用生命周期** | [`core/application.py`](../core/application.py) | [architecture.md#二后端架构](architecture.md#二后端架构) |
 | **NoneBot 绑定薄层** | [`core/event_bindings.py`](../core/event_bindings.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
 | **事件注册中心** | [`core/dispatcher.py`](../core/dispatcher.py) | [dev-guide.md#四添加新命令](dev-guide.md#四添加新命令) |
@@ -70,7 +72,11 @@
 | **图像描述服务** | [`core/services/image_caption.py`](../core/services/image_caption.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **自定义图像描述** | [`utils/media/image_caption/custom.py`](../utils/media/image_caption/custom.py) | [dev-guide.md#十核心模块速查](dev-guide.md#十核心模块速查) |
 | **Agent 工具层** | [`core/tools/`](../core/tools/) | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
-| **缺氧知识库** | [`data/oni_rag/`](../data/oni_rag/)（明文 Markdown 即数据库，SSOT；不入库、初始为空、按需从 Wiki 增长）+ [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)（内存检索：bigram 倒排 + BM25）+ [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)（写入：就地更新 / 新增按分类落到 `<分类目录>/_auto.md` 并按标题序插入 / Wiki 侧重命名·删除同步）+ [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)（索引生成） | [dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库](dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库) |
+| **回复工具与会话层** | [`core/tools/send_reply.py`](../core/tools/send_reply.py)、[`core/tools/wait.py`](../core/tools/wait.py)、[`core/reply_sink.py`](../core/reply_sink.py)、[`core/agent_session.py`](../core/agent_session.py)、[`core/event_bus.py`](../core/event_bus.py) | [architecture.md#232-agent-only-模式与回复工具](architecture.md#232-agent-only-模式与回复工具) |
+| **决策闸门与成本预算** | [`core/agent_gate.py`](../core/agent_gate.py)、[`core/agent_budget.py`](../core/agent_budget.py) | [architecture.md#232-agent-only-模式与回复工具](architecture.md#232-agent-only-模式与回复工具) |
+| **最近来源注册表** | [`core/peer_activity.py`](../core/peer_activity.py) + [`webui/api/peers.py`](../webui/api/peers.py) | [architecture.md#235-身份命名空间与-peer-来源](architecture.md#235-身份命名空间与-peer-来源) |
+| **文字卡片降级** | [`utils/text/text_card.py`](../utils/text/text_card.py) | [architecture.md#233-文字卡片降级](architecture.md#233-文字卡片降级) |
+| **缺氧知识库** | [`data/oni_rag/`](../data/oni_rag/)（明文 Markdown 即数据库，SSOT；不入库、初始为空、按需从 Wiki 增长）+ [`utils/oni_rag_index.py`](../utils/oni_rag_index.py)（内存检索：bigram 倒排 + BM25）+ [`utils/oni_rag_writer.py`](../utils/oni_rag_writer.py)（写入：就地更新 / 新增按分类落到 `<分类目录>/_auto.md` 并按标题序插入 / Wiki 侧重命名·删除同步）+ [`scripts/build_oni_index.py`](../scripts/build_oni_index.py)（索引生成） | [dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库不入库按需增长](dev-guide.md#缺氧知识库dataoni_rag-明文-markdown-即数据库不入库按需增长) |
 | **Skills 执行子系统** | [`skills/`](../skills/)（registry / meta / ast_analysis / sandbox / executor）+ [`core/services/skill_runner.py`](../core/services/skill_runner.py)（注册表/子进程池单例）+ [`core/tools/skill_execution.py`](../core/tools/skill_execution.py)（Agent 工具桥接点） | [dev-guide.md#二添加新-agent-工具](dev-guide.md#二添加新-agent-工具) |
 | **消息管线编排** | [`pipeline/runner.py`](../pipeline/runner.py)（`run_message_pipeline` 公共编排器，handlers 两入口仅提供回调差异） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |
 | **管线步骤容器** | [`pipeline/message_context.py`](../pipeline/message_context.py)（12 步步骤方法，由 runner.py 编排） | [architecture.md#23-消息处理流程](architecture.md#23-消息处理流程) |

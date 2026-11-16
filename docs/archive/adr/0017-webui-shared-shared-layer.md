@@ -56,8 +56,8 @@ services API 层、types、utils（request/format/logParser/stringify）、confi
 
 - `webui-shared/` — 共享代码层（`@shared/*` 别名源码引用）
 - `webui-frontend/`、`webui-mobile/` — 双端消费方（vite.config.ts + tsconfig paths）
-- [docs/webui-frontend.md](../webui-frontend.md) — 共享层小节
-- [docs/webui-mobile.md](../webui-mobile.md) — Phase 2 共享层收敛
+- [docs/webui-frontend.md](../../webui-frontend.md) — 共享层小节
+- [docs/webui-mobile.md](../../webui-mobile.md) — Phase 2 共享层收敛
 
 ## Updates
 

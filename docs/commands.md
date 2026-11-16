@@ -10,7 +10,7 @@
 
 需要用户 ID 在 `ADMIN_IDS` 中。Handler 实现见 [`commands/meme_admin.py`](../commands/meme_admin.py)（表情包管理）、[`commands/others_admin.py`](../commands/others_admin.py)（系统管理）、[`commands/napcat_admin.py`](../commands/napcat_admin.py)（NapCat 私有 API 命令）。
 
-> **NapCat 命令的协议特殊性**：`/贴表情`、`/签到`、`/在线状态` 依赖 NapCat 私有 API（非标准 OneBot V11 协议）。在标准 OneBot 实现或微信桥接下会返回友好提示而非静默失败。详见 [`commands/napcat_admin.py`](../commands/napcat_admin.py) 源码中的 `is_api_error()` 降级逻辑。
+> **协议能力门控**：`/戳`、`/贴表情`、`/签到`、`/在线状态` 依赖平台能力（戳一戳 / 表情回应 / 群签到 / 在线状态）。命令在注册时声明 `required_capabilities`，由协议层（[`core/command_dispatch.py`](../core/command_dispatch.py)）在分发前检查；官方 QQBot 与微信通道不经过 NoneBot，缺能力时由协议层直接阻断并回复「当前协议不支持该指令（缺少能力：…）」，不会静默失败。详见第六节与 [`commands/napcat_admin.py`](../commands/napcat_admin.py)。
 
 | 命令 | 说明 |
 |------|------|
@@ -77,3 +77,15 @@
 ## 五、命令帮助
 
 帮助文本集中维护在 [`commands/__init__.py`](../commands/__init__.py) 的 `COMMAND_HELP` 常量中，当前未接入任何命令入口（发送"帮助/help"暂无响应），后续可经命令或 WebUI 展示。
+
+---
+
+## 六、协议能力门控（命令分发）
+
+命令注册时可声明 `required_capabilities`（见 [`core/dispatcher.py`](../core/dispatcher.py) 的 `CommandDef`）。
+
+- 官方 QQBot / 微信通道不经过 NoneBot，由 [`core/command_dispatch.py`](../core/command_dispatch.py) 在准入前统一分发：`#前缀 + 命令名/别名` 整词匹配；
+- 缺少能力时协议层直接阻断并回复「当前协议不支持该指令（缺少能力：…）」，其余命令照常执行；
+- 能力常量定义在 [`base/bot_protocol.py`](../base/bot_protocol.py)（`CAP_SEND_POKE` / `CAP_EMOJI_REACTION` / `CAP_GROUP_SIGN` / `CAP_ONLINE_STATUS` 等）；显式声明 `capabilities` 的适配器按集合精确判定，未声明的旧实现视为全支持。
+
+当前官方 QQBot 通道：9 条文本/图片类命令可用；`戳` / `贴表情` / `签到` / `在线状态` 4 条因平台能力缺失被协议层阻断（返回提示而非静默失败）。微信通道受纯文本限制，图片类命令按文本降级或跳过。

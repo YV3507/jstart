@@ -11,6 +11,9 @@ HOST = "0.0.0.0"
 PORT = 8080
 """NoneBot2 服务监听端口。需与 OneBot 客户端配置的端口一致。"""
 
+PROTOCOL_ADAPTER = "onebot_v11"
+"""协议适配器选择： "onebot_v11"（QQ，经 NapCat/LLOneBot）、"wechat"（微信桥接）、"qqbot"（QQ 官方机器人）。启动级，修改需重启。"""
+
 LOG_LEVEL = "SUCCESS"
 """日志级别。支持: "SUCCESS", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"。"SUCCESS" 为自定义级别（数值 25），介于 INFO 与 WARNING 之间。"""
 
@@ -77,6 +80,8 @@ FIELD_META = {
              "label": "监听地址", "section": "basic/service"},
     "port": {"visibility": "read_only", "restart_required": True,
              "label": "监听端口", "section": "basic/service"},
+    "protocol_adapter": {"visibility": "read_only", "restart_required": True,
+                         "label": "协议适配器", "section": "basic/service"},
     "log_level": {"visibility": "read_only", "restart_required": True,
                   "label": "日志级别", "section": "basic/service"},
     "log_format": {"restart_required": True,
