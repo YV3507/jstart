@@ -148,15 +148,74 @@ class ReplySink:
         return "blocked", str(reason or "")
 
     # ── 发送 ────────────────────────────────────────────────────
+    async def _prepare_wire_text(self, text: str) -> str:
+        """把正文转换为发送形态：Markdown→纯文本 + mermaid 代码块→图片占位。"""
+        from utils.text.text_utils import markdown_to_text
+
+        prepared = markdown_to_text(text)
+        try:
+            from base.config_view_base import get_config_view
+            from core.config_view import ContextConfig
+            from utils.text.mermaid_renderer import process_mermaid_blocks
+
+            cfg = get_config_view(ContextConfig)
+            prepared = await process_mermaid_blocks(
+                prepared,
+                enabled=bool(getattr(cfg, "enable_mermaid_render", False)),
+                cache_dir=str(getattr(cfg, "mermaid_cache_dir", "") or ""),
+                render_service=str(getattr(cfg, "mermaid_render_service", "") or ""),
+                timeout=float(getattr(cfg, "mermaid_render_timeout", 15) or 15),
+            )
+        except Exception as exc:
+            # 渲染失败不阻塞回复：按纯文本发送（与正常回复系统的降级一致）
+            logger.debug(f"Mermaid 渲染失败，按纯文本发送：{exc}")
+        return prepared
+
     async def _deliver(self, text: str, *, quote_msg_id: str | int | None = None) -> Any:
-        message = OutgoingMessage.text(text)
+        """发送回复：复用正常回复系统的格式化与发送编排。
+
+        表情包标签（[表情:标签]）、mermaid 图片占位符、Markdown 与长文本
+        文字卡片降级都由 ``pipeline.message_sender.MessageSender`` 处理，
+        与普通对话回复保持同一套行为。
+        """
         reply_to = quote_msg_id if quote_msg_id not in (None, "") else self.reply_to
-        return await self.adapter.send_message(
-            self.target,
-            message,
-            is_group=self.is_group,
-            reply_to=reply_to,
-        )
+        try:
+            from base.service_registry import Services
+            from pipeline.message_sender import MessageSender
+            from pipeline.message_sender import MessageSendError as _MsgSendError
+
+            prepared = await self._prepare_wire_text(text)
+            sender = MessageSender.from_base(
+                target_id=str(self.target),
+                is_group=self.is_group,
+                nickname=self.nickname,
+                bot_adapter=self.adapter,
+                message_id=reply_to or "",
+            )
+            ok = await sender.send_reply(
+                prepared,
+                send_func=None,
+                meme_service=Services.meme(),
+                quote_msg_id=reply_to or None,
+            )
+            if ok:
+                # 首段的消息 ID 用于引用/追踪；适配器未返回 ID 时退回 True
+                return sender.last_message_id or True
+            # 已尝试发送但重试耗尽：向上抛出，保持「可重试的发送失败」语义，
+            # 不再静默转成「没有消息 ID」。
+            raise _MsgSendError(sender.last_error or "正常回复系统发送失败")
+        except asyncio.CancelledError:
+            raise
+        except _MsgSendError:
+            raise
+        except Exception as exc:
+            logger.warning(f"正常回复系统格式化/发送失败，回退纯文本发送：{exc}")
+            return await self.adapter.send_message(
+                self.target,
+                OutgoingMessage.text(text),
+                is_group=self.is_group,
+                reply_to=reply_to,
+            )
 
     def _send_result_id(self, result: Any) -> str | None:
         if result is None or result is False or result == "":

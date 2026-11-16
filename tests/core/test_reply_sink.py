@@ -6,9 +6,20 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from base.message import OutgoingMessage
 from core.reply_sink import ReplySink, reset_reply_sink, set_reply_sink
 from core.tools.send_reply import SendReplyTool
+
+
+@pytest.fixture(autouse=True)
+def _fast_send_plumbing(monkeypatch):
+    """跳过真实发送限流与退避睡眠，保持单元测试快速、确定。"""
+    monkeypatch.setattr(
+        "pipeline.message_sender.wait_for_send_capacity", AsyncMock()
+    )
+    monkeypatch.setattr("pipeline.message_sender.asyncio.sleep", AsyncMock())
 
 
 class _FakeAdapter:
@@ -107,10 +118,12 @@ class TestReplySinkSend(unittest.IsolatedAsyncioTestCase):
         self.assertIn("no_adapter", result["error"])
 
     async def test_adapter_without_message_id(self):
+        # 适配器返回 None（QQ 限流）经发送层重试后转为可重试的 send_failed
         sink = _sink(adapter=_FakeAdapter(result=None))
         result = await sink.send("你好")
         self.assertEqual(result["status"], "send_failed")
-        self.assertIn("adapter_returned_no_message_id", result["error"])
+        self.assertTrue(result["retryable"])
+        self.assertIn("send_message returned None", result["error"])
 
     async def test_adapter_exception_is_retryable(self):
         sink = _sink(adapter=_FakeAdapter(exc=RuntimeError("boom")))
@@ -163,6 +176,87 @@ class TestReplySinkAudit(unittest.IsolatedAsyncioTestCase):
         second = await sink.send("你好")
         self.assertEqual(second["status"], "sent")
         self.assertEqual(len(sink.adapter.calls), 1)
+
+
+class TestReplySinkRichContent(unittest.IsolatedAsyncioTestCase):
+    """send_reply 复用正常回复系统：表情包 / mermaid / Markdown 格式化。"""
+
+    async def test_meme_tag_sent_as_image_segment(self):
+        sink = _sink()
+        resolution = (
+            "image",
+            {
+                "file": "/tmp/meme.png",
+                "host_path": "/tmp/meme.png",
+                "original_path": "/tmp/meme.png",
+            },
+        )
+        with patch(
+            "pipeline.message_sender.resolve_meme_tag",
+            new=AsyncMock(return_value=resolution),
+        ):
+            result = await sink.send("看这个[表情:开心]")
+        self.assertTrue(result["ok"])
+        image_segments = [
+            seg
+            for call in sink.adapter.calls
+            for seg in call["message"].segments
+            if seg.type == "image"
+        ]
+        self.assertEqual(len(image_segments), 1)
+        self.assertTrue(image_segments[0].data["host_path"].endswith("meme.png"))
+        # 首段引用用户消息，与普通回复一致
+        self.assertEqual(sink.adapter.calls[0]["reply_to"], "EVENT_1")
+
+    async def test_mermaid_placeholder_sent_as_image_segment(self):
+        sink = _sink()
+        with patch(
+            "pipeline.message_sender.get_mermaid_image_path",
+            return_value="/tmp/diagram.png",
+        ):
+            result = await sink.send("图表[表情:mermaid:abc123]")
+        self.assertTrue(result["ok"])
+        image_segments = [
+            seg
+            for call in sink.adapter.calls
+            for seg in call["message"].segments
+            if seg.type == "image"
+        ]
+        self.assertEqual(len(image_segments), 1)
+        self.assertTrue(image_segments[0].data["host_path"].endswith("diagram.png"))
+
+    async def test_mermaid_code_block_preprocessed_before_send(self):
+        sink = _sink()
+        renderer = AsyncMock(return_value="图表见下 [mermaid:abc123]")
+        with (
+            patch("utils.text.mermaid_renderer.process_mermaid_blocks", new=renderer),
+            patch(
+                "pipeline.message_sender.get_mermaid_image_path",
+                return_value="/tmp/diagram.png",
+            ),
+        ):
+            result = await sink.send("```mermaid\ngraph TD;\nA-->B;\n```")
+        renderer.assert_awaited_once()
+        self.assertTrue(result["ok"])
+        sent_texts = "".join(
+            seg.data.get("text", "")
+            for call in sink.adapter.calls
+            for seg in call["message"].segments
+            if seg.type == "text"
+        )
+        # 原始代码围栏不应作为文本发出
+        self.assertNotIn("graph TD", sent_texts)
+        self.assertNotIn("```", sent_texts)
+
+    async def test_unresolvable_meme_tag_not_sent_literally(self):
+        sink = _sink()
+        with patch(
+            "pipeline.message_sender.resolve_meme_tag",
+            new=AsyncMock(return_value=(None, None)),
+        ):
+            result = await sink.send("[表情:不存在的标签]")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertEqual(sink.adapter.calls, [])
 
 
 class TestSendReplyTool(unittest.IsolatedAsyncioTestCase):

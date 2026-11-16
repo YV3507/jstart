@@ -61,7 +61,7 @@
 
 **事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
-> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。
+> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。`send_reply` 的正文由 `ReplySink._deliver` 交给 `MessageSender`，与普通回复共用同一套发送编排：Markdown 清理、表情包标签解析、mermaid 图片占位、长文本文字卡片降级、首段引用用户消息。
 
 ---
 
@@ -160,7 +160,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `ListMemesTool` | [`core/tools/list_memes.py`](../core/tools/list_memes.py) | 表情包图片表查询：分页 + 标签过滤，返回 ID/标签/使用次数/文件名 |
 | `GetMemeImageByIdTool` | [`core/tools/get_meme_image_by_id.py`](../core/tools/get_meme_image_by_id.py) | 按表情包 ID 查看图片：视觉开启时把原图附给主模型，否则调图像描述服务并把实际内容写进结果（禁止仅凭标签想象） |
 | `GetMemeImageByKeywordTool` | [`core/tools/get_meme_image_by_keyword.py`](../core/tools/get_meme_image_by_keyword.py) | 按关键词检索表情包并查看图片（精确 → 模糊匹配，行为同上） |
-| `SendReplyTool` | [`core/tools/send_reply.py`](../core/tools/send_reply.py) | Agent 唯一发言入口（含审核、被动回复配额、拟人延迟），三态返回 `sent` / `audit_blocked` / `send_failed` |
+| `SendReplyTool` | [`core/tools/send_reply.py`](../core/tools/send_reply.py) | Agent 唯一发言入口（含审核、被动回复配额、拟人延迟），三态返回 `sent` / `audit_blocked` / `send_failed`；正文经 `ReplySink._deliver` → `MessageSender`，与普通回复共用表情包 / mermaid / Markdown / 文字卡片发送管线 |
 | `WaitTool` | [`core/tools/wait.py`](../core/tools/wait.py) | 让 Agent 主动等待（静默继续听），单次上限 `AGENT_WAIT_MAX_SECONDS` |
 | `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 14 个注册工具 |
 
