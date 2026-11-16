@@ -66,19 +66,12 @@ def _agent_only_fallback_text(reply: str) -> str:
     但部分工具调用能力弱的模型会直接输出正文而忘记调用工具；此时把正文
     交还给 ReplySink 发送（仍走审核/配额/拟人延迟），避免用户完全收不到回复。
 
-    - 去掉 ``[表情:标签]`` 标记并尽量转为 emoji（无法映射则忽略该标签）；
+    正文保持原样（含 ``[表情:标签]`` / ``[mermaid:uuid]`` 标记），交给
+    ReplySink → MessageSender 富回复管线统一解析；不可解析的标签由发送层
+    静默跳过，不再在这里提前转成 emoji，否则本地表情包/mface/face 会失效。
     - 返回空串表示确实没有内容可发，保持沉默。
     """
-    text = (reply or "").strip()
-    if not text:
-        return ""
-    from utils.text.meme_utils import extract_meme_tags, tag_to_emoji
-
-    clean_text, tags = extract_meme_tags(text)
-    if tags:
-        emojis = "".join(filter(None, (tag_to_emoji(tag) for tag in tags)))
-        clean_text = f"{clean_text}{emojis}".strip()
-    return clean_text
+    return (reply or "").strip()
 
 
 def _keyword_hit(ctx: MessageContext, cfg: Any) -> bool:

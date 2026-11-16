@@ -105,10 +105,9 @@ def _make_ctx(adapter, reply_text, pending=None):
 class TestAgentOnlyFallbackText(unittest.TestCase):
     """纯函数：兜底文本清洗。"""
 
-    def test_strips_meme_tags(self):
+    def test_keeps_meme_tags_for_rich_pipeline(self):
         text = _agent_only_fallback_text("叽！在呢～[表情:探头]")
-        self.assertTrue(text.startswith("叽！在呢～"))
-        self.assertNotIn("[表情:", text)
+        self.assertEqual(text, "叽！在呢～[表情:探头]")
 
     def test_empty_when_no_content(self):
         self.assertEqual(_agent_only_fallback_text(""), "")
