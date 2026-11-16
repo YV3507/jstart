@@ -61,7 +61,7 @@
 
 **事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
-> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。`send_reply` 的正文由 `ReplySink._deliver` 交给 `MessageSender`，与普通回复共用同一套发送编排：Markdown 清理、表情包标签解析、mermaid 图片占位、长文本文字卡片降级、首段引用用户消息。
+> **Agent-only 路径（默认全量）**：当 `ENABLE_AGENT_ONLY` 开启时（默认，私聊与群聊均生效；`AGENT_ONLY_ADMIN_PRIVATE=True` 可回滚为仅管理员私聊），`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。`send_reply` 的正文由 `ReplySink._deliver` 交给 `MessageSender`，与普通回复共用同一套发送编排：Markdown 清理、表情包标签解析、mermaid 图片占位、长文本文字卡片降级、首段引用用户消息。
 
 ---
 

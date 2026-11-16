@@ -8,9 +8,11 @@ ENABLE_AGENT = True
 
 ENABLE_AGENT_ROUTING = True
 
-# ── Agent-only：回复工具化（docs/TODO.md 一节 P0）────────────
+# ── Agent-only：回复工具化（docs/TODO.md 一节 P0–P3）────────────
 ENABLE_AGENT_ONLY = True
-AGENT_ONLY_ADMIN_PRIVATE = True
+# P3 收口：默认全量（私聊 + 群聊均走回复工具化）；置 True 可回滚到
+# P0 灰度形态（仅管理员私聊），其余会话回到 direct 回复主路径。
+AGENT_ONLY_ADMIN_PRIVATE = False
 ENABLE_SEND_REPLY_TOOL = True
 # 模型未调用 send_reply 但产出了最终文本时，用该文本兜底直发（关闭则严格沉默）
 AGENT_ONLY_FALLBACK_SEND = True
@@ -354,7 +356,7 @@ FIELD_META = {
     "skill_dir": {"visibility": "read_only", "restart_required": True,
                   "label": "Skill 目录", "section": "agent/skills_sandbox"},
     "enable_agent_only": {"label": "Agent-only 模式（回复工具化）", "section": "agent/reply"},
-    "agent_only_admin_private": {"label": "P0 灰度：仅管理员私聊", "section": "agent/reply"},
+    "agent_only_admin_private": {"label": "仅管理员私聊（回滚灰度用）", "section": "agent/reply"},
     "enable_send_reply_tool": {"label": "回复工具（send_reply）", "section": "agent/tool_toggles"},
     "agent_only_fallback_send": {"label": "未调用回复工具时兜底发送", "section": "agent/reply"},
     "human_pacing_enabled": {"label": "拟人回复延迟", "section": "agent/reply"},

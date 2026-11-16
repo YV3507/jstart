@@ -313,6 +313,14 @@ class TestAgentOnlyActive(unittest.TestCase):
 
         self.assertFalse(_agent_only_active(self._ctx(), self._cfg(enable_agent_only=False)))
 
+    def test_full_mode_active_for_private_and_group(self):
+        """P3 默认全量：关闭「仅管理员私聊」后私聊与群聊均走 agent-only。"""
+        from pipeline.runner import _agent_only_active
+
+        cfg = self._cfg(agent_only_admin_private=False)
+        self.assertTrue(_agent_only_active(self._ctx(user_id="qq:u:999"), cfg))
+        self.assertTrue(_agent_only_active(self._ctx(is_group=True), cfg))
+
 
 if __name__ == "__main__":
     unittest.main()

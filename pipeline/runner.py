@@ -44,13 +44,14 @@ _PLACEHOLDER_TEXTS = (
 def _agent_only_active(ctx: MessageContext, cfg: Any) -> bool:
     """当前消息是否走 agent-only（回复工具化）路径。
 
-    P0 灰度：仅管理员私聊（cfg.enable_agent_only 总开关 +
-    cfg.agent_only_admin_private）；后续可按群白名单扩展。
+    P3 起默认全量：``enable_agent_only`` 开启且 ``agent_only_admin_private``
+    关闭时，私聊与群聊都进入 agent-only；打开 ``agent_only_admin_private``
+    可回滚到 P0 灰度形态（仅管理员私聊），其余会话回到 direct 回复主路径。
     """
     if not getattr(cfg, "enable_agent_only", False):
         return False
-    if not getattr(cfg, "agent_only_admin_private", True):
-        return not ctx.is_group
+    if not getattr(cfg, "agent_only_admin_private", False):
+        return True
     if ctx.is_group:
         return False
     admin_ids = getattr(cfg, "admin_ids", None) or []
