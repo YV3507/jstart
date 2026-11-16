@@ -119,6 +119,9 @@ _SECTION_SKELETON = [
             {"key": "water_level", "label": "上下文水位管理"},
             {"key": "web_search", "label": "联网搜索"},
             {"key": "tool_toggles", "label": "工具独立开关"},
+            {"key": "reply", "label": "回复与拟人"},
+            {"key": "session", "label": "会话与等待"},
+            {"key": "gate", "label": "决策闸门与预算"},
             {"key": "skills_sandbox", "label": "Skills 沙箱执行"},
         ]
     },

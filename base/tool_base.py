@@ -103,6 +103,9 @@ class BaseTool(ABC):
     parameters: dict[str, Any]
     requires_conversation_id: bool = False
     enable_rtk: bool = True
+    # 单个工具的执行超时（秒）；None 时使用 agent_tool_timeout。
+    # 含拟人延迟/审核/发送的工具需单独放宽，避免被默认 30s 误杀。
+    timeout_seconds: float | None = None
 
     @abstractmethod
     async def execute(self, **kwargs) -> str:

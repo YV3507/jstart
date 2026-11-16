@@ -93,6 +93,13 @@ class OpenAIService(Configurable, LLMService):
         completion_tokens = getattr(usage, "completion_tokens", 0) or 0
         tracker.total_prompt_tokens += prompt_tokens
         tracker.total_completion_tokens += completion_tokens
+        # P2 成本预算：把用量记入当前 agent 会话的每日计数器（无绑定则忽略）
+        try:
+            from core.agent_budget import record_token_usage
+
+            record_token_usage(prompt_tokens, completion_tokens)
+        except Exception:
+            pass
 
         cfg = self._get_cfg()
 

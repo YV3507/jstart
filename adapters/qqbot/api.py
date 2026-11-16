@@ -128,6 +128,22 @@ class QQBotAPI:
             "POST", f"/v2/users/{user_openid}/messages", json_body=payload
         )
 
+    async def send_c2c_input_notify(
+        self, user_openid: str, *, seconds: int = 5
+    ) -> dict[str, Any]:
+        """发送「输入中」状态（仅单聊；msg_type=6 + input_notify）。"""
+        return await self.request(
+            "POST",
+            f"/v2/users/{user_openid}/messages",
+            json_body={
+                "msg_type": 6,
+                "input_notify": {
+                    "input_type": 1,
+                    "input_second": max(1, int(seconds)),
+                },
+            },
+        )
+
     async def send_group_message(
         self, group_openid: str, payload: dict[str, Any]
     ) -> dict[str, Any]:

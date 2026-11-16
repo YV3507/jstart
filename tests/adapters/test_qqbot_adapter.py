@@ -341,6 +341,23 @@ class TestOpenAPI(unittest.TestCase):
         self.assertEqual(seen["auth"], "QQBot tok1")
         self.assertEqual(seen["path"], f"/v2/users/{USER_OPENID}/messages")
 
+    def test_send_c2c_input_notify_payload(self):
+        import json
+
+        seen = {}
+
+        def responder(request):
+            seen["body"] = json.loads(request.content.decode())
+            return httpx.Response(200, json={"id": "MID"})
+
+        api = self._api(responder)
+        asyncio.run(api.send_c2c_input_notify(USER_OPENID, seconds=3))
+        self.assertEqual(seen["body"]["msg_type"], 6)
+        self.assertEqual(
+            seen["body"]["input_notify"],
+            {"input_type": 1, "input_second": 3},
+        )
+
     def test_business_error_code(self):
         def responder(request):
             return httpx.Response(

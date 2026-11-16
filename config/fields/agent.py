@@ -7,6 +7,54 @@ ENABLE_AGENT = True
 """是否启用 Agent 模式。启用后，可根据 ENABLE_AGENT_ROUTING 决定是否走 Agent 路由。"""
 
 ENABLE_AGENT_ROUTING = True
+
+# ── Agent-only：回复工具化（docs/TODO.md 一节 P0）────────────
+ENABLE_AGENT_ONLY = True
+AGENT_ONLY_ADMIN_PRIVATE = True
+ENABLE_SEND_REPLY_TOOL = True
+
+# ── 拟人回复延迟（仅延迟回复动作）──────────────────────────
+HUMAN_PACING_ENABLED = True
+HUMAN_PACING_CHARS_PER_SEC = 10
+HUMAN_PACING_MIN_DELAY = 0.6
+HUMAN_PACING_MAX_DELAY = 6.0
+HUMAN_PACING_JITTER = 0.15
+
+# 输出审核 API 故障连续失败多少次后熔断回 fail-open（内容拦截不计入）
+AUDIT_FAIL_OPEN_THRESHOLD = 3
+
+# 「输入中」指示（仅平台支持时生效；官方 QQ 单聊支持，群聊不支持）
+TYPING_INDICATOR_ENABLED = False
+
+# ── AgentSession：会话级常驻（docs/TODO.md 1.2）────────────
+AGENT_WAIT_MAX_SECONDS = 30
+AGENT_DEBOUNCE_MS = 500
+AGENT_SESSION_IDLE_SECONDS = 1800
+AGENT_SESSION_MAX_ROUNDS = 8
+AGENT_SESSION_DIR = "data/agent_sessions"
+AGENT_SESSION_QUEUE_MAX = 50
+AGENT_SESSION_MAX_AGE_SECONDS = 86400
+"""会话快照保留上限（秒）：属文件化短期记忆，超期快照在回收周期清理。"""
+ENABLE_WAIT_TOOL = True
+
+# ── P2：并发 / 被动回复配额 / 决策闸门（docs/TODO.md 1.3）────
+AGENT_SESSION_MAX_CONCURRENT = 4
+"""跨会话并发上限（同一会话始终串行，此值限制同时运行的会话数）。"""
+AGENT_PASSIVE_REPLY_WINDOW_SECONDS = 300
+"""官方被动回复窗口（秒）；同一 msg_id 的配额有效期。"""
+AGENT_PASSIVE_REPLY_MAX_PER_MESSAGE = 5
+"""同一 msg_id 允许的被动回复次数上限。"""
+ENABLE_AGENT_GATE = False
+"""群聊决策闸门（P2）：开启后由规则/预算决定是否进入 agent 决策。"""
+AGENT_GATE_MIN_INTERVAL_SECONDS = 3.0
+"""同一会话两次发言的最小间隔（秒）。"""
+AGENT_GATE_MAX_REPLIES_PER_WINDOW = 5
+"""同一会话在窗口内允许的发言次数上限。"""
+AGENT_GATE_WINDOW_SECONDS = 60
+"""发言预算统计窗口（秒）。"""
+AGENT_DAILY_TOKEN_BUDGET = 0
+"""单会话每日 token 上限（0=关闭）；按自然日重置，超出后安静跳过。"""
+
 """是否启用 Agent 路由模式。启用后消息走 Agent 工具调用循环（由 effort 决定资源预算）。
 关闭时保持非 Agent 直接回复。"""
 
@@ -294,4 +342,30 @@ FIELD_META = {
                           "label": "Worker 进程数", "section": "agent/skills_sandbox"},
     "skill_dir": {"visibility": "read_only", "restart_required": True,
                   "label": "Skill 目录", "section": "agent/skills_sandbox"},
+    "enable_agent_only": {"label": "Agent-only 模式（回复工具化）", "section": "agent/reply"},
+    "agent_only_admin_private": {"label": "P0 灰度：仅管理员私聊", "section": "agent/reply"},
+    "enable_send_reply_tool": {"label": "回复工具（send_reply）", "section": "agent/tool_toggles"},
+    "human_pacing_enabled": {"label": "拟人回复延迟", "section": "agent/reply"},
+    "human_pacing_chars_per_sec": {"label": "拟人打字速度(字/秒)", "section": "agent/reply"},
+    "human_pacing_min_delay": {"label": "拟人最小延迟(秒)", "section": "agent/reply"},
+    "human_pacing_max_delay": {"label": "拟人最大延迟(秒)", "section": "agent/reply"},
+    "human_pacing_jitter": {"label": "拟人抖动比例", "section": "agent/reply"},
+    "typing_indicator_enabled": {"label": "输入中指示（平台支持时）", "section": "agent/reply"},
+    "audit_fail_open_threshold": {"label": "审核失败熔断阈值(次)", "section": "agent/reply"},
+    "agent_wait_max_seconds": {"label": "单次等待上限(秒)", "section": "agent/session"},
+    "agent_debounce_ms": {"label": "消息聚合窗口(毫秒)", "section": "agent/session"},
+    "agent_session_idle_seconds": {"label": "会话空闲回收(秒)", "section": "agent/session"},
+    "agent_session_max_rounds": {"label": "会话最大轮次", "section": "agent/session"},
+    "agent_session_dir": {"label": "会话快照目录", "section": "agent/session"},
+    "agent_session_queue_max": {"label": "会话 inbox 上限", "section": "agent/session"},
+    "agent_session_max_age_seconds": {"label": "会话快照保留上限(秒)", "section": "agent/session"},
+    "enable_wait_tool": {"label": "等待工具（wait）", "section": "agent/tool_toggles"},
+    "agent_session_max_concurrent": {"label": "跨会话并发上限", "section": "agent/session"},
+    "agent_passive_reply_window_seconds": {"label": "被动回复窗口(秒)", "section": "agent/reply"},
+    "agent_passive_reply_max_per_message": {"label": "同一消息最大回复次数", "section": "agent/reply"},
+    "enable_agent_gate": {"label": "群聊决策闸门（P2）", "section": "agent/gate"},
+    "agent_gate_min_interval_seconds": {"label": "最小发言间隔(秒)", "section": "agent/gate"},
+    "agent_gate_max_replies_per_window": {"label": "窗口内最大发言数", "section": "agent/gate"},
+    "agent_gate_window_seconds": {"label": "发言预算窗口(秒)", "section": "agent/gate"},
+    "agent_daily_token_budget": {"label": "每日 token 上限（0=关闭）", "section": "agent/session"},
 }

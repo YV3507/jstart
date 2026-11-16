@@ -21,6 +21,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from base.identity import normalize_user_id
 from core.config_view import HandlerConfig
 from pipeline import MessageContext, is_context_safe
 from pipeline.manager import commit_agent_history
@@ -38,6 +39,108 @@ _PLACEHOLDER_TEXTS = (
     "（用户未发送任何有效内容）",
     "用户发送了一条消息，但未能提取到有效文本内容。",
 )
+
+
+def _agent_only_active(ctx: MessageContext, cfg: Any) -> bool:
+    """当前消息是否走 agent-only（回复工具化）路径。
+
+    P0 灰度：仅管理员私聊（cfg.enable_agent_only 总开关 +
+    cfg.agent_only_admin_private）；后续可按群白名单扩展。
+    """
+    if not getattr(cfg, "enable_agent_only", False):
+        return False
+    if not getattr(cfg, "agent_only_admin_private", True):
+        return not ctx.is_group
+    if ctx.is_group:
+        return False
+    admin_ids = getattr(cfg, "admin_ids", None) or []
+    return normalize_user_id(ctx.user_id) in {
+        normalize_user_id(item) for item in admin_ids
+    }
+
+
+def _keyword_hit(ctx: MessageContext, cfg: Any) -> bool:
+    """按 cfg 的关键词配置判定是否命中（与 permission 步保持一致）。"""
+    if not getattr(cfg, "enable_keyword_trigger", False):
+        return False
+    text = ctx.raw_text or ""
+    mode = getattr(cfg, "keyword_match_mode", "contain")
+    keywords = getattr(cfg, "keyword_list", None) or []
+    if mode == "exact":
+        return any(text == kw for kw in keywords)
+    if mode == "regex":
+        import re
+
+        for pattern in keywords:
+            try:
+                if re.search(pattern, text):
+                    return True
+            except re.error:
+                continue
+        return False
+    return any(kw in text for kw in keywords)
+
+
+def _gate_signals(ctx: MessageContext, cfg: Any) -> tuple[bool, bool]:
+    """返回 (at_self, keyword_hit)，信号来源与 permission 步保持一致。"""
+    from pipeline.steps.permission import _is_mentioned
+
+    return _is_mentioned(ctx), _keyword_hit(ctx, cfg)
+
+
+async def _run_agent_only(
+    ctx: MessageContext,
+    cfg: Any,
+    *,
+    send_func: Any,
+    finish_func: Any,
+    log_prefix: str,
+    effort: str,
+    complexity: int,
+) -> bool:
+    """agent-only 路径：发言只经 send_reply 工具，未发言即静默。"""
+    from core.reply_sink import ReplySink, reset_reply_sink, set_reply_sink
+
+    sink = ReplySink(
+        adapter=ctx.base_bot,
+        target=str(ctx.group_id) if ctx.is_group else str(ctx.user_id),
+        is_group=bool(ctx.is_group),
+        reply_to=ctx.message_id,
+        cfg=cfg,
+        nickname=ctx.bot_nickname or str(getattr(ctx.base_bot, "self_id", "") or ""),
+        audit_service=ctx.audit_service,
+        enable_audit=bool(getattr(ctx._cfg, "enable_output_audit", False)),
+        output_audit_fail_message=str(getattr(cfg, "output_audit_fail_message", "") or ""),
+    )
+    token = set_reply_sink(sink)
+    try:
+        _reply, agent_history_pending = await ctx.generate_reply(
+            use_agent=True,
+            complexity=complexity,
+            effort=effort,
+            send_func=send_func,
+        )
+    finally:
+        reset_reply_sink(token)
+
+    if not sink.sent:
+        # 沉默是合法结果：不发送、不写记忆、不提交 agent 历史。
+        logger.debug(f"{log_prefix}agent-only 本轮沉默（user={mask_qq(ctx.user_id)}）")
+        return False
+
+    final_text = sink.last_text
+    if agent_history_pending and isinstance(agent_history_pending[-1], dict):
+        agent_history_pending[-1]["content"] = final_text
+
+    def _on_memory_error(exc: BaseException) -> None:
+        logger.error("store_memories 后台任务异常", exc_info=exc)
+
+    _memory_task = asyncio.create_task(ctx.store_memories(final_text))
+    bg_tasks.track(_memory_task, on_error=_on_memory_error)
+
+    if agent_history_pending:
+        await commit_agent_history(ctx.conversation_id, agent_history_pending)
+    return True
 
 
 async def run_message_pipeline(
@@ -165,6 +268,102 @@ async def run_message_pipeline(
         and cfg.enable_agent_routing
         and complexity >= 1
     )
+    if _agent_only_active(ctx, cfg):
+        # P1：同会话严格串行；执行中的会话把新消息投进 inbox，
+        # 由正在运行的 agent loop 在 LLM 调用边界 drain（思考期间同轮感知）。
+        from base.identity import platform_of
+        from core.agent_session import (
+            InboundEvent,
+            get_session_manager,
+            reset_current_session,
+            set_current_session,
+        )
+
+        manager = get_session_manager()
+        manager.ensure_started()
+        session = manager.get_or_create(ctx.conversation_id)
+
+        # P2：决策闸门（仅群聊且配置开启时生效；未接入灰度时保持旁路）。
+        gate = None
+        if ctx.is_group and bool(getattr(cfg, "enable_agent_gate", False)):
+            from core.agent_gate import get_agent_gate
+
+            gate = get_agent_gate(cfg)
+            at_self, keyword_hit = _gate_signals(ctx, cfg)
+            decision = gate.evaluate(
+                ctx.conversation_id,
+                at_self=at_self,
+                keyword_hit=keyword_hit,
+                is_group=True,
+            )
+            if not decision.engage:
+                logger.debug(f"{log_prefix}决策闸门跳过（{decision.reason}）")
+                return
+
+        # P2：成本预算（每会话每日 token 上限，0=关闭）
+        token_budget_limit = int(getattr(cfg, "agent_daily_token_budget", 0) or 0)
+        if token_budget_limit > 0 and session.tokens_today() >= token_budget_limit:
+            logger.debug(
+                f"{log_prefix}会话每日 token 预算已用尽"
+                f"（{session.tokens_today()}/{token_budget_limit}），跳过本轮"
+            )
+            return
+
+        event = InboundEvent(
+            conversation_id=ctx.conversation_id,
+            platform=platform_of(ctx.user_id) or "",
+            kind="group" if ctx.is_group else "user",
+            text=ctx.raw_text or "",
+            message_id=ctx.message_id or 0,
+            sender_id=str(ctx.user_id or ""),
+            extra={"user_name": ctx.user_name or ""},
+        )
+
+        # P1：事件总线广播（订阅方可做观测/外部消费者，失败不影响主链路）
+        try:
+            from core.event_bus import TOPIC_INBOUND_MESSAGE, get_event_bus
+
+            await get_event_bus().publish(TOPIC_INBOUND_MESSAGE, event.to_dict())
+        except Exception as e:  # 观测链路失败不影响入站处理
+            logger.debug(f"事件总线发布失败: {e}")
+
+        if session.lock().locked():
+            session.submit(event)
+            logger.debug(f"{log_prefix}会话忙，消息已入 inbox（{session.pending_count()} 条待处理）")
+            return
+
+        # P2：跨会话并发上限（同会话锁仍在其内，保证同会话串行）
+        async with manager.semaphore, session.lock():
+            # debounce 聚合窗口：给连续消息留出同批入 inbox 的机会
+            remaining = session.debounce_remaining(
+                int(getattr(cfg, "agent_debounce_ms", 0) or 0)
+            )
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+            from core.agent_budget import (
+                SessionTokenBudget,
+                reset_token_budget,
+                set_token_budget,
+            )
+
+            budget = SessionTokenBudget()
+            token = set_current_session(session)
+            budget_token = set_token_budget(budget)
+            sent = False
+            try:
+                sent = await _run_agent_only(
+                    ctx, cfg, send_func=send_func, finish_func=finish_func,
+                    log_prefix=log_prefix, effort=effort, complexity=complexity,
+                )
+            finally:
+                reset_current_session(token)
+                reset_token_budget(budget_token)
+                session.add_tokens(budget.total)
+                session.save_snapshot()
+            if sent and gate is not None:
+                gate.note_reply(ctx.conversation_id)
+        return
+
     logger.debug(f"开始生成回复 use_agent={use_agent} complexity={complexity} effort={effort}")
     llm_reply, agent_history_pending = await ctx.generate_reply(
         use_agent=use_agent,

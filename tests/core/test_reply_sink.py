@@ -1,0 +1,224 @@
+# tests/core/test_reply_sink.py
+"""agent-only 回复通道（core/reply_sink.py）与 send_reply 工具测试。"""
+
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from base.message import OutgoingMessage
+from core.reply_sink import ReplySink, reset_reply_sink, set_reply_sink
+from core.tools.send_reply import SendReplyTool
+
+
+class _FakeAdapter:
+    """最小适配器：记录 send_message 调用。"""
+
+    def __init__(self, result="MSG_1", exc=None):
+        self.result = result
+        self.exc = exc
+        self.calls = []
+        self.self_id = "qq:u:bot"
+
+    async def send_message(self, target, message, is_group=False, reply_to=None):
+        self.calls.append(
+            {
+                "target": target,
+                "message": message,
+                "is_group": is_group,
+                "reply_to": reply_to,
+            }
+        )
+        if self.exc is not None:
+            raise self.exc
+        return self.result
+
+
+class _FakeAudit:
+    """最小输出审核服务：按队列返回 (passed, reason, detail) 或抛异常。"""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    async def audit_text(self, text, audit_type="output"):
+        self.calls += 1
+        if not self.outcomes:
+            return True, "", None
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+def _sink(**overrides):
+    cfg = SimpleNamespace(
+        human_pacing_enabled=False,
+        audit_fail_open_threshold=3,
+        human_pacing_chars_per_sec=10.0,
+        human_pacing_min_delay=0.6,
+        human_pacing_max_delay=6.0,
+        human_pacing_jitter=0.0,
+    )
+    kwargs = {
+        "adapter": _FakeAdapter(),
+        "target": "qq:u:123",
+        "is_group": False,
+        "reply_to": "EVENT_1",
+        "cfg": cfg,
+        "output_audit_fail_message": "(filtered)",
+    }
+    kwargs.update(overrides)
+    return ReplySink(**kwargs)
+
+
+class TestReplySinkSend(unittest.IsolatedAsyncioTestCase):
+    async def test_send_success_returns_sent(self):
+        sink = _sink()
+        result = await sink.send("你好")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["message_id"], "MSG_1")
+        self.assertTrue(sink.sent)
+        self.assertEqual(sink.last_text, "你好")
+        self.assertEqual(sink.adapter.calls[0]["target"], "qq:u:123")
+        self.assertEqual(sink.adapter.calls[0]["reply_to"], "EVENT_1")
+        self.assertIsInstance(sink.adapter.calls[0]["message"], OutgoingMessage)
+
+    async def test_empty_text_rejected(self):
+        sink = _sink()
+        result = await sink.send("   ")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertFalse(sink.sent)
+        self.assertEqual(sink.adapter.calls, [])
+
+    async def test_second_send_rejected(self):
+        sink = _sink()
+        await sink.send("第一条")
+        result = await sink.send("第二条")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertIn("already_sent", result["error"])
+        self.assertEqual(len(sink.adapter.calls), 1)
+
+    async def test_no_adapter_rejected(self):
+        sink = _sink(adapter=None)
+        result = await sink.send("你好")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertIn("no_adapter", result["error"])
+
+    async def test_adapter_without_message_id(self):
+        sink = _sink(adapter=_FakeAdapter(result=None))
+        result = await sink.send("你好")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertIn("adapter_returned_no_message_id", result["error"])
+
+    async def test_adapter_exception_is_retryable(self):
+        sink = _sink(adapter=_FakeAdapter(exc=RuntimeError("boom")))
+        result = await sink.send("你好")
+        self.assertEqual(result["status"], "send_failed")
+        self.assertTrue(result["retryable"])
+        self.assertIn("boom", result["error"])
+
+    async def test_pacing_sleeps_and_reports_delay(self):
+        sink = _sink()
+        sink.cfg.human_pacing_enabled = True
+        with (
+            patch("core.reply_sink.compute_delay", return_value=0.5),
+            patch("core.reply_sink.asyncio.sleep", new=AsyncMock()) as sleep_mock,
+        ):
+            result = await sink.send("你好")
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["delayed_ms"], 500)
+        sleep_mock.assert_awaited_once_with(0.5)
+
+
+class TestReplySinkAudit(unittest.IsolatedAsyncioTestCase):
+    async def test_blocked_sends_fallback_once(self):
+        sink = _sink(
+            enable_audit=True,
+            audit_service=_FakeAudit([(False, "敏感", None), (False, "敏感", None)]),
+        )
+        first = await sink.send("坏内容")
+        self.assertEqual(first["status"], "audit_blocked")
+        self.assertTrue(first["fallback_sent"])
+        self.assertEqual(sink.adapter.calls[0]["message"].segments[0].data["text"], "(filtered)")
+
+        second = await sink.send("坏内容2")
+        self.assertEqual(second["status"], "audit_blocked")
+        self.assertFalse(second["fallback_sent"])
+        self.assertEqual(len(sink.adapter.calls), 1)
+
+    async def test_transport_error_fail_closed_then_fail_open(self):
+        sink = _sink(
+            enable_audit=True,
+            audit_service=_FakeAudit([RuntimeError("net"), RuntimeError("net")]),
+        )
+        sink.cfg.audit_fail_open_threshold = 2
+
+        first = await sink.send("你好")
+        self.assertEqual(first["status"], "send_failed")
+        self.assertIn("audit_unavailable", first["error"])
+        self.assertEqual(sink.adapter.calls, [])
+
+        second = await sink.send("你好")
+        self.assertEqual(second["status"], "sent")
+        self.assertEqual(len(sink.adapter.calls), 1)
+
+
+class TestSendReplyTool(unittest.IsolatedAsyncioTestCase):
+    async def test_without_sink_returns_not_in_agent_session(self):
+        result = json.loads(await SendReplyTool().execute(text="你好"))
+        self.assertFalse(result["ok"])
+        self.assertIn("not_in_agent_session", result["error"])
+
+    async def test_with_sink_sends_message(self):
+        sink = _sink()
+        token = set_reply_sink(sink)
+        try:
+            result = json.loads(await SendReplyTool().execute(text="你好"))
+        finally:
+            reset_reply_sink(token)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(sink.adapter.calls[0]["target"], "qq:u:123")
+
+    def test_timeout_seconds_declared(self):
+        self.assertEqual(SendReplyTool.timeout_seconds, 30.0)
+
+
+class TestAgentOnlyActive(unittest.TestCase):
+    def _cfg(self, **overrides):
+        values = {
+            "enable_agent_only": True,
+            "agent_only_admin_private": True,
+            "admin_ids": ["123"],
+        }
+        values.update(overrides)
+        return SimpleNamespace(**values)
+
+    def _ctx(self, *, is_group=False, user_id="qq:u:123"):
+        return SimpleNamespace(is_group=is_group, user_id=user_id)
+
+    def test_admin_private_active(self):
+        from pipeline.runner import _agent_only_active
+
+        self.assertTrue(_agent_only_active(self._ctx(), self._cfg()))
+
+    def test_non_admin_private_inactive(self):
+        from pipeline.runner import _agent_only_active
+
+        self.assertFalse(_agent_only_active(self._ctx(user_id="qq:u:999"), self._cfg()))
+
+    def test_group_inactive(self):
+        from pipeline.runner import _agent_only_active
+
+        self.assertFalse(_agent_only_active(self._ctx(is_group=True), self._cfg()))
+
+    def test_disabled_switch_inactive(self):
+        from pipeline.runner import _agent_only_active
+
+        self.assertFalse(_agent_only_active(self._ctx(), self._cfg(enable_agent_only=False)))
+
+
+if __name__ == "__main__":
+    unittest.main()

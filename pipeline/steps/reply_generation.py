@@ -311,6 +311,16 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
         logger.error("Agent 服务未注册，无法执行 Agent 模式回复")
         return "Agent 处理失败，请稍后再试", None
 
+    # agent-only：回复只能经工具发出，最终 content 不会自动发送
+    from core.reply_sink import get_reply_sink
+
+    if get_reply_sink() is not None and system_prompt:
+        system_prompt = (
+            system_prompt
+            + "\n\n【发言规则】只有调用 send_reply 工具才会真正向用户发送消息；"
+              "最终输出不会被自动发送，沉默是合法结果。"
+        )
+
     # P0: 消息序列稳定化 — 按 [system][memory][compressed][history][user] 顺序构建
     agent_messages = await _build_agent_messages(
         system_prompt, memory_messages, context_messages, user_msg, ctx.conversation_id

@@ -42,6 +42,7 @@ from openai._exceptions import OpenAIError
 from base.configurable import Configurable
 from base.service_registry import Services
 from base.tool_base import BaseTool, ToolRegistry, collect_tool_images
+from core.agent_session import get_current_session
 from core.config_view import AgentServiceConfig, ToolConfig
 from core.tools import (
     FetchUrlTool,
@@ -53,7 +54,9 @@ from core.tools import (
     OniWikiTool,
     ReadToolResultTool,
     SearchMemoryTool,
+    SendReplyTool,
     SystemTimeTool,
+    WaitTool,
     WebSearchTool,
 )
 from core.tools.adjust_effort import AdjustEffortTool
@@ -139,6 +142,7 @@ def _build_tool_image_message(images: list[bytes]) -> dict:
 
 _tool_registry = ToolRegistry()
 _tool_registry.register(SearchMemoryTool())
+_tool_registry.register(SendReplyTool())
 _tool_registry.register(WebSearchTool())
 _tool_registry.register(OniWikiTool())
 _tool_registry.register(FetchUrlTool())
@@ -150,6 +154,7 @@ _tool_registry.register(GetMemeImageByIdTool())
 _tool_registry.register(GetMemeImageByKeywordTool())
 _tool_registry.register(SkillExecutionTool())
 _tool_registry.register(ReadToolResultTool())
+_tool_registry.register(WaitTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
 # 保持强引用防止任务被 GC 提前回收，完成时自动清理（统一设施见 utils/state/bg_tasks.py）
@@ -184,6 +189,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "list_memes":             cfg.enable_list_memes,
             "get_meme_image_by_id":   cfg.enable_get_meme_image,
             "get_meme_image_by_keyword": cfg.enable_get_meme_image_by_keyword,
+            "send_reply":              cfg.enable_send_reply_tool,
+            "wait":                    cfg.enable_wait_tool,
         }
         return [
             func for func in self.tool_registry.to_openai_functions()
@@ -207,7 +214,11 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         if tool.requires_conversation_id and "conversation_id" not in arguments:
             arguments["conversation_id"] = conversation_id
         try:
-            result = await asyncio.wait_for(tool.execute(**arguments), timeout=self._get_cfg().agent_tool_timeout)
+            tool_timeout = self._get_cfg().agent_tool_timeout
+            override = getattr(tool, "timeout_seconds", None)
+            if isinstance(override, (int, float)) and override > 0:
+                tool_timeout = float(override)
+            result = await asyncio.wait_for(tool.execute(**arguments), timeout=tool_timeout)
             if isinstance(tool, BaseTool) and tool.enable_rtk:
                 filtered, saved_chars = tool.output_filter(result)
                 if saved_chars > 0:
@@ -330,6 +341,9 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 防御性清理：确保消息序列中没有孤立的 tool 消息
             messages = self._sanitize_messages(messages)
 
+            # 会话 inbox：把「思考期间」到达的新消息并入当前迭代
+            self._drain_session_events(messages)
+
             # 插件钩子：压缩完成后 — 可修正消息结构或重新注入上下文
             await self._trigger_after_compaction(messages, plugin_ctx)
 
@@ -403,6 +417,8 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                         llm_service=llm_service,
                     )
                 # 如果只有 _adjust_effort 调用（actual_calls 为空），则继续循环
+                # 工具批次结束后同样感知 inbox 中新到的消息
+                self._drain_session_events(messages)
             else:
                 final_msg = _ensure_dict(message)
                 # 将最终回复并入 messages：插件 on_before_output 按契约
@@ -425,6 +441,35 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 模型返回了空 content 且无工具调用：不误导为"达到最大迭代次数"
             final_answer = "（模型未生成回复内容）"
         return final_answer
+
+    def _drain_session_events(self, messages: list[dict]) -> None:
+        """把会话 inbox 中「思考期间」到达的新消息注入当前消息序列。
+
+        P1：同轮感知——agent 运行期间到达的消息不丢失、不另起一轮，
+        而是作为一条 user 消息插入，供模型在后续迭代中一并考虑；
+        重启恢复的会话额外注入一次性时间提示。
+        """
+        session = get_current_session()
+        if session is None:
+            return
+        notice = session.consume_resume_notice()
+        batch = session.drain_pending()
+        if not batch and not notice:
+            return
+        lines: list[str] = []
+        if notice:
+            lines.append(notice)
+        if batch:
+            lines.append("（思考期间收到的新消息，请在本次回复中一并考虑）")
+            for event in batch:
+                who = event.sender_id or event.platform or "unknown"
+                try:
+                    clock = time.strftime("%H:%M:%S", time.localtime(event.ts))
+                except (OverflowError, OSError, ValueError):
+                    clock = "--:--:--"
+                lines.append(f"- [{clock}] {who}: {event.text}")
+        messages.append({"role": "user", "content": "\n".join(lines)})
+        logger.debug(f"Agent 会话注入 {len(batch)} 条新消息（会话 inbox 已清空）")
 
     # ── _run_loop 拆分出的独立方法 ──────────────────────────────
 

@@ -238,6 +238,22 @@ class QQBotAdapter:
         )
         return str(response.get("id") or "")
 
+    async def send_typing(self, target: str, *, seconds: float = 5.0) -> bool:
+        """发送「输入中」指示（仅官方单聊支持；群聊或失败返回 False）。
+
+        尽力而为：失败只记 debug，不影响随后的正式发送。
+        """
+        if not target or target.startswith("qqbot:g:"):
+            return False
+        try:
+            await self._api.send_c2c_input_notify(
+                raw_id(target), seconds=max(1, round(seconds))
+            )
+            return True
+        except Exception as exc:
+            logger.debug("QQBot 输入中指示发送失败（忽略）：%s", exc)
+            return False
+
     def _reply_reference(
         self,
         openid: str,
@@ -353,6 +369,26 @@ class QQBotAdapter:
             info = await self.get_self_info()
             return {"user_id": info.user_id, "nickname": info.nickname}
         return {"error": f"unsupported action: {action}"}
+
+    # ── 在线状态 ────────────────────────────────────────────────────
+
+    @property
+    def online(self) -> bool:
+        """是否已连上网关并完成鉴权（Webhook 模式恒为 False）。"""
+        gateway = self._gateway
+        return bool(gateway is not None and gateway.ready)
+
+    def status(self) -> dict[str, Any]:
+        """返回供 WebUI / 健康检查使用的连接状态快照。"""
+        gateway = self._gateway
+        return {
+            "enabled": True,
+            "mode": str(getattr(self._cfg, "qqbot_receive_mode", "websocket") or "websocket"),
+            "online": self.online,
+            "connected": bool(gateway is not None and gateway.connected),
+            "ready": bool(gateway is not None and gateway.ready),
+            "self_id": self.self_id,
+        }
 
     # ── 网关生命周期 ────────────────────────────────────────────────
 
