@@ -35,7 +35,7 @@ from core.config_view import WebUIConfig
 from utils.infra.circuit_breaker import get_all_cb_stats
 from utils.text.text_utils import mask_qq
 
-from .. import get_bot, get_start_time
+from .. import get_start_time
 from .auth import verify_admin
 
 
@@ -46,6 +46,116 @@ router = APIRouter()
 
 # 日志 API 无参数时的最大返回行数，防止全量读取拖垮内存与响应体积
 _MAX_LOG_LINES = 2000
+
+
+def _mask_identity(value):
+    """平台纯数字 ID 脱敏；命名空间 ID（含冒号）原样返回。"""
+    if value in (None, ""):
+        return None
+    text = str(value)
+    if ":" in text:
+        return text
+    return mask_qq(text)
+
+
+def _protocol_statuses():
+    """采集各协议的启用/在线状态（OneBot、微信桥接、官方 QQ Bot）。"""
+    protocols = []
+
+    onebot_online = False
+    onebot_self = None
+    onebot_detail = {}
+    try:
+        from nonebot import get_bots
+
+        bots = get_bots()
+        onebot_online = bool(bots)
+        onebot_detail = {"bots": len(bots)}
+        if bots:
+            first = next(iter(bots.values()))
+            onebot_self = str(getattr(first, "self_id", "") or "") or None
+    except Exception:
+        onebot_detail = {"error": "nonebot unavailable"}
+    protocols.append(
+        {
+            "key": "onebot_v11",
+            "label": "OneBot V11",
+            "enabled": True,
+            "online": onebot_online,
+            "self_id": _mask_identity(onebot_self),
+            "detail": onebot_detail,
+        }
+    )
+
+    wechat = None
+    with contextlib.suppress(Exception):
+        wechat = Services.wechat()
+    if wechat is None:
+        protocols.append(
+            {
+                "key": "wechat",
+                "label": "微信桥接",
+                "enabled": False,
+                "online": False,
+                "self_id": None,
+                "detail": {},
+            }
+        )
+    else:
+        wechat_status = {}
+        with contextlib.suppress(Exception):
+            wechat_status = wechat.status()
+        protocols.append(
+            {
+                "key": "wechat",
+                "label": "微信桥接",
+                "enabled": True,
+                "online": bool(wechat_status.get("logged_in"))
+                and bool(wechat_status.get("bot_online")),
+                "self_id": _mask_identity(wechat_status.get("self_id")),
+                "detail": {
+                    "logged_in": bool(wechat_status.get("logged_in")),
+                    "heartbeat_task_running": bool(
+                        wechat_status.get("heartbeat_task_running")
+                    ),
+                },
+            }
+        )
+
+    qqbot = None
+    with contextlib.suppress(Exception):
+        qqbot = Services.qqbot()
+    if qqbot is None:
+        protocols.append(
+            {
+                "key": "qqbot",
+                "label": "官方 QQ Bot",
+                "enabled": False,
+                "online": False,
+                "self_id": None,
+                "detail": {},
+            }
+        )
+    else:
+        qqbot_status = {}
+        with contextlib.suppress(Exception):
+            qqbot_status = qqbot.status()
+        protocols.append(
+            {
+                "key": "qqbot",
+                "label": "官方 QQ Bot",
+                "enabled": True,
+                "online": bool(qqbot_status.get("online")),
+                "self_id": _mask_identity(qqbot_status.get("self_id")),
+                "detail": {
+                    "mode": qqbot_status.get("mode"),
+                    "connected": bool(qqbot_status.get("connected")),
+                    "ready": bool(qqbot_status.get("ready")),
+                },
+            }
+        )
+
+    return protocols
 
 
 def get_cpu_info():
@@ -152,15 +262,15 @@ async def get_status(
     新增 logs_limit 参数可限制返回的日志行数，方便前端优化加载。
     日志顺序为时间升序（最早的在前面）。
     """
-    # 获取机器人状态
-    bot = None
-    try:
-        bot = get_bot()
-        bot_online = True
-        self_id = bot.self_id
-    except Exception:
-        bot_online = False
-        self_id = None
+    # 各协议在线状态（OneBot / 微信 / 官方 QQ Bot 分别判定）
+    protocols = _protocol_statuses()
+    online_protocols = [item for item in protocols if item["online"]]
+    enabled_protocols = [item for item in protocols if item["enabled"]]
+    bot_online = bool(online_protocols)
+    chosen = online_protocols[0] if online_protocols else (
+        enabled_protocols[0] if enabled_protocols else None
+    )
+    self_id = chosen["self_id"] if chosen else None
 
     # 获取启动时间
     start_time = get_start_time()
@@ -192,7 +302,8 @@ async def get_status(
 
     return {
         "bot_online": bot_online,
-        "self_id": mask_qq(self_id) if self_id else None,
+        "self_id": self_id,
+        "protocols": protocols,
         "uptime": uptime,
         "cpu": {
             "model": cpu_info["model"],

@@ -39,6 +39,9 @@ const Dashboard: React.FC = () => {
   }
 
   const mr = status?.memory_records;
+  const protocols = status?.protocols ?? [];
+  const onlineProtocols = protocols.filter((item) => item.online).length;
+  const enabledProtocols = protocols.filter((item) => item.enabled).length;
   const memStatusItems = mr ? [
     { label: '叙事摘要', on: mr.narrative_summary_enabled },
     { label: '实体提取', on: mr.entity_extraction_enabled },
@@ -59,8 +62,29 @@ const Dashboard: React.FC = () => {
               value={status?.bot_online ? '在线' : '离线'}
               styles={{ content: { color: status?.bot_online ? '#3f8600' : '#cf1322' } }}
               prefix={<RobotOutlined />}
-              suffix={status?.self_id ? <span style={{ fontSize: 13, color: '#595959' }}>#{status.self_id}</span> : undefined}
+              suffix={
+                protocols.length > 0 ? (
+                  <span style={{ fontSize: 13, color: '#595959' }}>
+                    {onlineProtocols}/{enabledProtocols} 协议
+                  </span>
+                ) : status?.self_id ? (
+                  <span style={{ fontSize: 13, color: '#595959' }}>#{status.self_id}</span>
+                ) : undefined
+              }
             />
+            {protocols.length > 0 && (
+              <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {protocols.map((item) => (
+                  <Tag
+                    key={item.key}
+                    color={item.online ? 'success' : item.enabled ? 'error' : 'default'}
+                  >
+                    {item.label}
+                    {item.online ? ' 在线' : item.enabled ? ' 离线' : ' 未启用'}
+                  </Tag>
+                ))}
+              </div>
+            )}
           </Card>
         </Col>
         <Col span={6}>

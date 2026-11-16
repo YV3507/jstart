@@ -105,6 +105,9 @@ class GatewayClient:
         self._heartbeat_task: asyncio.Task | None = None
         self._ack_pending = False
         self._missed_acks = 0
+        # 连接状态（供 WebUI / 健康检查区分「连上网关」与「完成鉴权」）
+        self._connected = False
+        self._ready = False
 
     # ── 对外 API ────────────────────────────────────────────────────
 
@@ -112,6 +115,16 @@ class GatewayClient:
     def session_id(self) -> str | None:
         """当前会话 ID（保存成功后可 Resume）。"""
         return self._session_id
+
+    @property
+    def connected(self) -> bool:
+        """WebSocket 是否已建立（TCP/WS 握手成功，未必完成鉴权）。"""
+        return self._connected
+
+    @property
+    def ready(self) -> bool:
+        """是否已完成 READY/RESUMED 鉴权（可接收事件）。"""
+        return self._ready
 
     async def run(self) -> None:
         """运行网关循环，直到 ``stop()`` 或任务取消。"""
@@ -142,6 +155,8 @@ class GatewayClient:
         """停止网关并关闭当前连接。"""
         self._stopping = True
         self._stop_heartbeat()
+        self._connected = False
+        self._ready = False
         ws = self._ws
         self._ws = None
         if ws is not None:
@@ -154,6 +169,8 @@ class GatewayClient:
         url = self._gateway_url or await self._resolve_gateway_url()
         async with self._connect(url) as ws:
             self._ws = ws
+            self._connected = True
+            self._ready = False
             try:
                 hello = self._decode(await ws.recv())
                 if hello.get("op") != OP_HELLO:
@@ -167,6 +184,8 @@ class GatewayClient:
                 self._stop_heartbeat()
                 self._ws = None
                 self._ack_pending = False
+                self._connected = False
+                self._ready = False
         self._missed_acks = 0
 
     async def _resolve_gateway_url(self) -> str:
@@ -217,9 +236,11 @@ class GatewayClient:
             data = payload.get("d") or {}
             if event_type == "READY":
                 self._session_id = str(data.get("session_id") or "") or None
+                self._ready = True
                 logger.success("QQBot 网关鉴权成功（READY session=%s）", self._session_id)
                 return
             if event_type == "RESUMED":
+                self._ready = True
                 logger.info("QQBot 网关会话已恢复（RESUMED）")
                 return
             if self._on_dispatch is not None:

@@ -33,21 +33,21 @@ cd webui-frontend
 npm install
 npm run dev    # 开发服务器 http://localhost:3000
 npm run build  # 生产构建（输出到 webui-frontend/dist/）
-# 后端仅托管 webui/static/，构建后需将 dist/* 复制到 ../webui/static/
+# 生产由 nginx 直接托管 webui-frontend/dist/（已入仓）；构建脚本会额外复制副本到 ../webui/static/（gitignored，仅供直连后端端口时使用）
 ```
 
 ## 二、路由与页面
 
 | 路由 | 页面 | 说明 |
 |------|------|------|
-| `/login` | 登录 | 公开，毛玻璃风格卡片 |
-| `/` | 仪表盘 | 系统状态、CPU/内存、记忆条数、一言 |
+| `/login` | 登录 | 公开，WebUI 账号 + 密码（`WEBUI_USERNAME` / `WEBUI_PASSWORD`，与平台账号无关） |
+| `/` | 仪表盘 | 多协议在线状态（OneBot / 微信桥接 / 官方 QQ Bot 分别显示）、CPU/内存、记忆条数、一言 |
 | `/memes` | 表情包管理 | 分页表格、上传、标签编辑、删除 |
 | `/logs` | 实时日志 | 结构化解析、列宽拖拽、正序/倒序；**表格 / xterm 终端双视图**（终端为 SSE 实时流） |
 | `/memory` | 记忆管理 | 会话列表 + 记忆表格 |
 | `/expressions` | 表情映射管理 | emoji/mface/face 三层映射表 CRUD |
 | `/wechat` | 微信管理 | 微信桥接状态查看与控制 |
-| `/settings` | 系统配置 | 后端驱动渲染的配置管理 |
+| `/settings` | 系统配置 | 后端驱动渲染的配置管理；ID 列表字段支持「从最近消息添加」（来源选择器） |
 | `/test` | 连接测试 | LLM/Embedding/Rerank/代理/WebSocket/百度服务 |
 | `/files` | 文件管理 | 配置备份（导出/导入）+ 项目根目录浏览/上传/下载/删除 + 白名单文本在线编辑（CodeMirror，懒加载） |
 
@@ -59,6 +59,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 - 自动注入：Axios 拦截器添加 `Authorization: Bearer`
 - 过期处理：401 → 清除令牌 → 跳转 `/login`
 - 路由守卫：`ProtectedRoute` 组件
+- 来源选择器：`GET /api/peers` 列出最近入站来源（含平台/类型/名称/别名/最近时间/已配置列表），配合别名、删除、从记忆库导入接口使用
 
 > 后端认证细节（HS256 算法、Token 有效期、密码保护等）参见 `webui/api/auth.py` 源码。
 
@@ -149,7 +150,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 |------|------|---------|
 | [`webui/api/auth.py`](../webui/api/auth.py) | `/api/auth/` | `POST /login`（公开），`verify_admin` 依赖 |
 | [`webui/api/config.py`](../webui/api/config.py) | `/api/config/` | `GET /`（sections 结构），`PUT /`，`PUT /apikeys` |
-| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
+| [`webui/api/status.py`](../webui/api/status.py) | `/api/status/` | `GET /`（系统 + 服务 + 熔断器状态 + 日志 + `protocols` 各协议在线状态）；`GET /logs/stream`（SSE 实时日志流，verify_admin 保护） |
 | [`webui/api/meme.py`](../webui/api/meme.py) | `/api/meme/` | CRUD + 上传、图片预览 |
 | [`webui/api/files.py`](../webui/api/files.py) | `/api/files/` | 目录浏览（list）/ 下载 / 删除 / 上传（严格路径校验防目录穿越）；`GET /read` + `PUT /write`（在线编辑：扩展名白名单 + ≤256KB + UTF-8/GBK 嗅探 + 保存前 `.bak` 备份 + settings.json 拒绝直写）；`GET /config/export` + `POST /config/import`（配置备份，白名单校验 + 热重载回滚） |
 | [`webui/api/memory.py`](../webui/api/memory.py) | `/api/memory/` | 会话列表、记忆分页、搜索、删除、更新 |

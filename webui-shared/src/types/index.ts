@@ -44,10 +44,21 @@ export interface MemoryRecords {
   auto_backup_enabled: boolean;
 }
 
+/** 单个协议连接状态（/status/ 的 protocols 元素） */
+export interface ProtocolStatus {
+  key: string;
+  label: string;
+  enabled: boolean;
+  online: boolean;
+  self_id?: string | null;
+  detail?: Record<string, unknown>;
+}
+
 /** 后端 /status/ 返回的整体状态 */
 export interface SystemStatus {
   bot_online: boolean;
   self_id: string;
+  protocols?: ProtocolStatus[];
   uptime: number;
   cpu: CpuInfo;
   memory: MemoryInfo;

@@ -50,14 +50,28 @@ const Dashboard: React.FC = () => {
 
       {/* 状态摘要 */}
       <Card className="card-gap">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Tag
-            color={status?.bot_online ? 'success' : 'danger'}
-            fill="outline"
-            round
-          >
-            {status?.bot_online ? '在线' : '离线'}
-          </Tag>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {status?.protocols && status.protocols.length > 0 ? (
+            status.protocols.map((item) => (
+              <Tag
+                key={item.key}
+                color={item.online ? 'success' : item.enabled ? 'danger' : 'default'}
+                fill="outline"
+                round
+              >
+                {item.label}
+                {item.online ? ' 在线' : item.enabled ? ' 离线' : ' 未启用'}
+              </Tag>
+            ))
+          ) : (
+            <Tag
+              color={status?.bot_online ? 'success' : 'danger'}
+              fill="outline"
+              round
+            >
+              {status?.bot_online ? '在线' : '离线'}
+            </Tag>
+          )}
           <span style={{ fontSize: 13, color: '#999' }}>
             {status?.self_id ? `#${status.self_id}` : '—'}
           </span>
