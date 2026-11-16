@@ -55,6 +55,15 @@ AGENT_GATE_WINDOW_SECONDS = 60
 AGENT_DAILY_TOKEN_BUDGET = 0
 """单会话每日 token 上限（0=关闭）；按自然日重置，超出后安静跳过。"""
 
+ENABLE_AGENT_TRACE = True
+"""是否记录 Agent 运行追踪（独立 JSONL：logs/agent.log）。
+
+记录每次 agent 运行的 LLM 调用、工具调用与 send_reply 三态结果，
+用于排查「消息已到达但无回复」等静默故障；关闭时零开销。"""
+
+AGENT_TRACE_TEXT_LIMIT = 2000
+"""Agent 追踪中单段文本（入站消息/LLM 返回/工具结果）的最大字符数。"""
+
 """是否启用 Agent 路由模式。启用后消息走 Agent 工具调用循环（由 effort 决定资源预算）。
 关闭时保持非 Agent 直接回复。"""
 
@@ -368,4 +377,6 @@ FIELD_META = {
     "agent_gate_max_replies_per_window": {"label": "窗口内最大发言数", "section": "agent/gate"},
     "agent_gate_window_seconds": {"label": "发言预算窗口(秒)", "section": "agent/gate"},
     "agent_daily_token_budget": {"label": "每日 token 上限（0=关闭）", "section": "agent/session"},
+    "enable_agent_trace": {"label": "Agent 运行追踪", "section": "agent/trace"},
+    "agent_trace_text_limit": {"label": "追踪文本上限(字符)", "section": "agent/trace"},
 }

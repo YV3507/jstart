@@ -72,6 +72,7 @@ class HandlerConfig(ConfigViewBase):
         "enable_agent_gate", "agent_gate_min_interval_seconds",
         "agent_gate_max_replies_per_window", "agent_gate_window_seconds",
         "agent_daily_token_budget",
+        "enable_agent_trace", "agent_trace_text_limit",
         "allowed_group_ids", "allowed_friend_ids",
         "private_chat_list_mode",
         "poke_response_enable", "poke_response_mode",

@@ -99,7 +99,22 @@ async def _run_agent_only(
     complexity: int,
 ) -> bool:
     """agent-only 路径：发言只经 send_reply 工具，未发言即静默。"""
+    from core.agent_trace import (
+        create_agent_trace,
+        reset_agent_trace,
+        set_agent_trace,
+    )
     from core.reply_sink import ReplySink, reset_reply_sink, set_reply_sink
+
+    trace = create_agent_trace(
+        conversation_id=str(ctx.conversation_id or ""),
+        platform=platform_of(ctx.user_id) or "",
+        user_id=str(ctx.user_id or ""),
+        user_name=str(getattr(ctx, "user_name", "") or ""),
+        message_id=str(getattr(ctx, "message_id", "") or ""),
+        text=str(getattr(ctx, "raw_text", "") or ""),
+    )
+    trace_token = set_agent_trace(trace) if trace is not None else None
 
     sink = ReplySink(
         adapter=ctx.base_bot,
@@ -114,21 +129,38 @@ async def _run_agent_only(
     )
     token = set_reply_sink(sink)
     try:
-        _reply, agent_history_pending = await ctx.generate_reply(
-            use_agent=True,
-            complexity=complexity,
-            effort=effort,
-            send_func=send_func,
-        )
+        try:
+            _reply, agent_history_pending = await ctx.generate_reply(
+                use_agent=True,
+                complexity=complexity,
+                effort=effort,
+                send_func=send_func,
+            )
+        except asyncio.CancelledError:
+            if trace is not None:
+                trace.finish(status="cancelled")
+            raise
+        except Exception as exc:
+            if trace is not None:
+                trace.finish(
+                    status="error", error=f"{type(exc).__name__}: {exc}"
+                )
+            raise
     finally:
         reset_reply_sink(token)
+        if trace_token is not None:
+            reset_agent_trace(trace_token)
 
     if not sink.sent:
         # 沉默是合法结果：不发送、不写记忆、不提交 agent 历史。
+        if trace is not None:
+            trace.finish(status="silent", sent=False)
         logger.debug(f"{log_prefix}agent-only 本轮沉默（user={mask_qq(ctx.user_id)}）")
         return False
 
     final_text = sink.last_text
+    if trace is not None:
+        trace.finish(status="replied", sent=True, text=final_text)
     if agent_history_pending and isinstance(agent_history_pending[-1], dict):
         agent_history_pending[-1]["content"] = final_text
 

@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from base.message import OutgoingMessage
+from core.agent_trace import get_agent_trace
 from utils.infra.logger import logger
 from utils.text.human_pacing import (
     DEFAULT_CHARS_PER_SEC,
@@ -52,6 +53,19 @@ def set_reply_sink(sink: "ReplySink") -> Any:
 def reset_reply_sink(token: Any) -> None:
     """恢复绑定前的回复通道。"""
     _SINK.reset(token)
+
+
+def _trace_reply(
+    status: str,
+    text: str,
+    *,
+    message_id: Any = None,
+    detail: Any = None,
+) -> None:
+    """把发送三态写入当前 agent 追踪（无 trace 时零开销）。"""
+    trace = get_agent_trace()
+    if trace is not None:
+        trace.reply(status=status, text=text, message_id=message_id, detail=detail)
 
 
 @dataclass
@@ -162,6 +176,7 @@ class ReplySink:
         """
         content = (text or "").strip()
         if not content:
+            _trace_reply("empty", text)
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -169,6 +184,7 @@ class ReplySink:
                 "error": "empty text",
             }
         if self.sent:
+            _trace_reply("already_sent", content)
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -176,6 +192,7 @@ class ReplySink:
                 "error": "already_sent：本轮已发言一次，不能重复发送",
             }
         if self.adapter is None:
+            _trace_reply("send_failed", content, detail="no_adapter")
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -203,6 +220,9 @@ class ReplySink:
                 "expires_in": expires_in,
             }
             if remaining <= 0:
+                _trace_reply(
+                    "send_failed", content, detail="passive_reply_quota_exhausted"
+                )
                 return {
                     "ok": False,
                     "status": "send_failed",
@@ -225,6 +245,11 @@ class ReplySink:
                     fallback_sent = True
                 except Exception as exc:
                     logger.warning(f"审核替代文案发送失败：{exc}")
+            _trace_reply(
+                "audit_blocked",
+                content,
+                detail={"reason": reason, "fallback_sent": fallback_sent},
+            )
             return {
                 "ok": False,
                 "status": "audit_blocked",
@@ -235,6 +260,9 @@ class ReplySink:
             }
 
         if verdict == "transport_error":
+            _trace_reply(
+                "send_failed", content, detail=f"audit_unavailable: {reason}"
+            )
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -270,6 +298,9 @@ class ReplySink:
             raise
         except Exception as exc:
             logger.error(f"send_reply 发送失败：{exc}")
+            _trace_reply(
+                "send_failed", content, detail=f"{type(exc).__name__}: {exc}"
+            )
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -280,6 +311,7 @@ class ReplySink:
 
         message_id = self._send_result_id(result)
         if message_id is None:
+            _trace_reply("send_failed", content, detail="adapter_returned_no_message_id")
             return {
                 "ok": False,
                 "status": "send_failed",
@@ -290,6 +322,7 @@ class ReplySink:
 
         self.sent = True
         self.last_text = content
+        _trace_reply("sent", content, message_id=message_id)
         self._sent_ids.append(message_id)
         if reply_key:
             self._passive_counts[reply_key] = self._passive_counts.get(reply_key, 0) + 1

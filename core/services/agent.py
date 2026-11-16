@@ -43,6 +43,12 @@ from base.configurable import Configurable
 from base.service_registry import Services
 from base.tool_base import BaseTool, ToolRegistry, collect_tool_images
 from core.agent_session import get_current_session
+from core.agent_trace import (
+    create_agent_trace,
+    get_agent_trace,
+    reset_agent_trace,
+    set_agent_trace,
+)
 from core.config_view import AgentServiceConfig, ToolConfig
 from core.tools import (
     FetchUrlTool,
@@ -268,14 +274,28 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         messages = self._sync_messages(initial_messages, conversation_id)
         tools = self.get_tools()
 
+        # 运行追踪：runner 已创建则复用（它负责 finish）；否则自建兜底 trace，
+        # 覆盖 direct/群聊等不经过 runner 的调用路径。
+        trace = get_agent_trace()
+        trace_token = None
+        if trace is None:
+            trace = create_agent_trace(conversation_id=str(conversation_id or ""))
+            if trace is not None:
+                trace_token = set_agent_trace(trace)
+
         # 创建任务
         task = asyncio.create_task(
             self._run_loop(llm_service, messages, tools, conversation_id, max_iterations, initial_effort)
         )
 
         try:
-            return await asyncio.wait_for(task, timeout=timeout)
+            result = await asyncio.wait_for(task, timeout=timeout)
+            if trace_token is not None and trace is not None:
+                trace.finish(status="replied", sent=False, text=result)
+            return result
         except asyncio.TimeoutError:
+            if trace_token is not None and trace is not None:
+                trace.finish(status="timeout")
             if not task.done():
                 task.cancel()
                 try:
@@ -288,10 +308,14 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             return "抱歉，处理时间过长，请稍后再试。"
         except Exception as e:
             logger.error(f"Agent 执行异常: {e}", exc_info=True)
+            if trace_token is not None and trace is not None:
+                trace.finish(status="error", error=f"{type(e).__name__}: {e}")
             return "Agent 处理失败，请稍后再试。"
         finally:
             # 会话结束清理 per-conversation 水位条目，防止 _prompt_tokens_by_cid 无限增长
             self._prompt_tokens_by_cid.pop(conversation_id, None)
+            if trace_token is not None:
+                reset_agent_trace(trace_token)
 
     # ── 核心运行循环 ──────────────────────────────────────────────
 
@@ -359,9 +383,11 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 让 AI 知道当前资源预算级别
             messages_with_effort = self._build_messages_with_effort(messages, effort)
 
+            # 使用 effort 对应的模型和参数调用 LLM
+            effort_config = get_effort_config(cfg, effort)
+            trace = get_agent_trace()
+            llm_started = time.monotonic()
             try:
-                # 使用 effort 对应的模型和参数调用 LLM
-                effort_config = get_effort_config(cfg, effort)
                 call_kwargs = {
                     "messages": messages_with_effort,
                     "tools": all_tools,
@@ -373,13 +399,50 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 message = await llm_service.call_with_tools(**call_kwargs)
             except RateLimitExceeded as e:
                 logger.warning(f"Agent 限流: {e}")
+                if trace is not None:
+                    trace.llm_call(
+                        model=str(effort_config.model),
+                        iteration=iteration,
+                        message_count=len(messages_with_effort),
+                        duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        error=f"RateLimitExceeded: {e}",
+                    )
                 return "系统繁忙，请稍后再试。"
             except OpenAIError as e:
                 logger.error(f"Agent LLM 调用失败: {e}")
+                if trace is not None:
+                    trace.llm_call(
+                        model=str(effort_config.model),
+                        iteration=iteration,
+                        message_count=len(messages_with_effort),
+                        duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        error=f"OpenAIError: {e}",
+                    )
                 return "AI服务暂时不可用，请稍后再试。"
             except httpx.HTTPError as e:
                 logger.error(f"Agent LLM 网络错误: {e}", exc_info=True)
+                if trace is not None:
+                    trace.llm_call(
+                        model=str(effort_config.model),
+                        iteration=iteration,
+                        message_count=len(messages_with_effort),
+                        duration_ms=int((time.monotonic() - llm_started) * 1000),
+                        error=f"HTTPError: {e}",
+                    )
                 return "AI服务网络异常，请稍后再试。"
+
+            if trace is not None:
+                trace.llm_call(
+                    model=str(effort_config.model),
+                    iteration=iteration,
+                    message_count=len(messages_with_effort),
+                    duration_ms=int((time.monotonic() - llm_started) * 1000),
+                    response=str(getattr(message, "content", "") or ""),
+                    tool_calls=[
+                        tc.function.name
+                        for tc in (getattr(message, "tool_calls", None) or [])
+                    ],
+                )
 
             # 备选：API 返回后也更新（本地估算不可用时兜底）
             # 注意：不使用 _cache_tracker.total_prompt_tokens 作为后备，
@@ -592,6 +655,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
         tool_responses = []
         total_result_chars = 0
         collected_images: list[bytes] = []
+        trace = get_agent_trace()
         for tool_call in actual_calls:
             tool_name = tool_call.function.name
             try:
@@ -600,6 +664,14 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
                 # LLM 偶发产生非法 JSON：降级为该次工具调用的错误结果，
                 # 让循环继续，而非整轮 Agent 对话失败
                 logger.warning(f"Agent 工具参数 JSON 解析失败 ({tool_name}): {e}")
+                if trace is not None:
+                    trace.tool_call(
+                        name=tool_name,
+                        arguments=tool_call.function.arguments,
+                        duration_ms=0,
+                        ok=False,
+                        error=f"invalid JSON: {e}",
+                    )
                 tool_responses.append({
                     "tool_call_id": tool_call.id,
                     "role": "tool",
@@ -611,9 +683,30 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             # 插件钩子：工具执行前
             await self._trigger_before_tool(tool_name, arguments, plugin_ctx)
 
-            with collect_tool_images() as tool_images:
-                raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
-            collected_images.extend(tool_images)
+            tool_started = time.monotonic()
+            try:
+                with collect_tool_images() as tool_images:
+                    raw_result = await self.execute_tool(tool_name, arguments, conversation_id)
+                collected_images.extend(tool_images)
+            except Exception as exc:
+                if trace is not None:
+                    trace.tool_call(
+                        name=tool_name,
+                        arguments=arguments,
+                        duration_ms=int((time.monotonic() - tool_started) * 1000),
+                        ok=False,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                raise
+
+            if trace is not None:
+                trace.tool_call(
+                    name=tool_name,
+                    arguments=arguments,
+                    duration_ms=int((time.monotonic() - tool_started) * 1000),
+                    ok=True,
+                    result=str(raw_result),
+                )
 
             # 插件钩子：工具执行后
             raw_result = await self._trigger_after_tool(tool_name, raw_result, plugin_ctx)

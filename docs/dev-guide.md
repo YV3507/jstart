@@ -324,9 +324,18 @@ register_cache_cleaner(_clear)
 
 ---
 
-## 八、Agent 上下文压缩与缓存管理
+## 八、Agent 上下文压缩、缓存与运行追踪
 
 Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`）管理长对话上下文。分层水位检测（green/yellow/red）、消息序列稳定化、缓存预热与追踪的完整实现见 `core/services/agent_compaction.py` 和 `utils/state/cache_usage.py`、`utils/state/compaction.py` 源码。
+
+### 运行追踪（logs/agent.log）
+
+排查「消息已到达但用户收不到回复」一类静默故障时，常规 `console.log` 会受 `LOG_LEVEL` 过滤且信息分散。`core/agent_trace.py` 提供独立的 JSONL 追踪文件 `logs/agent.log`：每次 agent 运行写入 `session_start` / `llm_call` / `tool_call` / `reply` / `finish` 事件，记录模型、迭代、消息数、耗时、工具名与参数、`send_reply` 三态及最终状态（`replied` / `silent` / `error` / `timeout`）。
+
+- 开关：`ENABLE_AGENT_TRACE`（默认开）、`AGENT_TRACE_TEXT_LIMIT`（默认 2000 字符，超出截断）。
+- 实现：独立 logger `jstart.agent`（`propagate=False`，不受控制台日志级别影响），`RotatingFileHandler` 10MB × 3；`ContextVar` 绑定当前运行，`pipeline/runner.py`、`core/services/agent.py`、`core/reply_sink.py` 均在同一 trace 下写入。
+- 隐私：用户 ID 脱敏；工具参数/结果、LLM 文本均按上限截断。
+- 关闭后 `create_agent_trace()` 返回 `None`，调用方（runner / agent loop / ReplySink）零开销。
 
 ---
 
