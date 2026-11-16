@@ -61,7 +61,7 @@
 
 **事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
-> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口（未调用则静默），输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。
+> **Agent-only 灰度路径**：当 `ENABLE_AGENT_ONLY`（可再限 `AGENT_ONLY_ADMIN_PRIVATE`）开启时，`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是唯一发言入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。
 
 ---
 
@@ -330,7 +330,7 @@ Agent 服务通过 `core/services/agent_compaction.py`（`AgentCompactionMixin`�
 
 ### 运行追踪（logs/agent.log）
 
-排查「消息已到达但用户收不到回复」一类静默故障时，常规 `console.log` 会受 `LOG_LEVEL` 过滤且信息分散。`core/agent_trace.py` 提供独立的 JSONL 追踪文件 `logs/agent.log`：每次 agent 运行写入 `session_start` / `llm_call` / `tool_call` / `reply` / `finish` 事件，记录模型、迭代、消息数、耗时、工具名与参数、`send_reply` 三态及最终状态（`replied` / `silent` / `error` / `timeout`）。
+排查「消息已到达但用户收不到回复」一类静默故障时，常规 `console.log` 会受 `LOG_LEVEL` 过滤且信息分散。`core/agent_trace.py` 提供独立的 JSONL 追踪文件 `logs/agent.log`：每次 agent 运行写入 `session_start` / `llm_call` / `tool_call` / `reply` / `finish` 事件，记录模型、迭代、消息数、耗时、工具名与参数、`send_reply` 三态及最终状态（`replied` / `silent` / `error` / `timeout`）；模型忘记调 `send_reply` 而由兜底逻辑发出时，额外写一条 `reply_fallback` 事件（含 `reason` 与文本）。
 
 - 开关：`ENABLE_AGENT_TRACE`（默认开）、`AGENT_TRACE_TEXT_LIMIT`（默认 2000 字符，超出截断）。
 - 实现：独立 logger `jstart.agent`（`propagate=False`，不受控制台日志级别影响），`RotatingFileHandler` 10MB × 3；`ContextVar` 绑定当前运行，`pipeline/runner.py`、`core/services/agent.py`、`core/reply_sink.py` 均在同一 trace 下写入。

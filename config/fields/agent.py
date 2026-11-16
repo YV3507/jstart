@@ -12,6 +12,8 @@ ENABLE_AGENT_ROUTING = True
 ENABLE_AGENT_ONLY = True
 AGENT_ONLY_ADMIN_PRIVATE = True
 ENABLE_SEND_REPLY_TOOL = True
+# 模型未调用 send_reply 但产出了最终文本时，用该文本兜底直发（关闭则严格沉默）
+AGENT_ONLY_FALLBACK_SEND = True
 
 # ── 拟人回复延迟（仅延迟回复动作）──────────────────────────
 HUMAN_PACING_ENABLED = True
@@ -354,6 +356,7 @@ FIELD_META = {
     "enable_agent_only": {"label": "Agent-only 模式（回复工具化）", "section": "agent/reply"},
     "agent_only_admin_private": {"label": "P0 灰度：仅管理员私聊", "section": "agent/reply"},
     "enable_send_reply_tool": {"label": "回复工具（send_reply）", "section": "agent/tool_toggles"},
+    "agent_only_fallback_send": {"label": "未调用回复工具时兜底发送", "section": "agent/reply"},
     "human_pacing_enabled": {"label": "拟人回复延迟", "section": "agent/reply"},
     "human_pacing_chars_per_sec": {"label": "拟人打字速度(字/秒)", "section": "agent/reply"},
     "human_pacing_min_delay": {"label": "拟人最小延迟(秒)", "section": "agent/reply"},

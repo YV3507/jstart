@@ -183,6 +183,10 @@ class AgentTrace:
         with contextlib.suppress(Exception):  # 追踪写入失败绝不影响主流程
             _get_logger().info(json.dumps(payload, ensure_ascii=False, default=str))
 
+    def event(self, kind: str, **fields: Any) -> None:
+        """记录自定义事件（如 reply_fallback），字段按文本规则截断/脱敏。"""
+        self._write(kind, **fields)
+
     # ── 事件 ────────────────────────────────────────────────────
 
     def llm_call(

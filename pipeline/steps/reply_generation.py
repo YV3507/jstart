@@ -317,8 +317,10 @@ async def _agent_reply(ctx, system_prompt, memory_messages, context_messages, us
     if get_reply_sink() is not None and system_prompt:
         system_prompt = (
             system_prompt
-            + "\n\n【发言规则】只有调用 send_reply 工具才会真正向用户发送消息；"
-              "最终输出不会被自动发送，沉默是合法结果。"
+            + "\n\n【发言规则】你只能在调用 send_reply 工具时真正向用户发送消息；"
+              "直接输出文本不会被发送，用户看不到你的最终回答。"
+              "如果你有话要说，必须调用 send_reply 工具（可用 quote_msg_id 引用对方消息），"
+              "不要用普通文本代替工具调用；只有确实决定不回应时才省略工具调用（沉默是合法结果）。"
         )
 
     # P0: 消息序列稳定化 — 按 [system][memory][compressed][history][user] 顺序构建

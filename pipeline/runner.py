@@ -59,6 +59,28 @@ def _agent_only_active(ctx: MessageContext, cfg: Any) -> bool:
     }
 
 
+def _agent_only_fallback_text(reply: str) -> str:
+    """agent-only 兜底文本：模型未调用 send_reply 时用最终回答直发。
+
+    设计取舍：agent-only 的「沉默」应由模型显式选择（不产出最终文本），
+    但部分工具调用能力弱的模型会直接输出正文而忘记调用工具；此时把正文
+    交还给 ReplySink 发送（仍走审核/配额/拟人延迟），避免用户完全收不到回复。
+
+    - 去掉 ``[表情:标签]`` 标记并尽量转为 emoji（无法映射则忽略该标签）；
+    - 返回空串表示确实没有内容可发，保持沉默。
+    """
+    text = (reply or "").strip()
+    if not text:
+        return ""
+    from utils.text.meme_utils import extract_meme_tags, tag_to_emoji
+
+    clean_text, tags = extract_meme_tags(text)
+    if tags:
+        emojis = "".join(filter(None, (tag_to_emoji(tag) for tag in tags)))
+        clean_text = f"{clean_text}{emojis}".strip()
+    return clean_text
+
+
 def _keyword_hit(ctx: MessageContext, cfg: Any) -> bool:
     """按 cfg 的关键词配置判定是否命中（与 permission 步保持一致）。"""
     if not getattr(cfg, "enable_keyword_trigger", False):
@@ -130,12 +152,32 @@ async def _run_agent_only(
     token = set_reply_sink(sink)
     try:
         try:
-            _reply, agent_history_pending = await ctx.generate_reply(
+            reply_text, agent_history_pending = await ctx.generate_reply(
                 use_agent=True,
                 complexity=complexity,
                 effort=effort,
                 send_func=send_func,
             )
+            # 兜底：部分模型会直接输出正文而忘记调用 send_reply 工具。
+            # 此时把正文交回 ReplySink 发送（仍走审核/配额/拟人延迟），
+            # 避免「模型明明说话了，用户却什么都收不到」。
+            if not sink.sent and getattr(cfg, "agent_only_fallback_send", True):
+                fallback_text = _agent_only_fallback_text(reply_text)
+                if fallback_text:
+                    if trace is not None:
+                        trace.event(
+                            "reply_fallback",
+                            reason="模型未调用 send_reply，回退为直接发送",
+                            text=fallback_text,
+                        )
+                    logger.warning(
+                        f"{log_prefix}agent-only 模型未调用 send_reply，回退直发"
+                        f"（user={mask_qq(ctx.user_id)}）"
+                    )
+                    try:
+                        await sink.send(fallback_text)
+                    except Exception as exc:  # sink.send 内部已兜底，防御性记录
+                        logger.error(f"{log_prefix}agent-only 回退发送异常: {exc}")
         except asyncio.CancelledError:
             if trace is not None:
                 trace.finish(status="cancelled")

@@ -260,7 +260,7 @@ class ToolConfig(ConfigViewBase):
         "enable_get_group_msg_history", "enable_get_friend_msg_history",
         "enable_list_memes", "enable_get_meme_image",
         "enable_get_meme_image_by_keyword",
-        "enable_send_reply_tool", "enable_wait_tool",
+        "enable_send_reply_tool", "agent_only_fallback_send", "enable_wait_tool",
         "web_search_api_type", "web_search_max_results",
         "web_search_user_agent", "web_search_request_timeout",
         "brave_search_api_key", "tavily_api_key",

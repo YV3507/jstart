@@ -322,7 +322,7 @@ sequenceDiagram
 
 ### 2.3.2 Agent-only 模式与回复工具
 
-默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only 灰度（`ENABLE_AGENT_ONLY`，可再限 `AGENT_ONLY_ADMIN_PRIVATE`）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 显式发言（`sent` / `audit_blocked` / `send_failed` 三态），未调用则静默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
+默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only 灰度（`ENABLE_AGENT_ONLY`，可再限 `AGENT_ONLY_ADMIN_PRIVATE`）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 显式发言（`sent` / `audit_blocked` / `send_failed` 三态），未调用则静默；若模型漏调工具却产出了最终文本，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把文本交回 `ReplySink` 发送，关闭后恢复严格沉默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
 
 ### 2.3.3 文字卡片降级
 
