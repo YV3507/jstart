@@ -610,6 +610,8 @@ class TestSendReplyMermaid(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         bot_adapter.send_message.assert_not_called()
         mock_wait.assert_awaited_once()
+        # 发送侧等待需覆盖后台渲染的第二次尝试（> 单次渲染超时）
+        self.assertGreaterEqual(mock_wait.await_args.kwargs["timeout"], 16)
 
     @patch("pipeline.message_sender.get_mermaid_image_path")
     @patch("pipeline.message_sender.get_container_path", side_effect=lambda p: p)

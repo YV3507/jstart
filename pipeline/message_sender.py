@@ -697,10 +697,14 @@ class MessageSender:
                         # “文件不可读”并降级出无意义的占位文本。
                         from utils.text.mermaid_renderer import wait_mermaid_image
                         cfg = _get_cfg()
-                        timeout = float(
+                        render_timeout = float(
                             getattr(cfg, "mermaid_render_timeout", 15) or 15
                         )
-                        img_path = await wait_mermaid_image(uuid, timeout=timeout)
+                        # 后台渲染最多尝试两次（单次上限 8s）且带重试间隔：
+                        # 发送侧只等一个渲染超时会在“第二次尝试才成功”时
+                        # 提前放弃，导致图片被静默跳过。这里放宽到两倍。
+                        wait_timeout = max(render_timeout, 8.0) * 2
+                        img_path = await wait_mermaid_image(uuid, timeout=wait_timeout)
                     if img_path is None:
                         # 缓存未命中 → 尝试从磁盘恢复路径
                         disk_path = _find_mermaid_cache_file(uuid)
