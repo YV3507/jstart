@@ -52,6 +52,7 @@ from core.agent_trace import (
 from core.config_view import AgentServiceConfig, ToolConfig
 from core.tools import (
     FetchUrlTool,
+    GenerateImageTool,
     GetFriendMsgHistoryTool,
     GetGroupMsgHistoryTool,
     GetMemeImageByIdTool,
@@ -161,6 +162,7 @@ _tool_registry.register(GetMemeImageByKeywordTool())
 _tool_registry.register(SkillExecutionTool())
 _tool_registry.register(ReadToolResultTool())
 _tool_registry.register(WaitTool())
+_tool_registry.register(GenerateImageTool())
 
 # ── fire-and-forget 后台任务追踪 ─────────────────────────────
 # 保持强引用防止任务被 GC 提前回收，完成时自动清理（统一设施见 utils/state/bg_tasks.py）
@@ -197,6 +199,7 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "get_meme_image_by_keyword": cfg.enable_get_meme_image_by_keyword,
             "send_reply":              cfg.enable_send_reply_tool,
             "wait":                    cfg.enable_wait_tool,
+            "generate_image":          cfg.enable_agnes_image,
         }
         return [
             func for func in self.tool_registry.to_openai_functions()

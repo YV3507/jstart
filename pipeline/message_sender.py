@@ -14,6 +14,7 @@
 
 import asyncio
 import random
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ from base.config_view_base import get_config_view
 from core.config_view import ContextConfig
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
+from utils.media.generated_images import get_generated_image_path
 from utils.text.meme_utils import (
     get_container_path,
     resolve_meme_tag,
@@ -45,6 +47,27 @@ def _get_cfg() -> ContextConfig:
 
 
 SendFunc = Callable[..., Awaitable[None]]
+
+# AI 生成图片标签（与表情包体系解耦）：[图片:<12位id>]
+_GEN_IMAGE_TAG_RE = re.compile(r"\[图片:([0-9a-f]{12})\]")
+
+
+def _split_generated_image_tags(reply: str) -> list[dict]:
+    """把 ``[图片:<id>]`` 拆成独立段，其余文本仍按表情标签切分。
+
+    生成图片走自己的标签命名空间，不复用 ``[表情:...]``，避免与表情包
+    回退链（本地图片/商城/小黄豆/emoji）耦合。
+    """
+    segments: list[dict] = []
+    pos = 0
+    for match in _GEN_IMAGE_TAG_RE.finditer(reply):
+        if match.start() > pos:
+            segments.extend(split_meme_segments(reply[pos:match.start()]))
+        segments.append({"type": "gen_image", "content": match.group(1)})
+        pos = match.end()
+    if pos < len(reply):
+        segments.extend(split_meme_segments(reply[pos:]))
+    return segments
 
 
 # ════════════════════════════════════════════════════════════
@@ -659,8 +682,9 @@ class MessageSender:
         # Step 0: 将 [mermaid:UUID] 转为 [表情:mermaid:UUID] 供下游切分
         reply = _MERMAID_TAG_RE.sub(r"[表情:mermaid:\1]", reply)
 
-        # 始终按 [表情:XX] 标签切分，使 mermaid 图片标签能被下游识别
-        raw_segments = split_meme_segments(reply)
+        # 始终按 [表情:XX] 标签切分，使 mermaid 图片标签能被下游识别；
+        # [图片:<id>]（AI 生成图片）独立成段，不进入表情包解析链。
+        raw_segments = _split_generated_image_tags(reply)
         return await self._resolve_and_filter_segments(raw_segments, meme_service)
 
     async def send_prepared_segments(
@@ -687,6 +711,21 @@ class MessageSender:
 
         for seg in raw_segments:
             seg_type = seg.get("type", "text")
+            if seg_type == "gen_image":
+                # AI 生成图片：[图片:<id>] → data/generated_images 下的文件
+                img_path = get_generated_image_path(seg["content"])
+                if img_path is None:
+                    # 图片被清理或 ID 非法：静默跳过，不发字面标签
+                    logger.debug(f"生成图片不可用，跳过: {seg['content']}")
+                    continue
+                abs_path = Path(img_path).absolute()
+                resolved.append({
+                    "type": "image",
+                    "content": str(get_container_path(abs_path)),
+                    "host_path": str(abs_path),
+                })
+                continue
+
             if seg_type == "tag":
                 # Mermaid 图片标签：从缓存获取图片路径
                 if seg["content"].startswith("mermaid:"):

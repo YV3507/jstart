@@ -737,7 +737,7 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。`[图片:<id>]` 为 AI 绘图标签（独立命名空间，不经过表情包回退链）：从 `data/generated_images/` 读取 PNG 并作为图片段发送（只允许该目录内文件，缺失/被清理时静默跳过）。
 
 | 职责 | 源码入口 |
 |------|---------|
@@ -818,7 +818,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 14 个工具：search_memory / send_reply / web_search / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / list_memes / get_meme_image_by_id / get_meme_image_by_keyword / execute_skill / read_tool_result / wait，注册详见 [`core/services/agent.py`](../core/services/agent.py#L144-L157)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 15 个工具：search_memory / send_reply / web_search / generate_image / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / list_memes / get_meme_image_by_id / get_meme_image_by_keyword / execute_skill / read_tool_result / wait，注册详见 [`core/services/agent.py`](../core/services/agent.py#L144-L157)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |

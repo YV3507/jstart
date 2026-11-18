@@ -55,6 +55,7 @@ CONFIG_VIEW_CLIENTS: dict[type, list[Path]] = {
     ToolConfig: [
         Path("core/tools/web_search.py"),
         Path("core/tools/search_memory.py"),
+        Path("core/tools/generate_image.py"),
         Path("core/services/agent.py"),
     ],
     SkillConfig: [

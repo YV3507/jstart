@@ -14,6 +14,7 @@ Agent 工具包 — 每个文件严格对应一个 agent 可调用工具。
   - ListMemesTool            : 表情包图片表查询（分页 / 标签过滤）
   - GetMemeImageByIdTool     : 按表情包 ID 查看图片真实内容（视觉直连/图像描述）
   - GetMemeImageByKeywordTool: 按关键词/标签检索表情包并查看图片真实内容
+  - GenerateImageTool        : AI 绘图（Agnes Image），生成结果经 [表情:gen:<id>] 发送
   - ReadToolResultTool       : 读回被卸载到本地文件的工具结果全文
   - SendReplyTool            : agent-only 模式唯一发言入口（拟人延迟 + 审核 + 三态结果）
   - WaitTool                 : 暂不发言、继续听（等待上限由配置强制）
@@ -26,6 +27,7 @@ RTK 过滤见 utils/text/rtk_filter.py。
 
 from .adjust_effort import AdjustEffortTool
 from .fetch_url import FetchUrlTool
+from .generate_image import GenerateImageTool
 from .get_friend_msg_history import GetFriendMsgHistoryTool
 from .get_group_msg_history import GetGroupMsgHistoryTool
 from .get_meme_image_by_id import GetMemeImageByIdTool
@@ -43,6 +45,7 @@ from .web_search import WebSearchTool
 __all__ = [
     "AdjustEffortTool",
     "FetchUrlTool",
+    "GenerateImageTool",
     "GetFriendMsgHistoryTool",
     "GetGroupMsgHistoryTool",
     "GetMemeImageByIdTool",

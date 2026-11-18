@@ -118,6 +118,7 @@ _SECTION_SKELETON = [
             {"key": "agent_config", "label": "Agent 配置"},
             {"key": "water_level", "label": "上下文水位管理"},
             {"key": "web_search", "label": "联网搜索"},
+            {"key": "agnes_image", "label": "图像生成"},
             {"key": "tool_toggles", "label": "工具独立开关"},
             {"key": "reply", "label": "回复与拟人"},
             {"key": "session", "label": "会话与等待"},

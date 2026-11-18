@@ -143,7 +143,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 继承 `BaseTool`，实现必需属性，然后在 `agent.py` 的 `_tool_registry` 中注册。完整示例和工具定义规范参见 [`base/tool_base.py`](../base/tool_base.py)。
 
-内置 14 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
+内置 15 个注册 Agent 工具一览（还有个 `RTK Filter` 在 `utils/text/rtk_filter.py`，但并非独立工具，由 `BaseTool.output_filter()` 自动调用）。详细定义在 [`core/services/agent.py`](../core/services/agent.py) 的 `_tool_registry` 中，启用 RTK 和可选特性见源码：
 
 | 工具类 | 文件 | 用途 |
 |--------|------|------|
@@ -161,8 +161,9 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `GetMemeImageByIdTool` | [`core/tools/get_meme_image_by_id.py`](../core/tools/get_meme_image_by_id.py) | 按表情包 ID 查看图片：视觉开启时把原图附给主模型，否则调图像描述服务并把实际内容写进结果（禁止仅凭标签想象） |
 | `GetMemeImageByKeywordTool` | [`core/tools/get_meme_image_by_keyword.py`](../core/tools/get_meme_image_by_keyword.py) | 按关键词检索表情包并查看图片（精确 → 模糊匹配，行为同上） |
 | `SendReplyTool` | [`core/tools/send_reply.py`](../core/tools/send_reply.py) | Agent 唯一发言入口（含审核、被动回复配额、拟人延迟），三态返回 `sent` / `audit_blocked` / `send_failed`；正文经 `ReplySink._deliver` → `MessageSender`，与普通回复共用表情包 / mermaid / Markdown / 文字卡片发送管线 |
+| `GenerateImageTool` | [`core/tools/generate_image.py`](../core/tools/generate_image.py) | AI 绘图（Agnes Image）：文生图落盘 `data/generated_images/`（最多保留 300 张），返回 `[图片:<id>]` 标签（独立命名空间，不经过表情包解析），必须由 `send_reply` 正文发送才会走回复管线出图；开关 `ENABLE_AGNES_IMAGE`，Base URL 国内站 `https://api.agnes-ai.cn/v1` / 国际站 `https://apihub.agnes-ai.com/v1`（密钥与站点需匹配） |
 | `WaitTool` | [`core/tools/wait.py`](../core/tools/wait.py) | 让 Agent 主动等待（静默继续听），单次上限 `AGENT_WAIT_MAX_SECONDS` |
-| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 14 个注册工具 |
+| `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 15 个注册工具 |
 
 > 工具输出压缩统一由 [`utils/text/rtk_filter.py`](../utils/text/rtk_filter.py) 的 `rtk_filter()` 承担；历史上独立的 `content_compressor` 模块因生产零调用已于 2026-11 删除。
 

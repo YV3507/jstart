@@ -270,6 +270,42 @@ TAVILY_SEARCH_COUNTRY = ""
 
 
 # =============================================================================
+# 图像生成（Agnes AI）
+# =============================================================================
+
+ENABLE_AGNES_IMAGE = False
+"""是否启用 AI 图像生成工具（generate_image）。
+
+启用后 Agent 可在用户要求画图时调用 Agnes AI 图像接口生成图片，
+图片落盘到 data/generated_images/，并通过 [表情:gen:<id>] 标签走正常回复管线发送。
+"""
+
+AGNES_API_KEY = ""
+"""Agnes AI API Key（Bearer 认证）。启用图像生成时必填。"""
+
+AGNES_BASE_URL = "https://api.agnes-ai.cn/v1"
+"""Agnes AI API Base URL（OpenAI 兼容）。
+
+国内站为 https://api.agnes-ai.cn/v1，国际站为 https://apihub.agnes-ai.com/v1；
+密钥属于哪个站点就用哪个 Base URL（两边鉴权互不通用）。"""
+
+AGNES_IMAGE_MODEL = "agnes-image-2.5-flash"
+"""图像生成模型名称。"""
+
+AGNES_IMAGE_SIZE = "1K"
+"""默认分辨率档位。可选值: "1K" / "2K" / "3K" / "4K"。"""
+
+AGNES_IMAGE_RATIO = "1:1"
+"""默认画面比例。可选值: "1:1" / "3:4" / "4:3" / "16:9" / "9:16" / "2:3" / "3:2" / "21:9"。"""
+
+AGNES_IMAGE_TIMEOUT = 180
+"""图像生成请求超时时间（秒）。高分辨率档位可能需要更久。"""
+
+AGNES_IMAGE_COOLDOWN_SECONDS = 30
+"""同一会话两次图像生成的最小间隔（秒）。0 表示不限制。"""
+
+
+# =============================================================================
 # Skills 沙箱执行
 # =============================================================================
 
@@ -384,4 +420,13 @@ FIELD_META = {
     "agent_daily_token_budget": {"label": "每日 token 上限（0=关闭）", "section": "agent/session"},
     "enable_agent_trace": {"label": "Agent 运行追踪", "section": "agent/trace"},
     "agent_trace_text_limit": {"label": "追踪文本上限(字符)", "section": "agent/trace"},
+    "enable_agnes_image": {"label": "图像生成工具", "section": "agent/agnes_image"},
+    "agnes_api_key": {"visibility": "write_only",
+                      "label": "Agnes API Key", "section": "agent/agnes_image"},
+    "agnes_base_url": {"label": "Agnes Base URL", "section": "agent/agnes_image"},
+    "agnes_image_model": {"label": "图像模型", "section": "agent/agnes_image"},
+    "agnes_image_size": {"label": "默认分辨率档位", "section": "agent/agnes_image"},
+    "agnes_image_ratio": {"label": "默认画面比例", "section": "agent/agnes_image"},
+    "agnes_image_timeout": {"label": "生成超时(秒)", "section": "agent/agnes_image"},
+    "agnes_image_cooldown_seconds": {"label": "同会话生成冷却(秒)", "section": "agent/agnes_image"},
 }
