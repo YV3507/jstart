@@ -5,9 +5,10 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Form, Input, Switch, Selector, Slider, TextArea, Tag } from 'antd-mobile';
+import { Form, Input, Switch, Selector, Slider, TextArea, Tag, Button } from 'antd-mobile';
 import type { ConfigItem } from '@shared/types';
 import { FIELD_TOOLTIPS, FIELD_OPTIONS } from '@shared/config/fieldConfig';
+import PeerPicker from './PeerPicker';
 
 /** Slider 单值模式：将 SliderValue（number | [number, number]）收敛为 number */
 const toSliderNumber = (v: number | [number, number]): number =>
@@ -107,38 +108,80 @@ export const SelectField: React.FC<FieldComponentProps> = ({ field, meta }) => {
   );
 };
 
-/** 列表/集合类型（文本换行编辑，自动转数组） */
-export const ListField: React.FC<FieldComponentProps> = ({ field, meta }) => (
-  <Form.Item
-    name={field}
-    label={meta.label || field}
-    help={renderHint(field, meta)}
-    getValueProps={(value?: string[]) => ({ value: (value ?? []).join('\n') })}
-  >
-    <ListTextArea disabled={meta.visibility !== 'read_write'} />
-  </Form.Item>
-);
+/** 列表/集合类型（文本换行编辑，自动转数组；picker 字段支持从最近消息添加） */
+export const ListField: React.FC<FieldComponentProps> = ({ field, meta }) => {
+  const canPickPeer = Boolean(meta.picker) && meta.visibility === 'read_write';
+  return (
+    <Form.Item name={field} label={meta.label || field} help={renderHint(field, meta)}>
+      <ListEditor
+        field={field}
+        picker={String(meta.picker || '')}
+        canPickPeer={canPickPeer}
+        disabled={meta.visibility !== 'read_write'}
+      />
+    </Form.Item>
+  );
+};
 
-const ListTextArea: React.FC<{
-  value?: string;
+const ListEditor: React.FC<{
+  value?: string[];
   onChange?: (v: string[]) => void;
+  field: string;
+  picker: string;
+  canPickPeer: boolean;
   disabled?: boolean;
-}> = ({ value, onChange, disabled }) => (
-  <TextArea
-    value={value ?? ''}
-    onChange={(v) =>
-      onChange?.(
-        v
-          .split(/[\n,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
-      )
-    }
-    rows={3}
-    disabled={disabled}
-    placeholder="多个值用逗号或换行分隔"
-  />
-);
+}> = ({ value, onChange, field, picker, canPickPeer, disabled }) => {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const list = Array.isArray(value) ? value.map((item) => String(item)) : [];
+
+  /** 合并选择器返回值：只追加、去重，保持原有顺序 */
+  const applySelection = (values: string[]) => {
+    const merged = Array.from(new Set([...list, ...values.filter(Boolean)]));
+    onChange?.(merged);
+    setPickerOpen(false);
+  };
+
+  return (
+    <div>
+      <TextArea
+        value={list.join('\n')}
+        onChange={(v) =>
+          onChange?.(
+            v
+              .split(/[\n,，]/)
+              .map((s) => s.trim())
+              .filter(Boolean),
+          )
+        }
+        rows={3}
+        disabled={disabled}
+        placeholder="多个值用逗号或换行分隔"
+      />
+      {canPickPeer ? (
+        <div style={{ marginTop: 6 }}>
+          <Button
+            size="mini"
+            fill="outline"
+            disabled={disabled}
+            onClick={() => setPickerOpen(true)}
+          >
+            从最近消息添加
+          </Button>
+        </div>
+      ) : null}
+      {canPickPeer ? (
+        <PeerPicker
+          open={pickerOpen}
+          field={field}
+          picker={picker}
+          existing={list}
+          onClose={() => setPickerOpen(false)}
+          onConfirm={applySelection}
+        />
+      ) : null}
+    </div>
+  );
+};
 
 /** 长文本类型 */
 export const LongTextField: React.FC<FieldComponentProps> = ({ field, meta }) => (
