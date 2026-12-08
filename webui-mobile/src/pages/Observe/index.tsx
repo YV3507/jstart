@@ -2,14 +2,14 @@
 /**
  * Agent 运行观测（移动端版）
  * - 窗口切换（1h / 24h / 7d）
- * - 统计卡：会话 / 已回复 / 沉默 / 兜底 / 异常 / 平均耗时
- * - 最近会话列表（状态 Tag + 内容预览）
+ * - 统计卡：会话 / 已回复 / 沉默 / 异常 / 平均耗时 / token / 工具调用
+ * - 时间趋势（会话柱状）、工具使用、会话排行、最近会话
  *
  * 数据源：GET /api/agent/stats
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Card, List, Selector, Tag, SpinLoading } from 'antd-mobile';
+import { Card, Empty, List, Selector, SpinLoading, Tag } from 'antd-mobile';
 import { getAgentStats } from '@shared/services/agent';
 import type { AgentStats } from '@shared/types';
 
@@ -56,7 +56,11 @@ const Observe: React.FC = () => {
 
   const load = useCallback(async () => {
     try {
-      const data = await getAgentStats({ window_minutes: windowMinutes, recent: 30 });
+      const data = await getAgentStats({
+        window_minutes: windowMinutes,
+        conversations: 10,
+        recent: 30,
+      });
       setStats(data);
     } catch {
       // 加载失败保留旧数据，用户可切换窗口重试
@@ -74,6 +78,8 @@ const Observe: React.FC = () => {
 
   const totals = stats?.totals;
   const latency = stats?.latency_ms;
+  const hourly = stats?.hourly ?? [];
+  const maxSessions = Math.max(1, ...hourly.map((point) => point.sessions));
 
   return (
     <div className="page-container" style={{ paddingBottom: 24 }}>
@@ -111,13 +117,108 @@ const Observe: React.FC = () => {
               />
               <StatItem
                 label="token"
-                value={totals ? (stats.tokens.total ?? 0) : 0}
+                value={stats.tokens.total ?? 0}
                 hint={`LLM ${totals?.llm_calls ?? 0} 次`}
+              />
+              <StatItem
+                label="工具调用"
+                value={totals?.tool_calls ?? 0}
+                hint={`审核拦截 ${totals?.reply_audit_blocked ?? 0}`}
               />
             </div>
             <div style={{ fontSize: 11, color: '#aaa', textAlign: 'right', marginTop: 8 }}>
               {stats.generated_at ? `更新于 ${stats.generated_at}` : ''}
+              {stats.last_event_ts ? ` · 最后事件 ${stats.last_event_ts}` : ''}
             </div>
+          </Card>
+
+          <Card title="时间趋势（会话 / 回复 / LLM 调用）" style={{ marginBottom: 12 }}>
+            {hourly.length === 0 ? (
+              <Empty description="暂无趋势数据" />
+            ) : (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  gap: 4,
+                  height: 130,
+                  overflowX: 'auto',
+                  paddingTop: 8,
+                }}
+              >
+                {hourly.map((point) => (
+                  <div
+                    key={point.start}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      minWidth: 26,
+                      flex: '0 0 auto',
+                    }}
+                    title={`${point.start} 会话 ${point.sessions} / 回复 ${point.replies} / LLM ${point.llm_calls}`}
+                  >
+                    <div
+                      style={{
+                        width: 12,
+                        height: Math.max(2, (point.sessions / maxSessions) * 90),
+                        background: point.replies > 0 ? '#52c41a' : '#1677ff',
+                        opacity: point.sessions > 0 ? 1 : 0.25,
+                        borderRadius: 3,
+                      }}
+                    />
+                    <div style={{ fontSize: 10, color: '#999', whiteSpace: 'nowrap' }}>
+                      {point.start.slice(6)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card title="工具使用" style={{ marginBottom: 12 }}>
+            {(stats.tools ?? []).length === 0 ? (
+              <Empty description="暂无工具调用" />
+            ) : (
+              <List>
+                {(stats.tools ?? []).map((tool) => (
+                  <List.Item
+                    key={tool.name}
+                    extra={`${tool.count} 次`}
+                    description={tool.failures > 0 ? `失败 ${tool.failures} 次` : '无失败'}
+                  >
+                    {tool.name}
+                  </List.Item>
+                ))}
+              </List>
+            )}
+          </Card>
+
+          <Card title="会话排行" style={{ marginBottom: 12 }}>
+            {(stats.conversations ?? []).length === 0 ? (
+              <Empty description="暂无会话数据" />
+            ) : (
+              <List>
+                {(stats.conversations ?? []).map((conv) => (
+                  <List.Item
+                    key={conv.conversation_id}
+                    description={`${conv.platform} · 运行 ${conv.runs} / 回复 ${conv.replies} / 兜底 ${conv.fallbacks}`}
+                    extra={conv.last_ts ? conv.last_ts.slice(5, 16) : undefined}
+                  >
+                    <div
+                      style={{
+                        fontSize: 13,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {conv.last_text || conv.conversation_id}
+                    </div>
+                  </List.Item>
+                ))}
+              </List>
+            )}
           </Card>
 
           <Card title="最近会话">
@@ -145,7 +246,14 @@ const Observe: React.FC = () => {
                         兜底
                       </Tag>
                     ) : null}
-                    <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span
+                      style={{
+                        fontSize: 13,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
                       {run.text || '-'}
                     </span>
                   </div>
