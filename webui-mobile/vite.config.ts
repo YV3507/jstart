@@ -22,6 +22,11 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(readJstartVersion()),
   },
+  build: {
+    // 兼容较旧 Android WebView（例如未更新的 API 30 镜像 WebView 83）：
+    // 避免输出 ||= / &&= / ??= 等 Chrome 85+ 语法
+    target: 'chrome80',
+  },
   plugins: [
     react(),
     // 静态图片体积优化（PNG/JPEG/WebP/SVG），减小 App 包体积

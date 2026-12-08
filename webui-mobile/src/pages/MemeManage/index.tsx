@@ -31,6 +31,8 @@ import {
   getMemeImage,
 } from '@shared/services/meme';
 import type { MemeItem } from '@shared/types';
+import { isNativePlatform } from '../../native';
+import { uploadMemeNative } from '../../native/upload';
 
 const MemeManage: React.FC = () => {
   const [data, setData] = useState<MemeItem[]>([]);
@@ -117,10 +119,15 @@ const MemeManage: React.FC = () => {
     }
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('tags', values.tags || '');
-      await uploadMeme(formData);
+      if (isNativePlatform()) {
+        // APK：走 JstartHttp 的 multipart 编码，避开 CapacitorHttp 对 FormData 的桥接差异
+        await uploadMemeNative(file, values.tags || '');
+      } else {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('tags', values.tags || '');
+        await uploadMeme(formData);
+      }
       Toast.show({ icon: 'success', content: '添加成功' });
       setUploadVisible(false);
       setFileItems([]);

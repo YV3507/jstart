@@ -90,7 +90,7 @@ python scripts/build_webui.py
 | 适配器 | `adapters/onebot_v11/`（QQ）+ `adapters/wechat/`（微信）+ `adapters/qqbot/`（QQ 官方机器人，WebSocket / Webhook） |
 | LLM | OpenAI Python SDK（兼容 DeepSeek、通义千问等） |
 | 记忆 | 文件记忆（JSONL + FTS5 + 实体关系表），可选 ChromaDB |
-| Web | FastAPI（后端）+ React 19 + Ant Design 6（桌面端）+ antd-mobile + Capacitor（Android APK 移动端），双端共享 `webui-shared/` 代码层 |
+| Web | FastAPI（后端）+ React 19 + Ant Design 6（桌面端）+ antd-mobile + Capacitor 8.5 + Java 平台能力插件（Android APK 移动端），双端共享 `webui-shared/` 代码层 |
 | 数据库 | SQLite（表情包元数据、FTS5 全文索引） |
 | 部署 | systemd 推荐（`botctl` 封装），Docker 可自行编写 |
 

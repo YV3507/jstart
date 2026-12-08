@@ -35,12 +35,18 @@ export function getApiBase(): string {
 }
 
 /** 保存服务器地址。地址变更后旧服务器的 token 已失效，一并清除。 */
-export function saveServerUrl(url: string): void {
+export async function saveServerUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (trimmed) {
     localStorage.setItem(SERVER_URL_KEY, trimmed);
   } else {
     localStorage.removeItem(SERVER_URL_KEY);
+  }
+  // 地址变更后旧服务器的 token 失效；安全存储与 legacy localStorage 一并清理
+  try {
+    await tokenClearer();
+  } catch {
+    // 清除失败不阻断地址保存
   }
   localStorage.removeItem('token');
 }
@@ -48,9 +54,22 @@ export function saveServerUrl(url: string): void {
 /** 错误通知注入点（无 UI 依赖，默认 console 兜底） */
 let notifyError: (msg: string) => void = (msg) => console.warn(msg);
 
-/** 各端入口调用：注入自己的错误提示实现（antd message / antd-mobile Toast） */
-export function configureApiClient(options: { notifyError?: (msg: string) => void }): void {
+/** token 读取/清除注入点：桌面端默认 localStorage；APK 可改为 Keystore 安全存储 */
+type TokenProvider = () => string | null | Promise<string | null>;
+type TokenClearer = () => void | Promise<void>;
+
+let tokenProvider: TokenProvider = () => localStorage.getItem('token');
+let tokenClearer: TokenClearer = () => localStorage.removeItem('token');
+
+/** 各端入口调用：注入自己的错误提示与 token 存储实现 */
+export function configureApiClient(options: {
+  notifyError?: (msg: string) => void;
+  tokenProvider?: TokenProvider;
+  tokenClearer?: TokenClearer;
+}): void {
   if (options.notifyError) notifyError = options.notifyError;
+  if (options.tokenProvider) tokenProvider = options.tokenProvider;
+  if (options.tokenClearer) tokenClearer = options.tokenClearer;
 }
 
 /**
@@ -68,9 +87,9 @@ const request = axios.create({
 });
 
 // 请求拦截器：动态注入 baseURL + Token
-request.interceptors.request.use(config => {
+request.interceptors.request.use(async config => {
   config.baseURL = getApiBase();
-  const token = localStorage.getItem('token');
+  const token = await tokenProvider();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -82,7 +101,7 @@ request.interceptors.response.use(
   (response) => {
     return response.data;
   },
-  error => {
+  async error => {
     const status = error.response?.status;
 
     if (status === 401) {
@@ -90,14 +109,26 @@ request.interceptors.response.use(
       // 登录接口的 401 是业务失败（密码错误/账号无效/锁定），由调用方处理，
       // 不触发"登录过期"全局提示与跳转
       if (!url.includes('/auth/login')) {
-        // Token 过期/无效 → 清除登录态并重定向
-        localStorage.removeItem('token');
+        // Token 过期/无效 → 清除登录态并重定向（安全存储可能为异步）
+        try {
+          await tokenClearer();
+        } catch {
+          // 清除失败仍继续跳转，避免卡在过期页
+        }
         notifyError('登录已过期，请重新登录');
         // 延迟跳转前再次确认：若用户在窗口期内已重新登录，则不再强制跳转
         setTimeout(() => {
-          if (!localStorage.getItem('token')) {
-            window.location.href = '/login';
-          }
+          void (async () => {
+            try {
+              const remaining = await tokenProvider();
+              if (!remaining) {
+                window.location.href = '/login';
+              }
+            } catch {
+              // token 读取失败时保守跳转
+              window.location.href = '/login';
+            }
+          })();
         }, 800);
       }
     } else if (status === 429) {

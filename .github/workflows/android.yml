@@ -1,0 +1,72 @@
+name: Android
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "webui-mobile/**"
+      - "webui-shared/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "webui-mobile/**"
+      - "webui-shared/**"
+      - ".github/workflows/android.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: webui-mobile/package-lock.json
+
+      - name: Install mobile dependencies
+        working-directory: webui-mobile
+        run: npm ci
+
+      - name: Build web assets
+        working-directory: webui-mobile
+        run: npm run build
+
+      - name: Sync Capacitor Android project
+        working-directory: webui-mobile
+        run: npx cap sync android
+
+      - name: Run JVM contract tests
+        working-directory: webui-mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Assemble debug APK
+        working-directory: webui-mobile/android
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jstart-mobile-debug
+          path: webui-mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

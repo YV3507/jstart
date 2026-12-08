@@ -118,7 +118,7 @@ npm run build  # 生产构建（输出到 webui-frontend/dist/）
 
 双端（frontend/mobile）复用单一代码源：`webui-shared/src` 提供 services（8 个 API 封装）、types、utils（`request` / `format` / `logParser` / `stringify` / `connectionTestUtils` / `connectionTestTemplates`）、hooks（`useBaiduToken`）、config 元数据（`fieldConfig` / `configTransform`），共 18 文件。双端通过 `@shared/*` 别名（vite alias + tsconfig paths）引用源码，消除同路径文件分叉（frontend / mobile 分别有 37 / 22 个文件引用共享层）。
 
-- [`request.ts`](../webui-shared/src/utils/request.ts)：共享 Axios 实例，支持运行时服务器地址（localStorage，移动端专用）、401 自动登出、429/413/502/504 错误提示；`configureApiClient({ notifyError })` 由各端注入 UI 无关的错误通知（前端 antd `message` / 移动端 antd-mobile `Toast`）。
+- [`request.ts`](../webui-shared/src/utils/request.ts)：共享 Axios 实例，支持运行时服务器地址（localStorage，移动端专用）、401 自动登出、429/413/502/504 错误提示；`configureApiClient({ notifyError, tokenProvider, tokenClearer })` 由各端注入 UI 无关的错误通知与 token 存储（桌面 localStorage；APK 为 Android Keystore）；移动端原生平台还通过 `setHttpAdapter` 注入 `JstartHttp` 原生 HTTP 适配器。
 - `import.meta.env` 的完整类型由各端 vite/client 提供，shared 自身不依赖 vite。
 
 ## 六、特色功能

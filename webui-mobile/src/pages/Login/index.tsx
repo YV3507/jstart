@@ -16,11 +16,16 @@ import { useNavigate } from 'react-router-dom';
 import { login } from '@shared/services/auth';
 import { SERVER_URL_KEY, saveServerUrl } from '@shared/utils/request';
 import ScanQrModal from '../../components/ScanQrModal';
+import ServerCaModal from '../../components/ServerCaModal';
+import { saveToken } from '../../auth/tokenStore';
+import { getServerCaPem } from '../../native/serverCa';
 
 const Login: React.FC = () => {
   const navigate = useNavigate();
   const [form] = Form.useForm();
   const [scanVisible, setScanVisible] = useState(false);
+  const [caVisible, setCaVisible] = useState(false);
+  const [caConfigured, setCaConfigured] = useState(() => Boolean(getServerCaPem()));
   const [showPassword, setShowPassword] = useState(false);
   // 首启引导只在"本次实际配置/变更了服务器地址"时弹出一次，避免每次登录打扰
   const guideShownRef = useRef(false);
@@ -49,10 +54,10 @@ const Login: React.FC = () => {
       return;
     }
     // 账号校验通过后再保存服务器地址（saveServerUrl 会清除旧 token，校验失败不应破坏当前登录态）
-    saveServerUrl(values.server_url || '');
+    await saveServerUrl(values.server_url || '');
     try {
       const res = await login(username, values.password);
-      localStorage.setItem('token', res.access_token);
+      await saveToken(res.access_token);
       Toast.show({ icon: 'success', content: '登录成功' });
       if (serverJustChanged && !guideShownRef.current) {
         guideShownRef.current = true;
@@ -106,9 +111,9 @@ const Login: React.FC = () => {
       content: `将连接服务器 ${parsed.protocol}//${parsed.host}，确认继续吗？`,
       confirmText: '连接',
       cancelText: '取消',
-      onConfirm: () => {
+      onConfirm: async () => {
         form.setFieldsValue({ server_url: parsed.toString() });
-        saveServerUrl(parsed.toString());
+        await saveServerUrl(parsed.toString());
         Toast.show({ icon: 'success', content: '已填入服务器地址' });
       },
     });
@@ -298,6 +303,16 @@ const Login: React.FC = () => {
           >
             扫码
           </Button>
+          <div style={{ marginTop: 6 }}>
+            <Button
+              size="mini"
+              fill="none"
+              onClick={() => setCaVisible(true)}
+              style={{ color: caConfigured ? '#b7f5c8' : 'rgba(255,255,255,0.55)' }}
+            >
+              {caConfigured ? '已配置自定义 CA（点击修改）' : '自签 HTTPS：配置 CA'}
+            </Button>
+          </div>
           <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 12, marginTop: 10 }}>
             留空则使用默认地址（VITE_API_BASE / 相对路径）
           </div>
@@ -310,6 +325,13 @@ const Login: React.FC = () => {
         visible={scanVisible}
         onClose={() => setScanVisible(false)}
         onResult={handleScanResult}
+      />
+      <ServerCaModal
+        visible={caVisible}
+        onClose={() => {
+          setCaVisible(false);
+          setCaConfigured(Boolean(getServerCaPem()));
+        }}
       />
     </div>
   );

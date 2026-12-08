@@ -6,7 +6,9 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { Toast } from 'antd-mobile';
 import { getAppVersion, type AppVersionInfo } from '../services/appVersion';
+import { downloadAndInstall, isNativePlatform } from '../native';
 
 const APP_VERSION = __APP_VERSION__;
 
@@ -47,6 +49,13 @@ const VersionCheck: React.FC = () => {
 
   const outdated = compareVersions(APP_VERSION, serverInfo.version) < 0;
 
+  const handleDownload = (url: string) => {
+    if (!isNativePlatform()) return;
+    void downloadAndInstall(url).catch(() => {
+      Toast.show('下载失败，请检查网络或稍后重试');
+    });
+  };
+
   if (outdated) {
     return (
       <div
@@ -62,7 +71,18 @@ const VersionCheck: React.FC = () => {
       >
         发现新版本 <b>v{serverInfo.version}</b>（当前 v{APP_VERSION}），
         {serverInfo.download_url ? (
-          <a href={serverInfo.download_url} style={{ color: '#d46b08' }}>点击下载新 APK</a>
+          <a
+            href={serverInfo.download_url}
+            style={{ color: '#d46b08' }}
+            onClick={(event) => {
+              if (isNativePlatform()) {
+                event.preventDefault();
+                handleDownload(serverInfo.download_url!);
+              }
+            }}
+          >
+            点击下载新 APK
+          </a>
         ) : (
           <>请前往分发渠道获取更新版 APK</>
         )}

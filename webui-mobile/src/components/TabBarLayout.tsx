@@ -15,6 +15,7 @@ import {
   RightOutline,
 } from 'antd-mobile-icons';
 import { useNavigate, useLocation, Outlet } from 'react-router-dom';
+import { clearToken } from '../auth/tokenStore';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/': '仪表盘',
@@ -35,8 +36,8 @@ const TabBarLayout: React.FC = () => {
   const location = useLocation();
   const pageTitle = ROUTE_TITLES[location.pathname] || '管理后台';
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
+    await clearToken();
     navigate('/login', { replace: true });
   };
 

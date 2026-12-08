@@ -1,14 +1,16 @@
 // webui-mobile/src/components/ScanQrModal.tsx
 /**
  * 二维码扫码弹窗（Phase 5 ③）
- * - getUserMedia 调用后置摄像头，jsQR 逐帧解码
+ * - APK 环境优先调用 Java ScannerActivity（CameraX + ZXing），WebView 不占用摄像头
+ * - Web / 开发环境回退 getUserMedia + jsQR 逐帧解码
  * - 识别成功回调扫码内容；关闭时停止摄像头
- * - 摄像头运行时权限由 Capacitor WebChromeClient 自动申请（需 Manifest 声明 CAMERA）
  */
 
 import React, { useEffect, useRef } from 'react';
 import { Popup, Button, Toast } from 'antd-mobile';
+import { Capacitor } from '@capacitor/core';
 import jsQR from 'jsqr';
+import { scanQr } from '../native';
 
 interface ScanQrModalProps {
   visible: boolean;
@@ -22,9 +24,34 @@ const ScanQrModal: React.FC<ScanQrModalProps> = ({ visible, onClose, onResult })
   const rafRef = useRef<number>(0);
   const onResultRef = useRef(onResult);
   onResultRef.current = onResult;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!visible) return;
+
+    // 原生平台：交给 Java ScannerActivity（CameraX + ZXing），WebView 不再占用摄像头
+    if (Capacitor.isNativePlatform()) {
+      let disposed = false;
+      void scanQr()
+        .then((result) => {
+          if (!disposed) onResultRef.current(result.text);
+        })
+        .catch((error: unknown) => {
+          if (disposed) return;
+          const code = (error as { code?: string } | null)?.code;
+          if (code !== 'E_CANCELLED') {
+            Toast.show('无法启动相机，请检查相机权限');
+          }
+        })
+        .finally(() => {
+          if (!disposed) onCloseRef.current();
+        });
+      return () => {
+        disposed = true;
+      };
+    }
+
     let disposed = false;
 
     const stopStream = () => {
@@ -101,18 +128,24 @@ const ScanQrModal: React.FC<ScanQrModalProps> = ({ visible, onClose, onResult })
         <div style={{ color: '#fff', fontSize: 14, marginBottom: 12 }}>
           将二维码对准取景框
         </div>
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          style={{
-            width: '100%',
-            height: 300,
-            objectFit: 'cover',
-            borderRadius: 12,
-            background: '#000',
-          }}
-        />
+        {Capacitor.isNativePlatform() ? (
+          <div style={{ color: '#fff', fontSize: 14, padding: '120px 0' }}>
+            正在打开相机…
+          </div>
+        ) : (
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            style={{
+              width: '100%',
+              height: 300,
+              objectFit: 'cover',
+              borderRadius: 12,
+              background: '#000',
+            }}
+          />
+        )}
         <Button block color="default" onClick={onClose} style={{ marginTop: 12 }}>
           取消
         </Button>

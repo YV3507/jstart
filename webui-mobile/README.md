@@ -1,10 +1,10 @@
 # Jstart 移动端应用（webui-mobile）
 
-> Jstart 的移动端管理前端。当前以 React Web 形式开发，最终形态为 **Android APK**（经 Capacitor 打包分发，非网站形式）。
+> Jstart 的移动端管理前端，最终形态为 **Android APK**（Capacitor 壳 + WebView + React/TS 页面 + Java 平台能力插件）。
 
 ## 技术栈
 
-React 19 + TypeScript + Vite 8 + antd-mobile 5 + Capacitor
+React 19 + TypeScript + Vite 8 + antd-mobile 5 + Capacitor 8.5 + Java 平台插件（CameraX/ZXing、原生 HttpURLConnection HTTP、Android Keystore）
 
 ## 开发
 
@@ -21,9 +21,13 @@ npm run dev     # 开发服务器 http://localhost:3001，Vite 代理 /api → �
 npm run build                    # 1. 构建前端（输出 dist/，构建时注入版本号 __APP_VERSION__）
 npx cap sync android             # 2. 同步 web 资源到 Android 工程
 cd android
-.\gradlew.bat assembleDebug      # 3. debug APK → app/build/outputs/apk/debug/
-.\gradlew.bat assembleRelease    #    release APK（需先配置签名，见 docs/webui-mobile.md）
+.\gradlew.bat :app:testDebugUnitTest  # 3. JVM 契约测试（13 个用例）
+.\gradlew.bat :app:assembleDebug      # 4. debug APK → app/build/outputs/apk/debug/
+.\gradlew.bat :app:assembleRelease    #    release APK（需先配置签名，见 docs/webui-mobile.md）
 ```
+
+> Vite `build.target` 固定为 `chrome80`，兼容较旧 Android WebView（已验证 WebView 83 可正常登录/渲染）。
+> CI：`.github/workflows/android.yml` 自动执行 build + JVM tests + debug APK。
 
 ## 版本
 
@@ -39,13 +43,17 @@ APK 分发后每个用户指向自己的 Jstart 实例：**登录页输入服务
 自动拼接 `/webui/api` 并保存到 localStorage（`saveServerUrl`）。未配置时回退到 `VITE_API_BASE` / 相对路径。
 服务器地址变更时自动清除旧 token。
 
-- **扫码配置**：桌面端登录页展示服务器地址二维码，App 登录页点「扫码」对准二维码即可
-  自动填入地址（`getUserMedia` + `jsQR`，首次使用会申请相机权限）。
+APK 内 token 存储在 **Android Keystore**（`JstartSecureStore`），localStorage 只保留服务器地址；Web/开发环境仍用 localStorage。
+
+- **扫码配置**：桌面端登录页展示服务器地址二维码，App 登录页点「扫码」调用原生 CameraX + ZXing 扫码页
+  （Web/开发环境回退 `getUserMedia` + `jsQR`）。
+- **自签 HTTPS**：登录页「自签 HTTPS：配置 CA」粘贴 PEM，证书只保存在本机，按请求传给原生 HTTP。
 - **首启引导**：首次配置/变更服务器地址登录成功后，引导进入「连接测试」面板做连通性校验。
 
 ## 打磨功能（Phase 5）
 
 - **硬件返回键**：可回退时退栈，否则最小化 App（`@capacitor/app`，`src/hooks/useBackButton.ts`）。
+- **原生能力**：扫码、HTTP/multipart/TLS、Keystore 安全存储、APK 下载安装，见 `android/app/src/main/java/com/jstart/mobile/plugins/`。
 - **应用图标/启动屏**：从 `public/For_Login.png` 生成，重新生成运行
   `powershell -ExecutionPolicy Bypass -File scripts/generate_icons.ps1`。
 

@@ -8,6 +8,9 @@
 # 应用入口（Manifest 引用的启动 Activity，显式保留以防 R8 误删）
 -keep class com.jstart.mobile.MainActivity { *; }
 
+# Capacitor 插件通过注解/反射发现；本地 Java 能力插件必须整体保留
+-keep class com.jstart.mobile.plugins.** { *; }
+
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface
 # class:
