@@ -1,5 +1,5 @@
-# Logs
-logs
+# Logs（仅忽略移动端根目录的 logs，避免误伤 src/pages/Logs）
+/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
