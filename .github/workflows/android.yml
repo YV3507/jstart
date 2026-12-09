@@ -21,16 +21,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null
+        run: yes | sdkmanager --licenses > /dev/null || true
 
       - name: Install Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
@@ -53,6 +53,12 @@ jobs:
       - name: Sync Capacitor Android project
         working-directory: webui-mobile
         run: npx cap sync android
+
+      - name: Use official Gradle distribution in CI
+        working-directory: webui-mobile/android
+        run: |
+          # 项目默认走腾讯云镜像（国内本地构建）；GitHub runner 使用官方源更稳定
+          sed -i 's|^distributionUrl=.*|distributionUrl=https://services.gradle.org/distributions/gradle-8.14.3-bin.zip|' gradle/wrapper/gradle-wrapper.properties
 
       - name: Run JVM contract tests
         working-directory: webui-mobile/android
