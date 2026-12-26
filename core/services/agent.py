@@ -67,7 +67,6 @@ from core.tools import (
     WebSearchTool,
 )
 from core.tools.adjust_effort import AdjustEffortTool
-from core.tools.skill_execution import SkillExecutionTool
 from utils.effort_utils import get_effort_config
 from utils.infra.errors import RateLimitExceeded
 from utils.infra.logger import logger
@@ -82,7 +81,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
 # ── 全局工具注册表 ──────────────────────────────────────────────
-# 内置 8 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
+# 内置 14 个 Agent 工具，每个工具注册时可配置以下特性（在 tool 类属性中声明）：
 #   - enable_rtk: bool          — 是否启用 RTK 实时冗余裁剪（工具输出过长时自动压缩）
 #   - output_filter: callable   — RTK 裁剪函数，接受 str 返回 (str, saved_chars)
 #   - requires_conversation_id  — 是否需要传入 conversation_id（如 search_memory）
@@ -101,7 +100,6 @@ if TYPE_CHECKING:
 #   SystemTimeTool         — 获取当前系统时间（零外部依赖）
 #   GetGroupMsgHistoryTool — 查询指定群的近期聊天记录
 #   GetFriendMsgHistoryTool— 查询与指定好友的近期聊天记录
-#   SkillExecutionTool     — 执行用户自定义 Skills（沙箱隔离）
 # ── 工具返回图片（视觉识别）────────────────────────────────
 # 工具结果只能是文本；开启主模型视觉识别后，工具可通过 emit_tool_image()
 # 附带原图，由这里以多模态 user 消息注入后续 LLM 请求。
@@ -159,7 +157,6 @@ _tool_registry.register(GetFriendMsgHistoryTool())
 _tool_registry.register(ListMemesTool())
 _tool_registry.register(GetMemeImageByIdTool())
 _tool_registry.register(GetMemeImageByKeywordTool())
-_tool_registry.register(SkillExecutionTool())
 _tool_registry.register(ReadToolResultTool())
 _tool_registry.register(WaitTool())
 _tool_registry.register(GenerateImageTool())
@@ -191,7 +188,6 @@ class AgentService(Configurable, AgentCompactionMixin, AgentHookMixin):
             "query_oni_wiki":   cfg.enable_query_oni_wiki or cfg.enable_oni_rag_search,
             "fetch_url":        cfg.enable_fetch_url,
             "get_system_time":  cfg.enable_get_system_time,
-            "execute_skill":    cfg.enable_skill_execution,
             "get_group_msg_history":  cfg.enable_get_group_msg_history,
             "get_friend_msg_history": cfg.enable_get_friend_msg_history,
             "list_memes":             cfg.enable_list_memes,

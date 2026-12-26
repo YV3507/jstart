@@ -156,7 +156,6 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `GetGroupMsgHistoryTool` | [`core/tools/get_group_msg_history.py`](../core/tools/get_group_msg_history.py) | 获取指定群聊的最近消息记录 |
 | `GetFriendMsgHistoryTool` | [`core/tools/get_friend_msg_history.py`](../core/tools/get_friend_msg_history.py) | 获取与指定好友的最近私聊记录 |
 | `ReadToolResultTool` | [`core/tools/read_tool_result.py`](../core/tools/read_tool_result.py) | 回读被卸载的超长工具结果（`data/tool-results/{conversation_id}/…json`），默认截断 20000 字符，只读 |
-| `SkillExecutionTool` | [`core/tools/skill_execution.py`](../core/tools/skill_execution.py) | 执行 Skills 技能（YAML 编排 + AST 白名单 + 子进程沙箱，经顶层 `skills/` 包；技能注册表 / 子进程池单例见 [`core/services/skill_runner.py`](../core/services/skill_runner.py)；开关见 `SkillConfig`） |
 | `ListMemesTool` | [`core/tools/list_memes.py`](../core/tools/list_memes.py) | 表情包图片表查询：分页 + 标签过滤，返回 ID/标签/使用次数/文件名 |
 | `GetMemeImageByIdTool` | [`core/tools/get_meme_image_by_id.py`](../core/tools/get_meme_image_by_id.py) | 按表情包 ID 查看图片：视觉开启时把原图附给主模型，否则调图像描述服务并把实际内容写进结果（禁止仅凭标签想象） |
 | `GetMemeImageByKeywordTool` | [`core/tools/get_meme_image_by_keyword.py`](../core/tools/get_meme_image_by_keyword.py) | 按关键词检索表情包并查看图片（精确 → 模糊匹配，行为同上） |
@@ -191,7 +190,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 
 在 `core/plugins/builtin/` 下创建一个插件目录，继承 `AgentPlugin` 并实现需要的钩子方法即可。
 插件是**仓库内代码**（随版本发布、被测试与类型检查覆盖）；插件与主进程同权（无沙箱），
-因此不放 `data/`——需要用户热插拔且不可信的代码请用 Skills（`data/skills/`，子进程沙箱）。
+因此必须放在仓库内，不能放到不受版本控制的 `data/` 目录。
 
 ### 3.1 快速创建
 

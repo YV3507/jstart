@@ -127,7 +127,7 @@ graph LR
 | **绑定层** | `core/dispatcher.py`, `core/event_bindings.py` | 事件注册中心 + NoneBot 绑定薄层。将纯函数 handler 注册到 NoneBot matcher |
 | **运行时层** | `core/runtime.py` | NoneBot2 运行时封装，管理初始化/适配器注册/生命周期钩子/事件循环。`Application` 以组合方式委托，不直接依赖 NoneBot |
 | **应用层** | `core/services/`, `pipeline/runner.py`, `pipeline/message_context.py` | 实现业务逻辑，协调服务与工具（runner.py 编排 12 步管线，MessageContext 提供步骤方法） |
-| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：21 个导出 ConfigView + 1 个未导出共享基类（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
+| **配置层** | `core/config_view.py`, `base/config_view_base.py`, `base/configurable.py` | ConfigView 依赖注入中枢：22 个导出 ConfigView + 1 个未导出共享基类（定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中，`_FIELD_NAMES` 风格）+ Configurable 混入类（5 个服务类统一 _get_cfg()） |
 | **工具层** | `core/tools/`（每文件一个 agent 可调用工具）、`base/tool_base.py`（框架：`BaseTool`/`ToolRegistry`）、`utils/prompts.py`、`utils/infra/decorators.py` | Agent 工具（工具框架在 base/，纯工具在 core/tools/）+ PromptRegistry 分层提示词 + 纯函数权限检查（`check_admin` / `check_whitelist`）|
 | **基础设施层** | `base/`, `utils/` 各模块 | 对外部 API、数据库、向量存储的封装。`base/` 为纯基础设施包，零外部依赖（服务定位器、ConfigView 基类、Protocol 接口、协议抽象） |
 
@@ -433,7 +433,7 @@ flowchart TD
 - **`ConfigViewBase`**（`base/config_view_base.py`）：基类提供 `from_global()` 类方法，通过 `_FIELD_NAMES` 列表自动从全局配置提取对应字段，通过 `__getattr__` 代理到 `_values` 字典。
 - **`Configurable` 混入类**（`base/configurable.py`）：提供统一 `_get_cfg()` 方法（测试时支持注入 mock，生产环境自动调用 `from_global()`）。
 
-ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
+ConfigView 类清单（23 个，定义在 `base/config_views/service_configs.py` 和 `system_configs.py` 中。所有类使用 `_FIELD_NAMES` 风格声明字段，无需 dataclass 装饰器）：
 
 | 类名 | 使用层 |
 |------|--------|
@@ -457,7 +457,6 @@ ConfigView 类清单（22 个，定义在 `base/config_views/service_configs.py`
 | `WeChatConfig` | `handlers/wechat_bridge.py` |
 | `OneBotConfig` | `adapters/onebot_v11/`（OneBot V11 适配器专属配置） |
 | `PluginConfig` | `core/plugins/`（插件系统配置） |
-| `SkillConfig` | `core/tools/skill_execution.py` + `core/services/skill_runner.py`（Skills 执行工具开关 + 沙箱执行参数） |
 | `EntryConfig` | `bot.py`, `config/logging_config.py`, `scripts/export_file_memory.py`, `scripts/export_chromadb_memory.py` | `log_level`, `log_format`（支持 `text` / `json`） |
 
 关键设计原则：
@@ -818,7 +817,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 任务 | 涉及文件 | 简要步骤 |
 |------|----------|----------|
 | 添加新服务 | `base/config_views/` + `core/services/` | 定义 ConfigView → 实现服务（Configurable 混入）→ 注册 ServiceRegistry |
-| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 15 个工具：search_memory / send_reply / web_search / generate_image / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / list_memes / get_meme_image_by_id / get_meme_image_by_keyword / execute_skill / read_tool_result / wait，注册详见 [`core/services/agent.py`](../core/services/agent.py#L144-L157)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。Skills 安全执行子系统独立于 `skills/` 顶层包，经 `core/tools/skill_execution.py` 桥接。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
+| 添加新工具 | `core/tools/` | 继承 BaseTool → 导出 → 注册到 agent._tool_registry（内置 14 个工具：search_memory / send_reply / web_search / generate_image / query_oni_wiki（含原 oni_rag_search 搜索能力）/ fetch_url / get_system_time / get_group_msg_history / get_friend_msg_history / list_memes / get_meme_image_by_id / get_meme_image_by_keyword / read_tool_result / wait，注册详见 [`core/services/agent.py`](../core/services/agent.py#L149-L162)）。`_adjust_effort` 在 `_run_loop` 中动态注入，RTK 由 `BaseTool.output_filter()` 自动调用，二者均为非独立注册工具。《缺氧》知识库工具读写均为明文 Markdown（见 [2.6](#26-agent-工具调用)） |
 | 添加新命令 | `commands/` | on_command → 装饰器 → 导入 bot.py |
 | 添加协议适配器 | `adapters/` | 实现 BotProtocol → 事件转换 → 消息转换 |
 | 管理缓存/状态 | `utils/state/cache_cleaners.py`, `utils/state/conversation_store.py` 等 | 直接 import 独立模块（见下方 [七、全局状态管理](#七全局状态管理)） |
@@ -1012,7 +1011,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 | 缓存预热 | Agent 工具结果超阈值 | 按需 | 自动完成 |
 | 微信心跳 | 微信适配器 init | wechat_heartbeat_interval (22h) | 进程退出 |
 
-> 所有 fire-and-forget 后台任务（记忆存储、Agent 缓存预热、微信心跳/重连、Mermaid 渲染、短期摘要等）统一经 [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py) 的 `track()` 追踪：持有强引用防 GC 提前回收、done 自动移除、异常安全消费（先检查 `cancelled()` 再取异常，避免 `CancelledError` 传播到事件循环异常处理器）；热重载时经 cache_cleaner 取消全局容器中未完成任务。需要 shutdown 精确取消的使用点（如 skills/executor.py 的自动恢复任务池）传入自定义容器。
+> 所有 fire-and-forget 后台任务（记忆存储、Agent 缓存预热、微信心跳/重连、Mermaid 渲染、短期摘要等）统一经 [`utils/state/bg_tasks.py`](../utils/state/bg_tasks.py) 的 `track()` 追踪：持有强引用防 GC 提前回收、done 自动移除、异常安全消费（先检查 `cancelled()` 再取异常，避免 `CancelledError` 传播到事件循环异常处理器）；热重载时经 cache_cleaner 取消全局容器中未完成任务。需要 shutdown 精确取消的使用点（如后台任务池）传入自定义容器。
 
 ### B.4 Agent 并发安全
 

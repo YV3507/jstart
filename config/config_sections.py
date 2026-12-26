@@ -123,7 +123,6 @@ _SECTION_SKELETON = [
             {"key": "reply", "label": "回复与拟人"},
             {"key": "session", "label": "会话与等待"},
             {"key": "gate", "label": "决策闸门与预算"},
-            {"key": "skills_sandbox", "label": "Skills 沙箱执行"},
             {"key": "trace", "label": "运行追踪"},
         ]
     },

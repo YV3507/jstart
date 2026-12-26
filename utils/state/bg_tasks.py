@@ -3,7 +3,7 @@
 后台任务追踪统一设施。
 
 收敛全项目重复的 `_bg_tasks` / `_background_tasks` 集合模式（handlers、pipeline、
-webui、skills、memory、utils 等 10+ 处），统一三件事：
+webui、memory、utils 等 10+ 处），统一三件事：
   - 持有强引用防止 fire-and-forget 任务被 GC 提前回收
   - 完成时自动从容器移除（done 回调）
   - 安全消费结果：先检查 cancelled() 再取异常，避免 CancelledError 传播到事件循环异常处理器
@@ -48,7 +48,7 @@ def track(
     Args:
         task: 已创建的后台任务
         container: 任务容器，默认使用模块级全局集合；需要 shutdown 时精确取消的
-            使用点（如 skills/executor.py 的自动恢复任务池）传入自定义集合
+            使用点（如需要精确取消的后台任务池）传入自定义集合
         on_error: 异常回调（接收异常对象）；默认以 debug 级别记录日志。
             已取消的任务不会触发该回调
 

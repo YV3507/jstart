@@ -141,8 +141,7 @@ ENABLE_PLUGIN_SYSTEM = True
 
 插件唯一位置为 core/plugins/builtin/（仓库内代码，随版本发布/回滚、可 review、
 被测试与类型检查覆盖）。历史配置项 PLUGIN_EXTERNAL_DIR（data/plugins）已移除：
-插件与主进程同权，不应放在不受版本控制、且与沙箱化 Skills 形成安全等级倒挂的
-data/ 目录下。需要用户可热插拔且不可信的代码请使用 Skills（data/skills/）。
+插件与主进程同权，不应放在不受版本控制的 data/ 目录下。
 """
 
 PLUGIN_ENABLE_LIST: list[str] = []
@@ -204,9 +203,6 @@ ENABLE_GET_SYSTEM_TIME = True
 
 ENABLE_FETCH_URL = True
 """是否启用 URL 获取工具。启用后 Agent 可获取指定网页内容并提取可读文本。"""
-
-ENABLE_SKILL_EXECUTION = True
-"""是否启用 Skill 执行工具。启用后 Agent 可执行用户自定义的 Skills。"""
 
 ENABLE_GET_GROUP_MSG_HISTORY = True
 """是否启用群聊历史消息工具。启用后 Agent 可查询指定群的近期聊天记录。"""
@@ -306,26 +302,6 @@ AGNES_IMAGE_COOLDOWN_SECONDS = 30
 
 
 # =============================================================================
-# Skills 沙箱执行
-# =============================================================================
-
-SKILL_ENABLED = True
-"""是否启用 Skills 沙箱执行系统。全局开关，关闭后所有 Skill 相关功能不可用。"""
-
-SKILL_DIR = "data/skills"
-"""Skill 目录（相对于项目根目录）。Agent 从该目录自动发现并注册 Skill。"""
-
-SKILL_MAX_WORKERS = 0
-"""Worker 进程数。0 表示自动：Linux 默认 2，Windows 默认 1。"""
-
-SKILL_WORKER_TIMEOUT = 60
-"""单次 Skill 执行的超时时间（秒）。超过后强制终止 Worker 进程。"""
-
-SKILL_WORKER_MEMORY_MB = 64
-"""每个 Worker 进程的内存限制（MB）。Linux 通过 setrlimit(RLIMIT_AS) 实施，Windows 仅靠超时控制。"""
-
-
-# =============================================================================
 # 字段元数据（FIELD_META）
 #
 # 见 config/field_meta.py。仅登记非默认元数据：
@@ -378,19 +354,11 @@ FIELD_META = {
     "enable_oni_rag_search": {"label": "缺氧RAG知识库工具", "section": "agent/tool_toggles"},
     "enable_get_system_time": {"label": "系统时间工具", "section": "agent/tool_toggles"},
     "enable_fetch_url": {"label": "URL获取工具", "section": "agent/tool_toggles"},
-    "enable_skill_execution": {"label": "Skill 执行工具", "section": "agent/tool_toggles"},
     "enable_get_group_msg_history": {"label": "群聊历史消息工具", "section": "agent/tool_toggles"},
     "enable_get_friend_msg_history": {"label": "好友历史消息工具", "section": "agent/tool_toggles"},
     "enable_list_memes": {"label": "表情包列表工具", "section": "agent/tool_toggles"},
     "enable_get_meme_image": {"label": "表情包图片查看工具（按 ID）", "section": "agent/tool_toggles"},
     "enable_get_meme_image_by_keyword": {"label": "表情包图片查看工具（按关键词）", "section": "agent/tool_toggles"},
-    "skill_enabled": {"label": "Skills 沙箱执行", "section": "agent/skills_sandbox"},
-    "skill_worker_timeout": {"label": "Skill 执行超时(秒)", "section": "agent/skills_sandbox"},
-    "skill_worker_memory_mb": {"label": "Worker 内存限制(MB)", "section": "agent/skills_sandbox"},
-    "skill_max_workers": {"visibility": "read_only", "restart_required": True,
-                          "label": "Worker 进程数", "section": "agent/skills_sandbox"},
-    "skill_dir": {"visibility": "read_only", "restart_required": True,
-                  "label": "Skill 目录", "section": "agent/skills_sandbox"},
     "enable_agent_only": {"label": "Agent-only 模式（回复工具化）", "section": "agent/reply"},
     "agent_only_admin_private": {"label": "仅管理员私聊（回滚灰度用）", "section": "agent/reply"},
     "enable_send_reply_tool": {"label": "回复工具（send_reply）", "section": "agent/tool_toggles"},

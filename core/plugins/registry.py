@@ -4,7 +4,6 @@
 
 插件位置（**唯一**）：`core/plugins/builtin/<plugin_name>/__init__.py`
   - 插件是仓库内代码：随版本发布/回滚、可 review、被测试与类型检查覆盖；
-  - 需要用户热插拔、且不可信或重型的代码请改用 Skills（`data/skills/`，子进程沙箱）。
   详见 `core/plugins/builtin/__init__.py` 的规则说明。
 
 设计原则：

@@ -256,7 +256,6 @@ class ToolConfig(ConfigViewBase):
         "enable_web_search", "enable_search_memory",
         "enable_query_oni_wiki", "enable_oni_rag_search",
         "enable_get_system_time", "enable_fetch_url",
-        "enable_skill_execution",
         "enable_get_group_msg_history", "enable_get_friend_msg_history",
         "enable_list_memes", "enable_get_meme_image",
         "enable_get_meme_image_by_keyword",
@@ -298,21 +297,6 @@ class PluginConfig(ConfigViewBase):
     ]
 
 
-class SkillConfig(ConfigViewBase):
-    """Skills 沙箱执行配置视图。
-
-    用于 core/skills/ 下的注册与执行模块，
-    控制沙箱系统的全局开关、Skill 发现目录和 Worker 进程资源限制。
-    """
-    _FIELD_NAMES = [
-        "skill_enabled",
-        "skill_dir",
-        "skill_max_workers",
-        "skill_worker_timeout",
-        "skill_worker_memory_mb",
-    ]
-
-
 class WebUIConfig(ConfigViewBase):
     """WebUI 管理界面配置视图。
 
@@ -349,4 +333,3 @@ class PeerActivityConfig(ConfigViewBase):
         "peer_activity_max_entries",
         "peer_activity_path",
     ]
-

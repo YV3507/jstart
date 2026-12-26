@@ -109,9 +109,9 @@ def test_isolated_registry():
 
 | 指标 | 数值 |
 |------|------|
-| 测试文件数 | 125 个（另有 `tests/conftest.py`、`tests/run_all_tests.py`、`tests/__init__.py`、`tests/tmp_utils.py` 四个非测试 .py 文件） |
-| 测试用例数（`def test_` + subtests） | ~1896 个（以全量 pytest 运行输出为准，`-n 4` 实测 1893 passed + 3 subtests） |
-| 覆盖子目录 | 25 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、skills/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
+| 测试文件数 | 129 个（另有 `tests/conftest.py`、`tests/run_all_tests.py`、`tests/__init__.py`、`tests/tmp_utils.py` 四个非测试 .py 文件） |
+| 测试用例数（`def test_` + subtests） | 约 2200 个（以全量 pytest 运行输出为准，`-n 4` 实测 2199 passed + 11 subtests） |
+| 覆盖子目录 | 24 个（adapters/、base/、benchmarks/、commands/、config/、contracts/、core/、core/plugins/、core/services/、core/tools/、handlers/、integration/、memory/、pipeline/、pipeline/steps/、utils/infra/、utils/media/、utils/media/image_caption/、utils/network/、utils/parser/、utils/state/、utils/text/、utils/throttle/、webui/） |
 | pytest 配置 | [`pyproject.toml`](../pyproject.toml#L121-L125)（testpaths + filterwarnings，**无 `--cov` 配置**） |
 | 覆盖率工具 | **未安装也未配置**（coverage.py / pytest-cov 缺失） |
 | CI 强制阈值 | **无**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 运行 `ruff check .` 与 `pytest --benchmark-skip`，不收集覆盖率） |

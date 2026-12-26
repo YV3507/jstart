@@ -11,8 +11,7 @@ Agent 插件系统 — 轻量级运行时钩子框架。
 为什么必须放在仓库内（而不是 data/ 下）：
   插件与主进程**同权**（importlib 直接加载，仅 5s 超时 + 异常吞掉，无沙箱），
   而 `data/*` 被 `.gitignore` 忽略（仅 `data/oni_rag/` 例外）——放在那里的代码
-  不受版本控制、无法 review，却拥有与主进程相同的权限。需要"用户可热插拔、
-  且不可信或重型"的代码请使用 Skills（`data/skills/`，子进程沙箱）。
+  不受版本控制、无法 review，却拥有与主进程相同的权限。
   历史配置项 `PLUGIN_EXTERNAL_DIR`（data/plugins）与目录发现代码已移除。
 
 使用方式：

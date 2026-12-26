@@ -282,8 +282,7 @@ class Application:
 
         顺序：
           0. 停止资源监控
-          1. 关闭 Skill 进程池（Worker 子进程）
-          2. 关闭所有注册服务（记忆服务会持久化 recent_facts，LLM 等如有 close 方法）
+          1. 关闭所有注册服务（记忆服务会持久化 recent_facts，LLM 等如有 close 方法）
 
         幂等：可多次调用，重复关闭不报错。
         """
@@ -292,15 +291,7 @@ class Application:
         # 0. 停止资源监控（幂等）
         await self._resource_monitor.stop()
 
-        # 1. Skill 进程池（全局单例，由 core/services/skill_runner.py 维护）
-        try:
-            from core.services.skill_runner import skill_process_pool
-            if skill_process_pool._workers:
-                await skill_process_pool.shutdown()
-        except Exception as e:
-            logger.warning(f"关闭 Skill 进程池失败: {e}")
-
-        # 2. 关闭所有注册服务（关闭所有带 close 方法的服务）
+        # 1. 关闭所有注册服务（关闭所有带 close 方法的服务）
         close_errors = []
         for key in list(registry.all_services.keys()):
             try:

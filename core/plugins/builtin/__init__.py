@@ -9,13 +9,11 @@
     异常吞掉，无沙箱），因此**不接受**放在 `data/` 下的代码：`data/*` 在
     `.gitignore` 中被忽略（仅 `data/oni_rag/` 例外），那里的代码不受版本控制、
     无法 review，却拥有与主进程相同的权限。
-  - 需要"用户可随时投放/修改、且不可信或重型"的代码，请使用 Skills：
-    `data/skills/`（独立 worker 进程 + AST 白名单 + 资源上限，见 `skills/`）。
 
 为什么不再有"外部插件目录"：
   历史上插件从 `data/plugins/`（可配置 `PLUGIN_EXTERNAL_DIR`）发现，该路径未进版本库、
-  与沙箱化的 Skills 形成安全等级倒挂；且配置为空串时 `Path("")` 会退化为扫描当前工作
-  目录。现已收敛为单轨：本包是唯一位置，`PLUGIN_EXTERNAL_DIR` 与目录发现代码一并删除。
+  不受版本控制；且配置为空串时 `Path("")` 会退化为扫描当前工作目录。现已收敛为单轨：
+  本包是唯一位置，`PLUGIN_EXTERNAL_DIR` 与目录发现代码一并删除。
 
 新增插件：
   1. 建目录 `core/plugins/builtin/<name>/`，写 `__init__.py` 继承 `AgentPlugin`；

@@ -33,7 +33,6 @@ from base.config_views.system_configs import (
     MessageContextConfig,
     NetworkConfig,
     SecurityScanConfig,
-    SkillConfig,
     ToolConfig,
     WebUIConfig,
 )
@@ -57,9 +56,6 @@ CONFIG_VIEW_CLIENTS: dict[type, list[Path]] = {
         Path("core/tools/search_memory.py"),
         Path("core/tools/generate_image.py"),
         Path("core/services/agent.py"),
-    ],
-    SkillConfig: [
-        Path("core/tools/skill_execution.py"),
     ],
     LLMServiceConfig: [
         Path("core/services/llm.py"),
