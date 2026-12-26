@@ -9,7 +9,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | 分发范围 | 完整许可文本 | 组件数 |
 |---|---|---:|
 | 桌面 WebUI（webui-frontend） | [webui-frontend/public/third-party-licenses.txt](webui-frontend/public/third-party-licenses.txt) | 139 |
-| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 166 |
+| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 168 |
 | Android 原生库 | [webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt](webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt) | 59 |
 
 构建后，桌面端文件位于 `webui-frontend/dist/third-party-licenses.txt`；移动端 Web 文件位于 Android APK 的 `assets/public/third-party-licenses.txt`；Android 原生文件位于 `assets/third-party-licenses-android.txt`。
@@ -159,7 +159,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | tslib | 2.8.1 | 0BSD |
 | w3c-keyname | 2.2.8 | MIT |
 
-## 移动端 Web UI（webui-mobile）（166 个）
+## 移动端 Web UI（webui-mobile）（168 个）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
@@ -190,6 +190,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | @types/fs-extra | 8.1.5 | MIT |
 | @types/js-cookie | 3.0.6 | MIT |
 | @types/node | 24.13.3 | MIT |
+| @types/react | 19.2.18 | MIT |
 | @types/slice-ansi | 4.0.0 | MIT |
 | @use-gesture/core | 10.3.0 | MIT |
 | @use-gesture/react | 10.3.0 | MIT |
@@ -222,7 +223,8 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | combined-stream | 1.0.8 | MIT |
 | commander | 12.1.0 | MIT |
 | cookie | 1.1.1 | MIT |
-| cross-spawn | 7.0.6 | MIT |
+| cross-spawn | 7.1.2 | MIT |
+| csstype | 3.2.3 | MIT |
 | dayjs | 1.11.21 | MIT |
 | debug | 4.4.3 | MIT |
 | deepmerge | 4.3.1 | MIT |
@@ -289,8 +291,8 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | react-error-boundary | 6.1.2 | MIT |
 | react-fast-compare | 3.2.2 | MIT |
 | react-is | 18.3.1 | MIT |
-| react-router | 7.18.2 | MIT |
-| react-router-dom | 7.18.2 | MIT |
+| react-router | 7.18.8 | MIT |
+| react-router-dom | 7.18.8 | MIT |
 | readable-stream | 3.6.2 | MIT |
 | resize-observer-polyfill | 1.5.1 | MIT |
 | rimraf | 6.1.6 | BlueOak-1.0.0 |
@@ -300,7 +302,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | scheduler | 0.27.0 | MIT |
 | screenfull | 5.2.0 | MIT |
 | semver | 7.8.6 | ISC |
-| set-cookie-parser | 2.7.2 | MIT |
+| set-cookie-parser | 2.7.3 | MIT |
 | shebang-command | 2.0.0 | MIT |
 | shebang-regex | 3.0.0 | MIT |
 | signal-exit | 3.0.7 | ISC |
