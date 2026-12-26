@@ -1,0 +1,70 @@
+version: 2
+
+# 仅保留安全更新，并将同一生态/工作区的安全更新汇总为分组 PR。
+# open-pull-requests-limit: 0 关闭常规版本更新 PR；安全更新不受此限制。
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/webui-frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      webui-frontend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/webui-mobile"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      webui-mobile-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directory: "/webui-shared"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      webui-shared-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "gradle"
+    directory: "/webui-mobile/android"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      android-gradle-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      github-actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

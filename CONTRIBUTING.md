@@ -68,6 +68,10 @@ Windows 下将 `./gradlew` 换成 `gradlew.bat`。如果完整测试在当前平
 
 修改前后端生产依赖或 Android 原生依赖后，请重新生成并提交第三方许可清单。完整命令见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；核心步骤是先在 `webui-frontend`、`webui-mobile` 执行 `npm ci`，再运行 `python scripts/generate_third_party_notices.py`。Android 原生依赖发生变化时，先运行 `python scripts/refresh_android_third_party_dependencies.py`（需要 JDK 21、Android SDK 和 Gradle 缓存）。前端 `dist/` 为入仓构建产物，更新依赖或清单后请重新构建。
 
+## 依赖更新
+
+Dependabot 配置位于 [.github/dependabot.yml](.github/dependabot.yml)：当前对 UV、桌面端/移动端/共享 npm 工作区、Android Gradle 与 GitHub Actions 启用安全更新分组，并通过 `open-pull-requests-limit: 0` 关闭常规版本更新 PR。依赖版本变化后，请按上一节刷新许可清单；涉及生产依赖的前端更新还需要重建并提交 `webui-frontend/dist/`。
+
 ## 许可证
 
 本项目采用 [Apache License 2.0](LICENSE)。你提交到本项目的贡献将按同一许可证授权（遵循 Apache License 2.0 第 5 条）；本项目不要求单独签署贡献者许可协议。提交前请确认你有权按该许可证提供你的贡献。
