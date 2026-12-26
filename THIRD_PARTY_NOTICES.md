@@ -9,7 +9,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | 分发范围 | 完整许可文本 | 组件数 |
 |---|---|---:|
 | 桌面 WebUI（webui-frontend） | [webui-frontend/public/third-party-licenses.txt](webui-frontend/public/third-party-licenses.txt) | 139 |
-| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 167 |
+| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 166 |
 | Android 原生库 | [webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt](webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt) | 59 |
 
 构建后，桌面端文件位于 `webui-frontend/dist/third-party-licenses.txt`；移动端 Web 文件位于 Android APK 的 `assets/public/third-party-licenses.txt`；Android 原生文件位于 `assets/third-party-licenses-android.txt`。
@@ -159,7 +159,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | tslib | 2.8.1 | 0BSD |
 | w3c-keyname | 2.2.8 | MIT |
 
-## 移动端 Web UI（webui-mobile）（167 个）
+## 移动端 Web UI（webui-mobile）（166 个）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
@@ -179,6 +179,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | @ionic/utils-stream | 3.1.7 | MIT |
 | @ionic/utils-subprocess | 3.0.1 | MIT |
 | @ionic/utils-terminal | 2.3.5 | MIT |
+| @isaacs/nonrecursive-glob-match | 1.1.13 | BlueOak-1.0.0 |
 | @rc-component/mini-decimal | 1.1.4 | MIT |
 | @react-spring/animated | 9.6.1 | MIT |
 | @react-spring/core | 9.6.1 | MIT |
@@ -243,7 +244,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | function-bind | 1.1.2 | MIT |
 | get-intrinsic | 1.3.0 | MIT |
 | get-proto | 1.0.1 | MIT |
-| glob | 13.0.6 | BlueOak-1.0.0 |
+| glob | 15.0.15 | BlueOak-1.0.0 |
 | gopd | 1.2.0 | MIT |
 | graceful-fs | 4.2.11 | ISC |
 | has-symbols | 1.1.0 | MIT |
@@ -263,19 +264,17 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | kleur | 3.0.3 | MIT |
 | kleur | 4.1.5 | MIT |
 | lodash | 4.18.1 | MIT |
-| lru-cache | 11.5.2 | BlueOak-1.0.0 |
 | math-intrinsics | 1.1.0 | MIT |
 | mime-db | 1.52.0 | MIT |
 | mime-types | 2.1.35 | MIT |
-| minimatch | 10.2.6 | BlueOak-1.0.0 |
-| minipass | 7.1.3 | BlueOak-1.0.0 |
+| minimatch | 11.0.27 | BlueOak-1.0.0 |
 | ms | 2.1.3 | MIT |
 | nano-memoize | 3.0.16 | MIT |
 | native-run | 2.1.0 | MIT |
 | open | 8.4.2 | MIT |
 | package-json-from-dist | 1.0.1 | BlueOak-1.0.0 |
 | path-key | 3.1.1 | MIT |
-| path-scurry | 2.0.2 | BlueOak-1.0.0 |
+| path-scurry | 4.1.6 | BlueOak-1.0.0 |
 | pend | 1.2.0 | MIT |
 | plist | 3.1.1 | MIT |
 | prompts | 2.4.2 | MIT |
@@ -294,7 +293,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | react-router-dom | 7.18.2 | MIT |
 | readable-stream | 3.6.2 | MIT |
 | resize-observer-polyfill | 1.5.1 | MIT |
-| rimraf | 6.1.3 | BlueOak-1.0.0 |
+| rimraf | 6.1.6 | BlueOak-1.0.0 |
 | runes2 | 1.1.4 | MIT |
 | safe-buffer | 5.2.1 | MIT |
 | sax | 1.1.4 | ISC |
