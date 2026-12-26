@@ -322,7 +322,7 @@ sequenceDiagram
 
 ### 2.3.2 Agent-only 模式与回复工具
 
-默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only（`ENABLE_AGENT_ONLY`，默认全量；`AGENT_ONLY_ADMIN_PRIVATE` 可回滚为仅管理员私聊）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 显式发言（`sent` / `audit_blocked` / `send_failed` 三态），未调用则静默；若模型漏调工具却产出了最终文本，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把文本交回 `ReplySink` 发送，关闭后恢复严格沉默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；正文发送复用正常回复的 `MessageSender` 编排（Markdown 清理、表情包标签、mermaid 图片占位、长文本文字卡片降级、首段引用），与普通对话回复行为一致。思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
+默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only（`ENABLE_AGENT_ONLY`，默认全量；`AGENT_ONLY_ADMIN_PRIVATE` 可回滚为仅管理员私聊）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 发送文本（`sent` / `audit_blocked` / `send_failed` 三态），图片由 [`generate_image`](../core/tools/generate_image.py) 经 `ReplySink.send_image` 直接发送，均未发送则静默；若模型漏调工具却产出了最终文本，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把文本交回 `ReplySink` 发送，关闭后恢复严格沉默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；正文发送复用正常回复的 `MessageSender` 编排（Markdown 清理、表情包标签、mermaid 图片占位、长文本文字卡片降级、首段引用），与普通对话回复行为一致。思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
 
 ### 2.3.3 文字卡片降级
 
@@ -737,7 +737,7 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。`[图片:<id>]` 为 AI 绘图标签（独立命名空间，不经过表情包回退链）：从 `data/generated_images/` 读取 PNG 并作为图片段发送（只允许该目录内文件，缺失/被清理时静默跳过）。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。AI 绘图（`generate_image`）是独立工具：图片落盘 `data/generated_images/` 后由工具直接经当前会话适配器发送，不进入 `[表情:标签]` 表情包回退链，也不经过回复文本标签解析。
 
 | 职责 | 源码入口 |
 |------|---------|
@@ -1019,7 +1019,7 @@ systemd 服务模板（jstart.service / jstart-chromadb.service）与 logrotate 
 Agent 模式并发安全设计要点：
 
 1. `generate_reply` 不写入全局状态，仅返回本地历史副本。
-2. `commit_agent_history` 在 `send_reply` 成功后调用，受 per-conversation 锁保护。
+2. `commit_agent_history` 在文本或图片成功发送后调用，受 per-conversation 锁保护。
 3. 同一会话的多条并发消息各自持有独立 Agent 循环。
 4. 锁仅作用于 append 操作，不会序列化整个对话流程。
 5. 上下文条目缺失时（会话空闲过期、热重载 `clear_all_caches()`、LRU 清理，或会话首条消息时后台 `update_context` 尚未建条目），`commit_agent_history` 惰性重建最小条目并写入本轮历史，避免 Agent 历史静默丢失。

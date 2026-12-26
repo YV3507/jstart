@@ -24,6 +24,7 @@ import asyncio
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from base.message import OutgoingMessage
@@ -400,3 +401,139 @@ class ReplySink:
         if quota is not None:
             result_payload["quota"] = quota
         return result_payload
+
+    async def send_image(
+        self,
+        image_path: str | Path,
+        *,
+        quote_msg_id: str | int | None = None,
+        description: str = "[图片]",
+    ) -> dict[str, Any]:
+        """直接向当前会话发送一张本地图片。
+
+        独立于文本回复标签体系：不经过 ``MessageSender`` 的段解析 / 表情包
+        回退链，也不做文本审核与拟人延迟。发送成功后会占用本轮回复状态
+        （``sent`` / ``last_text``），保证 Runner 正确提交会话记忆与历史。
+        文本回复已发出时仍允许补发图片；图片发出后普通 ``send`` 会按
+        「本轮已发言一次」拒绝再次发送文本。
+        """
+        from base.message import OutgoingSegment
+        from utils.text.meme_utils import get_container_path
+
+        image = Path(image_path).absolute()
+        if not image.is_file():
+            _trace_reply("send_failed", description, detail="image_not_found")
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": False,
+                "error": "image_not_found",
+            }
+        if self.adapter is None:
+            _trace_reply("send_failed", description, detail="no_adapter")
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": False,
+                "error": "no_adapter：当前会话没有可用的协议适配器",
+            }
+
+        reply_to = quote_msg_id if quote_msg_id not in (None, "") else self.reply_to
+        reply_key = str(reply_to or "")
+        quota = None
+        if reply_key:
+            window = max(1, self._cfg_int("agent_passive_reply_window_seconds", 300))
+            max_per = max(1, self._cfg_int("agent_passive_reply_max_per_message", 5))
+            used = self._passive_counts.get(reply_key, 0)
+            remaining = max(0, max_per - used)
+            expires_in = max(0, int(window - (time.time() - self.created_at)))
+            if expires_in <= 0:
+                remaining = 0
+            quota = {
+                "remaining": remaining,
+                "window_seconds": window,
+                "expires_in": expires_in,
+            }
+            if remaining <= 0:
+                _trace_reply(
+                    "send_failed", description,
+                    detail="passive_reply_quota_exhausted",
+                )
+                return {
+                    "ok": False,
+                    "status": "send_failed",
+                    "retryable": False,
+                    "error": "passive_reply_quota_exhausted",
+                    "quota": quota,
+                }
+
+        message = OutgoingMessage(segments=[OutgoingSegment(
+            type="image",
+            data={
+                "file": str(get_container_path(image)),
+                "host_path": str(image),
+            },
+        )])
+        started = time.monotonic()
+        try:
+            result = await self.adapter.send_message(
+                self.target,
+                message,
+                is_group=self.is_group,
+                reply_to=reply_to or None,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(f"send_image 发送失败：{exc}")
+            _trace_reply(
+                "send_failed", description,
+                detail=f"{type(exc).__name__}: {exc}",
+            )
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": True,
+                "error": str(exc),
+                "delayed_ms": int((time.monotonic() - started) * 1000),
+            }
+
+        message_id = self._send_result_id(result)
+        if message_id is None:
+            _trace_reply(
+                "send_failed", description,
+                detail="adapter_returned_no_message_id",
+            )
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": True,
+                "error": "adapter_returned_no_message_id",
+                "delayed_ms": int((time.monotonic() - started) * 1000),
+            }
+
+        if not self.sent:
+            self.sent = True
+            self.last_text = description or "[图片]"
+        self._sent_ids.append(message_id)
+        if reply_key:
+            self._passive_counts[reply_key] = self._passive_counts.get(reply_key, 0) + 1
+            if quota is not None:
+                quota = {
+                    **quota,
+                    "remaining": max(0, quota["remaining"] - 1),
+                }
+        _trace_reply(
+            "sent", description, message_id=message_id,
+            detail={"type": "image", "path": str(image)},
+        )
+        logger.success(f"Agent 图片已发送 {self.target}（{image.name}）")
+        payload: dict[str, Any] = {
+            "ok": True,
+            "status": "sent",
+            "message_id": message_id,
+            "delayed_ms": int((time.monotonic() - started) * 1000),
+        }
+        if quota is not None:
+            payload["quota"] = quota
+        return payload

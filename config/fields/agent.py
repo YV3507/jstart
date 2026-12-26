@@ -277,7 +277,7 @@ ENABLE_AGNES_IMAGE = False
 """是否启用 AI 图像生成工具（generate_image）。
 
 启用后 Agent 可在用户要求画图时调用 Agnes AI 图像接口生成图片，
-图片落盘到 data/generated_images/，并通过 [表情:gen:<id>] 标签走正常回复管线发送。
+图片落盘到 data/generated_images/，由工具直接发送给当前会话用户。
 """
 
 AGNES_API_KEY = ""

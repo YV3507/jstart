@@ -2,7 +2,9 @@
 """agent-only 回复通道（core/reply_sink.py）与 send_reply 工具测试。"""
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -143,6 +145,87 @@ class TestReplySinkSend(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "sent")
         self.assertEqual(result["delayed_ms"], 500)
         sleep_mock.assert_awaited_once_with(0.5)
+
+
+class TestReplySinkSendImage(unittest.IsolatedAsyncioTestCase):
+    async def test_send_image_success(self):
+        sink = _sink()
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "out.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
+            container_file = Path("/container/out.png")
+            with patch(
+                "utils.text.meme_utils.get_container_path",
+                return_value=container_file,
+            ):
+                result = await sink.send_image(image, description="[图片] 猫")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["message_id"], "MSG_1")
+        self.assertTrue(sink.sent)
+        self.assertEqual(sink.last_text, "[图片] 猫")
+        call = sink.adapter.calls[0]
+        self.assertEqual(call["target"], "qq:u:123")
+        self.assertEqual(call["reply_to"], "EVENT_1")
+        message = call["message"]
+        self.assertIsInstance(message, OutgoingMessage)
+        self.assertEqual(len(message.segments), 1)
+        segment = message.segments[0]
+        self.assertEqual(segment.type, "image")
+        self.assertEqual(segment.data["file"], str(container_file))
+        self.assertEqual(segment.data["host_path"], str(image.absolute()))
+
+    async def test_missing_image_rejected(self):
+        sink = _sink()
+        with tempfile.TemporaryDirectory() as tmp:
+            result = await sink.send_image(Path(tmp) / "missing.png")
+
+        self.assertEqual(result["status"], "send_failed")
+        self.assertEqual(result["error"], "image_not_found")
+        self.assertFalse(sink.sent)
+        self.assertEqual(sink.adapter.calls, [])
+
+    async def test_no_adapter_rejected(self):
+        sink = _sink(adapter=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "out.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n")
+            result = await sink.send_image(image)
+
+        self.assertEqual(result["status"], "send_failed")
+        self.assertIn("no_adapter", result["error"])
+        self.assertFalse(sink.sent)
+
+    async def test_adapter_without_message_id_marks_failure(self):
+        sink = _sink(adapter=_FakeAdapter(result=None))
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "out.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n")
+            with patch(
+                "utils.text.meme_utils.get_container_path", return_value=Path("/x.png")
+            ):
+                result = await sink.send_image(image)
+
+        self.assertEqual(result["status"], "send_failed")
+        self.assertTrue(result["retryable"])
+        self.assertFalse(sink.sent)
+
+    async def test_image_allowed_after_text_reply(self):
+        sink = _sink()
+        await sink.send("你好")
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "out.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n")
+            with patch(
+                "utils.text.meme_utils.get_container_path", return_value=Path("/x.png")
+            ):
+                result = await sink.send_image(image)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(sink.adapter.calls), 2)
+        # 原有的文本仍然保留为最终回复文本
+        self.assertEqual(sink.last_text, "你好")
 
 
 class TestReplySinkAudit(unittest.IsolatedAsyncioTestCase):

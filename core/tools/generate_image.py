@@ -3,9 +3,9 @@
 
 职责：
   通过 Agnes AI 的 OpenAI 兼容图像接口（``POST /v1/images/generations``）
-  按文本描述生成图片，保存到 ``data/generated_images/``，并返回
-  ``[图片:<id>]`` 标签。模型需把该标签放进 send_reply 正文，由回复管线
-  解析为图片段发给用户（独立标签命名空间，不经过表情包回退链）。
+  按文本描述生成图片，保存到 ``data/generated_images/``，然后直接通过
+  当前会话适配器把图片发送给用户。图片发送独立于回复文本标签体系，
+  不经过 ``MessageSender`` 段解析，也不依赖表情包目录或回退链。
 
 设计：
   - 文生图（text-to-image）；图生图留待后续版本
@@ -23,6 +23,7 @@ from typing import Any
 from base.config_view_base import get_config_view
 from base.tool_base import BaseTool
 from core.config_view import ToolConfig
+from core.reply_sink import get_reply_sink
 from utils.infra.logger import logger
 from utils.media.generated_images import save_generated_image
 from utils.network.http_client import build_async_client
@@ -126,14 +127,15 @@ class GenerateImageTool(BaseTool):
     """AI 绘图工具（Agnes Image 2.5 Flash）。
 
     当用户要求画图、生成图片、绘制插画/海报/头像等视觉内容时调用。
-    返回的文本中包含 ``[图片:<id>]`` 标签——必须把该标签放进
-    send_reply 的回复正文里，图片才会真正发送给用户。
+    生成结果由本工具直接发送给当前会话用户，不需要也不支持通过
+    send_reply 携带图片标签发送。
     """
 
     name = "generate_image"
     description = (
-        "根据文字描述生成图片（AI 绘图）。当用户要求画图、生成图片、做一个插画/海报/头像/视觉素材时调用。"
-        "返回结果中的 [图片:<id>] 标签必须原样放进 send_reply 的 text 里，图片才会发送给用户。"
+        "根据文字描述生成图片（AI 绘图）并直接发送给当前会话的用户。"
+        "当用户要求画图、生成图片、做一个插画/海报/头像/视觉素材时调用。"
+        "图片由本工具直接发出，不需要用 send_reply 携带标签；如需补充文字说明请先调用 send_reply。"
     )
     parameters = {
         "type": "object",
@@ -184,6 +186,10 @@ class GenerateImageTool(BaseTool):
         if ratio not in _ALLOWED_RATIOS:
             ratio = "1:1"
 
+        sink = get_reply_sink()
+        if sink is None or getattr(sink, "adapter", None) is None:
+            return "当前不在可发送的会话上下文中，无法直接发送图片。"
+
         conversation_id = str(kwargs.get("conversation_id") or "")
         cooldown = float(getattr(cfg, "agnes_image_cooldown_seconds", 30) or 0)
         if cooldown > 0 and conversation_id:
@@ -207,17 +213,30 @@ class GenerateImageTool(BaseTool):
 
         suffix = _detect_image_suffix(raw) or ".png"
         try:
-            gen_id = save_generated_image(raw, suffix)
+            image_path = save_generated_image(raw, suffix)
         except Exception as e:
             logger.error(f"generate_image 保存图片失败: {e}")
             return "图片生成成功但保存失败，请稍后再试。"
 
+        try:
+            send_result = await sink.send_image(
+                image_path,
+                description=f"[图片] {prompt[:80]}",
+            )
+        except Exception as e:  # 发送异常不向 Agent 抛出
+            logger.error(f"generate_image 直接发送异常: {type(e).__name__}: {e}")
+            return "图片已生成，但直接发送失败，请稍后再试。"
+        if not isinstance(send_result, dict) or not send_result.get("ok"):
+            error = send_result.get("error") if isinstance(send_result, dict) else ""
+            logger.warning(f"generate_image 直接发送失败: {error}")
+            return f"图片已生成，但直接发送失败：{error or '未知错误'}，请稍后再试。"
+
         logger.info(
-            f"generate_image 成功: id={gen_id}, size={len(raw)} bytes, "
-            f"档位={size}, 比例={ratio}, prompt={prompt[:40]}"
+            f"generate_image 成功并已直接发送: size={len(raw)} bytes, "
+            f"档位={size}, 比例={ratio}, prompt={prompt[:40]}, "
+            f"message_id={send_result.get('message_id')}"
         )
         return (
-            f"图片已生成（{size} / {ratio}，{len(raw) // 1024}KB）。"
-            f"请把标签 [图片:{gen_id}] 原样放进 send_reply 的 text 中发送给用户，"
-            f"标签前后可搭配一句自然的文字说明。"
+            f"图片已生成并直接发送给用户（{size} / {ratio}，{len(raw) // 1024}KB）。"
+            "图片由本工具直接发出，无需再调用 send_reply 发送这张图片或任何图片标签。"
         )
