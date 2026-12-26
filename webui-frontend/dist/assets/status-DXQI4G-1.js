@@ -1,1 +1,0 @@
-import{n as e}from"./request-f3sn1rQh.js";var t=t=>e.get(`/status/`,{params:t}),n=()=>e.get(`/status/protocols`);export{t as n,n as t};

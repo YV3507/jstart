@@ -123,6 +123,7 @@ python scripts/build_webui.py
 ## 📄 许可证
 
 本项目基于 [Apache License 2.0](LICENSE) 开源，版权与第三方内容说明见 [NOTICE](NOTICE)。
+第三方组件、版本及其完整许可文本见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，并随前端构建产物和 Android APK 分发。
 
 ## 🔐 安全
 

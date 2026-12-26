@@ -1,0 +1,768 @@
+{
+  "generated_by": "scripts/refresh_android_third_party_dependencies.py",
+  "configuration": "webui-mobile/android :app releaseRuntimeClasspath",
+  "artifact_count": 59,
+  "artifacts": [
+    {
+      "coordinate": "androidx.activity:activity:1.11.0",
+      "version": "1.11.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.annotation:annotation-experimental:1.4.1",
+      "version": "1.4.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.annotation:annotation-jvm:1.8.1",
+      "version": "1.8.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.annotation:annotation:1.8.1",
+      "version": "1.8.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.appcompat:appcompat-resources:1.7.1",
+      "version": "1.7.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.appcompat:appcompat:1.7.1",
+      "version": "1.7.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.arch.core:core-common:2.2.0",
+      "version": "2.2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.arch.core:core-runtime:2.2.0",
+      "version": "2.2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.camera:camera-camera2:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.camera:camera-core:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0",
+        "BSD-3-Clause"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0",
+        "BSD License"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt",
+        "https://chromium.googlesource.com/libyuv/libyuv/+/refs/heads/main/README.chromium"
+      ],
+      "extra_notices": [
+        "libyuv"
+      ]
+    },
+    {
+      "coordinate": "androidx.camera:camera-lifecycle:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.camera:camera-video:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.camera:camera-view:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.collection:collection-jvm:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.collection:collection:1.4.2",
+      "version": "1.4.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.concurrent:concurrent-futures-ktx:1.1.0",
+      "version": "1.1.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.concurrent:concurrent-futures:1.1.0",
+      "version": "1.1.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.coordinatorlayout:coordinatorlayout:1.3.0",
+      "version": "1.3.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.core:core-ktx:1.17.0",
+      "version": "1.17.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.core:core-splashscreen:1.2.0",
+      "version": "1.2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.core:core-viewtree:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.core:core:1.17.0",
+      "version": "1.17.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.cursoradapter:cursoradapter:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.customview:customview:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.drawerlayout:drawerlayout:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.emoji2:emoji2-views-helper:1.3.0",
+      "version": "1.3.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.emoji2:emoji2:1.3.0",
+      "version": "1.3.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.exifinterface:exifinterface:1.3.2",
+      "version": "1.3.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.fragment:fragment:1.8.9",
+      "version": "1.8.9",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.interpolator:interpolator:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-common:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-livedata-core:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-livedata:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-process:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-runtime:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.lifecycle:lifecycle-viewmodel:2.6.2",
+      "version": "2.6.2",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.loader:loader:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.profileinstaller:profileinstaller:1.4.0",
+      "version": "1.4.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.resourceinspection:resourceinspection-annotation:1.0.1",
+      "version": "1.0.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.savedstate:savedstate:1.2.1",
+      "version": "1.2.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.startup:startup-runtime:1.1.1",
+      "version": "1.1.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.tracing:tracing-ktx:1.2.0",
+      "version": "1.2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.tracing:tracing:1.2.0",
+      "version": "1.2.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+      "version": "1.1.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.vectordrawable:vectordrawable:1.1.0",
+      "version": "1.1.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.versionedparcelable:versionedparcelable:1.1.1",
+      "version": "1.1.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.viewpager:viewpager:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "androidx.webkit:webkit:1.14.0",
+      "version": "1.14.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "com.google.auto.value:auto-value-annotations:1.6.3",
+      "version": "1.6.3",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [],
+      "license_urls": []
+    },
+    {
+      "coordinate": "com.google.guava:listenablefuture:1.0",
+      "version": "1.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [],
+      "license_urls": []
+    },
+    {
+      "coordinate": "com.google.zxing:core:3.5.3",
+      "version": "3.5.3",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [],
+      "license_urls": []
+    },
+    {
+      "coordinate": "org.apache.cordova:framework:14.0.1",
+      "version": "14.0.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "Apache License, Version 2.0"
+      ],
+      "license_urls": [
+        "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jetbrains.kotlin:kotlin-stdlib:2.0.21",
+      "version": "2.0.21",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1",
+      "version": "1.8.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.1",
+      "version": "1.8.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1",
+      "version": "1.8.1",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jetbrains:annotations:23.0.0",
+      "version": "23.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "license_urls": [
+        "https://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    },
+    {
+      "coordinate": "org.jspecify:jspecify:1.0.0",
+      "version": "1.0.0",
+      "license_ids": [
+        "Apache-2.0"
+      ],
+      "license_names": [
+        "The Apache License, Version 2.0"
+      ],
+      "license_urls": [
+        "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      ]
+    }
+  ]
+}
