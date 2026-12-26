@@ -8,14 +8,14 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 
 | 分发范围 | 完整许可文本 | 组件数 |
 |---|---|---:|
-| 桌面 WebUI（webui-frontend） | [webui-frontend/public/third-party-licenses.txt](webui-frontend/public/third-party-licenses.txt) | 139 |
-| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 168 |
+| 桌面 WebUI（webui-frontend） | [webui-frontend/public/third-party-licenses.txt](webui-frontend/public/third-party-licenses.txt) | 140 |
+| 移动端 Web UI（webui-mobile） | [webui-mobile/public/third-party-licenses.txt](webui-mobile/public/third-party-licenses.txt) | 167 |
 | Android 原生库 | [webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt](webui-mobile/android/app/src/main/assets/third-party-licenses-android.txt) | 59 |
 
 构建后，桌面端文件位于 `webui-frontend/dist/third-party-licenses.txt`；移动端 Web 文件位于 Android APK 的 `assets/public/third-party-licenses.txt`；Android 原生文件位于 `assets/third-party-licenses-android.txt`。
 两个 Web 构建还会包含根目录 `LICENSE` 与 `NOTICE` 的副本。
 
-## 桌面 WebUI（webui-frontend）（139 个）
+## 桌面 WebUI（webui-frontend）（140 个）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
@@ -98,6 +98,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | @rc-component/upload | 1.1.0 | MIT |
 | @rc-component/util | 1.10.0 | MIT |
 | @rc-component/virtual-list | 1.0.2 | MIT |
+| @types/react | 19.2.14 | MIT |
 | @uiw/codemirror-extensions-basic-setup | 4.25.11 | MIT |
 | @uiw/react-codemirror | 4.25.11 | MIT |
 | @xterm/addon-fit | 0.11.0 | MIT |
@@ -159,7 +160,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | tslib | 2.8.1 | 0BSD |
 | w3c-keyname | 2.2.8 | MIT |
 
-## 移动端 Web UI（webui-mobile）（168 个）
+## 移动端 Web UI（webui-mobile）（167 个）
 
 | 组件 | 版本 | 许可证 |
 |---|---|---|
@@ -207,7 +208,7 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | async-validator | 4.2.5 | MIT |
 | asynckit | 0.4.0 | MIT |
 | at-least-node | 1.0.0 | ISC |
-| axios | 1.19.0 | MIT |
+| axios | 1.22.0 | MIT |
 | balanced-match | 4.0.4 | MIT |
 | base64-js | 1.5.1 | MIT |
 | big-integer | 1.6.52 | Unlicense |
@@ -280,7 +281,6 @@ Jstart 自有代码、文档和品牌素材按仓库根目录 [LICENSE](LICENSE)
 | pend | 1.2.0 | MIT |
 | plist | 3.1.1 | MIT |
 | prompts | 2.4.2 | MIT |
-| proxy-from-env | 2.1.0 | MIT |
 | qrcode.react | 4.2.0 | ISC |
 | rc-field-form | 1.44.0 | MIT |
 | rc-motion | 2.9.5 | MIT |
