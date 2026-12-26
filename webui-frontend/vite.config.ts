@@ -1,8 +1,13 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { ViteImageOptimizer } from 'vite-plugin-image-optimizer'
 import viteCompression from 'vite-plugin-compression'
 import { fileURLToPath, URL } from 'node:url'
+
+// 仅开发服务器使用：默认本地后端，可在 .env.local 中用 VITE_DEV_PROXY_TARGET 覆盖
+const devProxyTarget =
+  loadEnv('development', process.cwd(), 'VITE_').VITE_DEV_PROXY_TARGET ||
+  'http://127.0.0.1:8080'
 
 export default defineConfig({
   plugins: [
@@ -39,7 +44,7 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8080',   // 远程后端地址
+        target: devProxyTarget,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, '/webui/api'),
       },

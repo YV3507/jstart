@@ -3,6 +3,8 @@ name = "jstart"
 version = "0.1.0"
 description = "多协议智能对话机器人（QQ / 微信），基于 LLM + 协议前置架构"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10, <3.14"
 dependencies = [
     "nonebot2[fastapi]>=2.4.0",
@@ -32,6 +34,11 @@ dependencies = [
     "prometheus-client>=0.21.0",
     "Pillow>=10.0.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/YV3507/jstart"
+Repository = "https://github.com/YV3507/jstart"
+Issues = "https://github.com/YV3507/jstart/issues"
 
 [project.optional-dependencies]
 dev = [

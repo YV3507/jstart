@@ -8,6 +8,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-FTS5-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 当前内置 **OneBot V11**（QQ）、**WeChat**（微信）与 **QQ 官方机器人 QQBot** 三个协议适配器：OneBot 可接入 QQ 生态（NapCat / LLOneBot），WeChat 走 iLink 桥接，QQBot 直连官方开放平台（WebSocket / Webhook）。协议抽象层使得添加新平台（Telegram、Discord 等）无需修改业务代码；所有业务逻辑只依赖 `base/` 中的协议抽象，平台身份统一为命名空间字符串（如 `qq:u:` / `qqbot:u:` / `wechat:u:`）。
 
@@ -59,7 +60,7 @@ flowchart LR
 | **Agent 主动回复** | `send_reply` / `wait` 工具 + 会话 inbox：回复成为显式动作（不调用即静默），可感知思考期间的新消息；拟人延迟、被动回复配额与决策闸门均可配置，默认私聊与群聊全量启用（`AGENT_ONLY_ADMIN_PRIVATE` 可回滚为仅管理员私聊） |
 | **表情包系统** | SQLite 本地库 + 五级回退链（本地 → 商城 → 小黄豆 → emoji → 静默），自动收集 / 学习 |
 | **热重载** | `/重载服务` 运行时更新绝大多数配置，事务性回滚，自动清理缓存 |
-| **配置预设** | 内置 `minimal` / `balanced` / `full` 三套场景预设，启动自动应用（默认满配置，bot 进程自身常驻约 170 MB；任意字段可被 env / WebUI 单独覆盖 |
+| **配置预设** | 内置 `minimal` / `balanced` / `full` 三套场景预设，启动自动应用（默认满配置，bot 进程自身常驻约 170 MB；任意字段可被 env / WebUI 单独覆盖） |
 | **WebUI** | FastAPI + React 管理后台（桌面端 + Android APK 双端，共享 `webui-shared/`）：状态监控、Agent 运行观测面板（LLM/工具/耗时/token/兜底，聚合 `logs/agent.log`）、协议监测（OneBot / 微信 / 官方 QQ Bot 分协议在线状态）、实时日志（xterm 终端流）、配置编辑与备份、来源选择器（从最近消息添加 QQ 号 / 群号）、表情包 / 记忆 / 微信管理、文件管理 |
 | **运维脚本** | `botctl`（systemd 管理 / 记忆导出 / ChromaDB 容器）、`init_env.py`（.env 一键生成引导）、`build_webui.py`（前端一键构建，跨平台） |
 
@@ -116,3 +117,18 @@ python scripts/build_webui.py
 | **新用户** | [快速开始](docs/quick-start.md) → [命令参考](docs/commands.md) |
 | **开发者** | [架构设计](docs/architecture.md) → [二次开发指南](docs/dev-guide.md) |
 | **运维** | [架构设计](docs/architecture.md) → [`config/fields/`](config/fields/) |
+
+---
+
+## 📄 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源，版权与第三方内容说明见 [NOTICE](NOTICE)。
+
+## 🔐 安全
+
+请勿在公开 Issue 或 PR 中披露漏洞细节、真实凭据或个人数据。漏洞请通过
+[GitHub 私密漏洞报告](https://github.com/YV3507/jstart/security/advisories/new) 提交，详见 [SECURITY.md](SECURITY.md)。
+
+## 🤝 参与贡献
+
+欢迎提交 Issue 和 Pull Request。开发和测试说明见 [CONTRIBUTING.md](CONTRIBUTING.md)，参与项目即表示同意遵守[行为准则](CODE_OF_CONDUCT.md)。

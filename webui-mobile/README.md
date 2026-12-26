@@ -10,10 +10,11 @@ React 19 + TypeScript + Vite 8 + antd-mobile 5 + Capacitor 8.5 + Java 平台插�
 
 ```bash
 npm install
-npm run dev     # 开发服务器 http://localhost:3001，Vite 代理 /api → 远程后端
+npm run dev     # 开发服务器 http://localhost:3001，Vite 代理 /api → 本地后端
 ```
 
-开发环境代理目标在 `vite.config.ts` 中配置（当前为 `http://127.0.0.1:8080`）。
+开发环境代理目标默认为 `http://127.0.0.1:8080`，可在 `webui-mobile/.env.local` 中用
+`VITE_DEV_PROXY_TARGET=http://<你的后端地址>` 覆盖（该文件已被忽略，不要提交真实生产地址或凭据）。
 
 ## 构建 APK
 

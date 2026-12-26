@@ -1,0 +1,44 @@
+name: 问题反馈
+description: 报告一个可以复现的缺陷（请勿粘贴真实密钥、账号或聊天记录）
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue。安全问题不要公开发布，请通过 [SECURITY.md](https://github.com/YV3507/jstart/blob/main/SECURITY.md) 中的私密渠道报告。
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你期望发生什么？实际发生了什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      placeholder: "例如 0.1.0 / 4072bcb"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 环境与脱敏日志
+      description: 请删除 API Key、QQ 号、群号、微信/QQBot 标识、服务器地址、聊天记录等敏感信息后再粘贴。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issue，并确认内容中不含真实密钥、账号或个人数据。
+          required: true
