@@ -3,6 +3,7 @@
 
 import base64
 import json
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -287,8 +288,12 @@ class TestGenerateImageTool(unittest.IsolatedAsyncioTestCase):
     async def test_cooldown_cache_prunes_expired_conversations(self):
         sink = _FakeSink()
         client = _FakeClient(_FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}))
+        expired_at = time.monotonic() - 1000
         gen_mod._last_generate_at.update(
-            {f"old-{i}": 0.0 for i in range(gen_mod._COOLDOWN_CACHE_LIMIT + 1)}
+            {
+                f"old-{i}": expired_at
+                for i in range(gen_mod._COOLDOWN_CACHE_LIMIT + 1)
+            }
         )
         with patch.object(gen_mod, "_get_cfg", return_value=_cfg()), patch.object(
             gen_mod, "build_async_client", return_value=client
