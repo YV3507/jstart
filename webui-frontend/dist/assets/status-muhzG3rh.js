@@ -1,1 +1,0 @@
-import{l as e}from"./index-C-SjVVsW.js";var t=t=>e.get(`/status/`,{params:t}),n=()=>e.get(`/status/protocols`);export{t as n,n as t};

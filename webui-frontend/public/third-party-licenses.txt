@@ -3445,7 +3445,7 @@ SOFTWARE.
 
 ================================================================================
 [129] Package: react-router
-Version: 7.14.0
+Version: 7.18.8
 License: MIT
 Repository: https://github.com/remix-run/react-router
 License text source: Bundled license files: LICENSE.md
@@ -3477,7 +3477,7 @@ SOFTWARE.
 
 ================================================================================
 [130] Package: react-router-dom
-Version: 7.14.0
+Version: 7.18.8
 License: MIT
 Repository: https://github.com/remix-run/react-router
 License text source: Bundled license files: LICENSE.md
@@ -3569,7 +3569,7 @@ SOFTWARE.
 
 ================================================================================
 [133] Package: set-cookie-parser
-Version: 2.7.2
+Version: 2.7.3
 License: MIT
 Repository: nfriedly/set-cookie-parser
 License text source: Bundled license files: LICENSE
