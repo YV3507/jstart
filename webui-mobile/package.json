@@ -11,7 +11,7 @@
   "dependencies": {
     "@capacitor/android": "^8.5.0",
     "@capacitor/app": "^8.1.1",
-    "@capacitor/cli": "^8.5.0",
+    "@capacitor/cli": "^8.7.2",
     "@capacitor/core": "^8.5.0",
     "amfe-flexible": "^2.2.1",
     "antd-mobile": "^5.41.0",
