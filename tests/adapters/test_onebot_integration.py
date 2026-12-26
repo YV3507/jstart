@@ -122,6 +122,13 @@ class TestOneBotBotAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info.nickname, "TestBot")
         self.assertEqual(adapter.self_id, "qq:u:10086")
 
+    def test_capabilities_include_media(self):
+        from adapters.onebot_v11.bot import OneBotBotAdapter
+        from base.bot_protocol import CAP_SEND_MEDIA
+
+        adapter = OneBotBotAdapter(self._create_mock_bot())
+        self.assertIn(CAP_SEND_MEDIA, adapter.capabilities)
+
     async def test_send_group_message(self):
         mock_bot = self._create_mock_bot()
         from adapters.onebot_v11.bot import OneBotBotAdapter

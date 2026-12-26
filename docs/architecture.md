@@ -322,7 +322,7 @@ sequenceDiagram
 
 ### 2.3.2 Agent-only 模式与回复工具
 
-默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only（`ENABLE_AGENT_ONLY`，默认全量；`AGENT_ONLY_ADMIN_PRIVATE` 可回滚为仅管理员私聊）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 发送文本（`sent` / `audit_blocked` / `send_failed` 三态），图片由 [`generate_image`](../core/tools/generate_image.py) 经 `ReplySink.send_image` 直接发送，均未发送则静默；若模型漏调工具却产出了最终文本，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把文本交回 `ReplySink` 发送，关闭后恢复严格沉默。审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；正文发送复用正常回复的 `MessageSender` 编排（Markdown 清理、表情包标签、mermaid 图片占位、长文本文字卡片降级、首段引用），与普通对话回复行为一致。思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
+默认管线在 `generate_reply` 生成文本、`audit_output` 审核、`send_reply` 发送。Agent-only（`ENABLE_AGENT_ONLY`，默认全量；`AGENT_ONLY_ADMIN_PRIVATE` 可回滚为仅管理员私聊）改为：`pipeline/runner.py` 在准入前 8 步之后进入 `_run_agent_only()`，由 [`core/agent_session.py`](../core/agent_session.py) 的会话层（同会话串行锁 + 有界 inbox + 快照）与 [`core/event_bus.py`](../core/event_bus.py) 的事件总线承载；Agent 通过 [`core/tools/send_reply.py`](../core/tools/send_reply.py) 发送文本（`sent` / `audit_blocked` / `send_failed` 三态），图片由 [`generate_image`](../core/tools/generate_image.py) 经 `ReplySink.send_image` 发送；同一轮文本最多一条，可在图片前或图片后发送，均未发送则静默；若模型漏调 `send_reply` 却产出了最终文本，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把文本交回 `ReplySink` 发送，关闭后恢复严格沉默。文本审核、被动回复配额与拟人延迟在 [`core/reply_sink.py`](../core/reply_sink.py) 内统一执行；文本发送复用正常回复的 `MessageSender` 编排（Markdown 清理、表情包标签、mermaid 图片占位、长文本文字卡片降级、首段引用），与普通对话回复行为一致。图片发送经 `MessageSender` 的已解析段入口复用全局限流与发送重试，同样遵守被动回复配额和拟人延迟，但不做文本审核或正文标签解析。思考期间新消息由 `AgentSession.drain_pending()` 在 LLM 调用边界注入。P1/P2 另有 `wait` 工具、决策闸门（[`core/agent_gate.py`](../core/agent_gate.py)）与每日 token 预算（[`core/agent_budget.py`](../core/agent_budget.py)），进度见 [TODO](TODO.md)。
 
 ### 2.3.3 文字卡片降级
 
@@ -737,7 +737,7 @@ WebUI 管理接口通过 `MemoryAdminService` Protocol（`base/interfaces.py`，
 
 ### 4.2 表情包 (SQLite)
 
-表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。AI 绘图（`generate_image`）是独立工具：图片落盘 `data/generated_images/` 后由工具直接经当前会话适配器发送，不进入 `[表情:标签]` 表情包回退链，也不经过回复文本标签解析。
+表情包系统使用 SQLite 存储元数据、三级 JSON 映射表（emoji/face/mface）。LLM 输出中的 `[表情:标签]` 标记通过**五级回退链**实现文本-表情交替发送：本地图片 → QQ 商城表情 → QQ 小黄豆 → Unicode emoji → 静默（无匹配则跳过该片段）。mface 商城表情发送失败时走**短退避**重试（区别于限流的"长退避"），3 次仍失败则降级为对应文本片段补发（`pipeline/message_sender.py`）。AI 绘图（`generate_image`）是独立工具：图片落盘 `data/generated_images/` 后由工具经 `ReplySink.send_image` 发送；该路径复用 `MessageSender` 的全局限流与重试，但不进入 `[表情:标签]` 表情包回退链，也不经过回复文本标签解析或文本审核。
 
 | 职责 | 源码入口 |
 |------|---------|

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from base.bot_protocol import CAP_SEND_TEXT
 from core.tools import generate_image as gen_mod
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -143,6 +144,16 @@ class TestGenerateImageTool(unittest.IsolatedAsyncioTestCase):
         self.assertIn("会话上下文", result)
         self.assertEqual(client.posts, [])
 
+    async def test_unsupported_media_protocol_does_not_call_api(self):
+        sink = _FakeSink()
+        sink.adapter = SimpleNamespace(capabilities=frozenset({CAP_SEND_TEXT}))
+        result, client, save_mock, _ = await self._run(
+            _cfg(), _FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}), sink=sink,
+        )
+        self.assertIn("不支持发送图片", result)
+        self.assertEqual(client.posts, [])
+        save_mock.assert_not_called()
+
     async def test_success_sends_image_directly_without_tag(self):
         result, client, save_mock, sink = await self._run(
             _cfg(), _FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}),
@@ -175,6 +186,22 @@ class TestGenerateImageTool(unittest.IsolatedAsyncioTestCase):
         self.assertIn("adapter_returned_no_message_id", result)
         save_mock.assert_called_once()
 
+    async def test_non_retryable_send_failure_does_not_ask_to_retry_later(self):
+        sink = _FakeSink(
+            result={
+                "ok": False,
+                "status": "send_failed",
+                "retryable": False,
+                "error": "passive_reply_quota_exhausted",
+                "hint": "同一消息的被动回复次数已达上限，可等待新消息或保持沉默",
+            }
+        )
+        result, _, _, _ = await self._run(
+            _cfg(), _FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}), sink=sink,
+        )
+        self.assertIn("被动回复次数已达上限", result)
+        self.assertNotIn("请稍后再试", result)
+
     async def test_send_exception_returns_friendly_text(self):
         sink = _FakeSink(exc=RuntimeError("boom"))
         result, _, _, _ = await self._run(
@@ -202,6 +229,16 @@ class TestGenerateImageTool(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(client.posts[0]["json"]["size"], "1K")
         self.assertEqual(client.posts[0]["json"]["ratio"], "1:1")
+
+    async def test_base_url_with_trailing_slash_does_not_duplicate_v1(self):
+        _, client, _, _ = await self._run(
+            _cfg(agnes_base_url="https://api.agnes-ai.com/v1/"),
+            _FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}),
+        )
+        self.assertEqual(
+            client.posts[0]["url"],
+            "https://api.agnes-ai.com/v1/images/generations",
+        )
 
     async def test_401_returns_auth_error(self):
         result, _, _, _ = await self._run(
@@ -246,3 +283,19 @@ class TestGenerateImageTool(unittest.IsolatedAsyncioTestCase):
     async def test_network_error_returns_friendly_text(self):
         result, _, _, _ = await self._run(_cfg(), RuntimeError("boom"))
         self.assertIn("图片生成失败", result)
+
+    async def test_cooldown_cache_prunes_expired_conversations(self):
+        sink = _FakeSink()
+        client = _FakeClient(_FakeResponse(200, {"data": [{"b64_json": PNG_B64}]}))
+        gen_mod._last_generate_at.update(
+            {f"old-{i}": 0.0 for i in range(gen_mod._COOLDOWN_CACHE_LIMIT + 1)}
+        )
+        with patch.object(gen_mod, "_get_cfg", return_value=_cfg()), patch.object(
+            gen_mod, "build_async_client", return_value=client
+        ), patch.object(gen_mod, "get_reply_sink", return_value=sink), patch.object(
+            gen_mod, "save_generated_image", return_value=IMAGE_PATH
+        ):
+            result = await gen_mod.GenerateImageTool().execute(prompt="猫", conversation_id="c1")
+        self.assertIn("直接发送给用户", result)
+        self.assertNotIn("old-0", gen_mod._last_generate_at)
+        self.assertIn("c1", gen_mod._last_generate_at)

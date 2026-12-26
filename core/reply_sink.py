@@ -14,7 +14,8 @@
   3. 发送：通过当前适配器发送一条消息，返回三态结果供模型与会话层判断。
 
 约束：
-  - 一次会话轮次内最多成功发送一条（``send_reply`` 一次调用只发一条）。
+  - 一次会话轮次内最多成功发送一条文本；图片由独立工具发送，文本可先于或后于图片。
+  - 图片发送复用发送层的限流与重试，并遵循拟人延迟；但不经过文本审核与正文解析。
   - 替代文案在「本轮第一次被拦截」时发送一次；第二次被拦截只返回状态。
 """
 
@@ -85,6 +86,8 @@ class ReplySink:
 
     # 运行态
     sent: bool = False
+    text_sent: bool = False
+    image_sent: bool = False
     last_text: str = ""
     _blocked_count: int = 0
     _transport_failures: int = 0
@@ -243,13 +246,13 @@ class ReplySink:
                 "retryable": False,
                 "error": "empty text",
             }
-        if self.sent:
+        if self.text_sent:
             _trace_reply("already_sent", content)
             return {
                 "ok": False,
                 "status": "send_failed",
                 "retryable": False,
-                "error": "already_sent：本轮已发言一次，不能重复发送",
+                "error": "already_sent：本轮已发送一条文本消息，不能重复发送",
             }
         if self.adapter is None:
             _trace_reply("send_failed", content, detail="no_adapter")
@@ -331,26 +334,7 @@ class ReplySink:
                 "hint": "审核服务暂不可用，按安全优先未发送；可稍后重试或保持沉默",
             }
 
-        delay = 0.0
-        if self.pacing_enabled:
-            delay = compute_delay(
-                content,
-                chars_per_sec=self._cfg_float("human_pacing_chars_per_sec", DEFAULT_CHARS_PER_SEC),
-                min_delay=self._cfg_float("human_pacing_min_delay", DEFAULT_MIN_DELAY),
-                max_delay=self._cfg_float("human_pacing_max_delay", DEFAULT_MAX_DELAY),
-                jitter=self._cfg_float("human_pacing_jitter", DEFAULT_JITTER),
-            )
-            if delay > 0 and self._cfg_bool("typing_indicator_enabled", False):
-                send_typing = getattr(self.adapter, "send_typing", None)
-                if callable(send_typing):
-                    try:
-                        await send_typing(
-                            self.target, seconds=max(1, round(delay))
-                        )
-                    except Exception as exc:  # 指示是尽力而为，不影响发送
-                        logger.debug(f"输入中指示发送失败（忽略）：{exc}")
-            if delay > 0:
-                await asyncio.sleep(delay)
+        delay = await self._apply_pacing(content)
 
         try:
             result = await self._deliver(content, quote_msg_id=quote_msg_id)
@@ -381,6 +365,7 @@ class ReplySink:
             }
 
         self.sent = True
+        self.text_sent = True
         self.last_text = content
         _trace_reply("sent", content, message_id=message_id)
         self._sent_ids.append(message_id)
@@ -411,24 +396,14 @@ class ReplySink:
     ) -> dict[str, Any]:
         """直接向当前会话发送一张本地图片。
 
-        独立于文本回复标签体系：不经过 ``MessageSender`` 的段解析 / 表情包
-        回退链，也不做文本审核与拟人延迟。发送成功后会占用本轮回复状态
-        （``sent`` / ``last_text``），保证 Runner 正确提交会话记忆与历史。
-        文本回复已发出时仍允许补发图片；图片发出后普通 ``send`` 会按
-        「本轮已发言一次」拒绝再次发送文本。
+        独立于文本回复标签体系：不经过 ``MessageSender`` 的文本段解析 / 表情包
+        回退链，也不做文本审核；但遵循拟人延迟，并复用其全局限流和发送重试。
+        图片始终计入本轮回复状态；文本最多一条，可先于或后于图片发送。
         """
-        from base.message import OutgoingSegment
+        from base.bot_protocol import CAP_SEND_MEDIA, supports
+        from utils.media.generated_images import resolve_generated_image
         from utils.text.meme_utils import get_container_path
 
-        image = Path(image_path).absolute()
-        if not image.is_file():
-            _trace_reply("send_failed", description, detail="image_not_found")
-            return {
-                "ok": False,
-                "status": "send_failed",
-                "retryable": False,
-                "error": "image_not_found",
-            }
         if self.adapter is None:
             _trace_reply("send_failed", description, detail="no_adapter")
             return {
@@ -436,6 +411,27 @@ class ReplySink:
                 "status": "send_failed",
                 "retryable": False,
                 "error": "no_adapter：当前会话没有可用的协议适配器",
+            }
+        if not supports(self.adapter, CAP_SEND_MEDIA):
+            _trace_reply("send_failed", description, detail="unsupported_media")
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": False,
+                "error": "unsupported_media：当前协议不支持直接发送图片",
+                "hint": "该协议只能发送文本，请改用文字回复",
+            }
+
+        raw_image = Path(image_path).absolute()
+        image = resolve_generated_image(raw_image)
+        if image is None:
+            error = "image_not_found" if not raw_image.is_file() else "image_not_allowed"
+            _trace_reply("send_failed", description, detail=error)
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": False,
+                "error": error,
             }
 
         reply_to = quote_msg_id if quote_msg_id not in (None, "") else self.reply_to
@@ -465,22 +461,31 @@ class ReplySink:
                     "retryable": False,
                     "error": "passive_reply_quota_exhausted",
                     "quota": quota,
+                    "hint": "同一消息的被动回复次数已达上限，可等待新消息或保持沉默",
                 }
 
-        message = OutgoingMessage(segments=[OutgoingSegment(
-            type="image",
-            data={
-                "file": str(get_container_path(image)),
-                "host_path": str(image),
-            },
-        )])
+        image_segment = {
+            "type": "image",
+            "content": str(get_container_path(image)),
+            "host_path": str(image),
+        }
         started = time.monotonic()
+        await self._apply_pacing(description or "[图片]")
         try:
-            result = await self.adapter.send_message(
-                self.target,
-                message,
+            # 复用 MessageSender 的全局发送限流与三次重试；使用已解析段入口，
+            # 避免重新进入文本标签 / 表情包解析。
+            from pipeline.message_sender import MessageSender
+
+            sender = MessageSender.from_base(
+                target_id=str(self.target),
                 is_group=self.is_group,
-                reply_to=reply_to or None,
+                nickname=self.nickname,
+                bot_adapter=self.adapter,
+                message_id=reply_to or "",
+            )
+            ok = await sender.send_prepared_segments(
+                [image_segment],
+                quote_msg_id=reply_to or None,
             )
         except asyncio.CancelledError:
             raise
@@ -498,7 +503,22 @@ class ReplySink:
                 "delayed_ms": int((time.monotonic() - started) * 1000),
             }
 
-        message_id = self._send_result_id(result)
+        if not ok:
+            error = sender.last_error or "image_send_failed"
+            logger.warning(f"send_image 重试耗尽后失败：{error}")
+            _trace_reply(
+                "send_failed", description,
+                detail=f"send_retries_exhausted: {error}",
+            )
+            return {
+                "ok": False,
+                "status": "send_failed",
+                "retryable": True,
+                "error": error,
+                "delayed_ms": int((time.monotonic() - started) * 1000),
+            }
+
+        message_id = self._send_result_id(sender.last_message_id)
         if message_id is None:
             _trace_reply(
                 "send_failed", description,
@@ -512,8 +532,9 @@ class ReplySink:
                 "delayed_ms": int((time.monotonic() - started) * 1000),
             }
 
-        if not self.sent:
-            self.sent = True
+        self.sent = True
+        self.image_sent = True
+        if not self.text_sent:
             self.last_text = description or "[图片]"
         self._sent_ids.append(message_id)
         if reply_key:
@@ -537,3 +558,27 @@ class ReplySink:
         if quota is not None:
             payload["quota"] = quota
         return payload
+
+    async def _apply_pacing(self, content: str) -> float:
+        """按本轮配置等待拟人延迟，并尽力发送输入中指示。"""
+        if not self.pacing_enabled:
+            return 0.0
+        delay = compute_delay(
+            content,
+            chars_per_sec=self._cfg_float(
+                "human_pacing_chars_per_sec", DEFAULT_CHARS_PER_SEC
+            ),
+            min_delay=self._cfg_float("human_pacing_min_delay", DEFAULT_MIN_DELAY),
+            max_delay=self._cfg_float("human_pacing_max_delay", DEFAULT_MAX_DELAY),
+            jitter=self._cfg_float("human_pacing_jitter", DEFAULT_JITTER),
+        )
+        if delay > 0 and self._cfg_bool("typing_indicator_enabled", False):
+            send_typing = getattr(self.adapter, "send_typing", None)
+            if callable(send_typing):
+                try:
+                    await send_typing(self.target, seconds=max(1, round(delay)))
+                except Exception as exc:  # 指示是尽力而为，不影响发送
+                    logger.debug(f"输入中指示发送失败（忽略）：{exc}")
+        if delay > 0:
+            await asyncio.sleep(delay)
+        return delay

@@ -7,13 +7,16 @@
 """
 
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from pipeline.runner import _agent_only_fallback_text, _run_agent_only
+from utils.media import generated_images as generated_mod
 
 
 @pytest.fixture(autouse=True)
@@ -215,6 +218,53 @@ class TestRunAgentOnlyFallback(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertEqual(adapter.sent, [])
         self.assertEqual(trace.finished["status"], "silent")
+
+    async def test_fallback_sends_text_after_direct_image(self):
+        """图片先直发成功时，仍应允许模型最终文本通过兜底发送并进入历史。"""
+        trace = _FakeTrace()
+        commit = AsyncMock()
+        adapter = _FakeAdapter()
+        pending = [
+            {"role": "user", "content": "画一只猫"},
+            {"role": "assistant", "content": "原占位文本"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "cat.png"
+            image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 16)
+
+            async def generate_reply(use_agent, complexity, effort, send_func=None):
+                from core.reply_sink import get_reply_sink
+
+                sink = get_reply_sink()
+                await sink.send_image(image, description="[图片] 猫")
+                return "这是配文", pending
+
+            ctx = _make_ctx(adapter, "这是配文", pending=pending)
+            ctx.generate_reply = generate_reply
+            with (
+                patch.object(generated_mod, "_BASE_DIR", Path(tmp)),
+                patch(
+                    "utils.text.meme_utils.get_container_path",
+                    return_value=Path("/container/cat.png"),
+                ),
+            ):
+                ok = await self._run(ctx, _make_cfg(), trace, commit)
+        await asyncio.sleep(0)
+
+        self.assertTrue(ok)
+        self.assertEqual(len(adapter.sent), 2)
+        self.assertEqual(adapter.sent[0]["message"].segments[0].type, "image")
+        text = "".join(
+            str(seg.data.get("text") or "")
+            for seg in adapter.sent[1]["message"].segments
+            if seg.type == "text"
+        )
+        self.assertEqual(text, "这是配文")
+        commit.assert_awaited_once()
+        history = commit.call_args.args[1]
+        self.assertEqual(history[-1]["content"], "这是配文")
+        self.assertEqual(trace.finished["status"], "replied")
+        self.assertTrue(any(kind == "reply_fallback" for kind, _ in trace.events))
 
 
 if __name__ == "__main__":

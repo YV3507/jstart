@@ -37,8 +37,16 @@ def _prune(directory: Path) -> None:
         return
     if len(files) <= _MAX_FILES:
         return
-    files.sort(key=lambda p: p.stat().st_mtime)
-    for stale in files[: len(files) - _MAX_FILES]:
+    # 生成图片可在多个会话中并发生成；扫描与删除之间文件可能被另一路清掉，
+    # 因此逐个容错，不能让清理失败影响本次已经写好的图片。
+    dated: list[tuple[float, Path]] = []
+    for path in files:
+        try:
+            dated.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    dated.sort(key=lambda item: item[0])
+    for _, stale in dated[: max(0, len(dated) - _MAX_FILES)]:
         try:
             stale.unlink()
         except OSError:
@@ -62,3 +70,15 @@ def save_generated_image(data: bytes, suffix: str = ".png") -> Path:
     path.write_bytes(data)
     _prune(directory)
     return path
+
+
+def resolve_generated_image(image_path: str | Path) -> Path | None:
+    """返回生成目录内真实图片的解析路径；目录外、符号链接逃逸或不存在均拒绝。"""
+    try:
+        root = _resolve_dir().resolve()
+        candidate = Path(image_path).resolve(strict=True)
+    except (OSError, ValueError):
+        return None
+    if not candidate.is_file() or not candidate.is_relative_to(root):
+        return None
+    return candidate

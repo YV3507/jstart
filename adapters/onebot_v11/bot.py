@@ -94,6 +94,7 @@ class OneBotBotAdapter:
             CAP_MSG_HISTORY,
             CAP_SEND_AT,
             CAP_SEND_FORWARD,
+            CAP_SEND_MEDIA,
             CAP_SEND_POKE,
             CAP_SEND_REPLY,
             CAP_SEND_TEXT,
@@ -101,7 +102,8 @@ class OneBotBotAdapter:
 
         return frozenset({
             CAP_SEND_TEXT, CAP_SEND_AT, CAP_SEND_REPLY, CAP_SEND_FORWARD,
-            CAP_SEND_POKE, CAP_GET_MESSAGE, CAP_GET_FORWARD, CAP_MSG_HISTORY,
+            CAP_SEND_MEDIA, CAP_SEND_POKE, CAP_GET_MESSAGE, CAP_GET_FORWARD,
+            CAP_MSG_HISTORY,
         })
 
     async def get_self_info(self) -> BotSelf:

@@ -52,11 +52,13 @@ class TestPassiveReplyQuota(unittest.IsolatedAsyncioTestCase):
 
         # 每次工具调用只发一条；重置 sent 以模拟同一事件下的第二次回复
         sink.sent = False
+        sink.text_sent = False
         second = await sink.send("第二条")
         self.assertTrue(second["ok"])
         self.assertEqual(second["quota"]["remaining"], 0)
 
         sink.sent = False
+        sink.text_sent = False
         third = await sink.send("第三条")
         self.assertFalse(third["ok"])
         self.assertEqual(third["status"], "send_failed")
@@ -66,8 +68,10 @@ class TestPassiveReplyQuota(unittest.IsolatedAsyncioTestCase):
     async def test_limit_one(self) -> None:
         sink = _sink(agent_passive_reply_max_per_message=1)
         sink.sent = False
+        sink.text_sent = False
         self.assertTrue((await sink.send("a"))["ok"])
         sink.sent = False
+        sink.text_sent = False
         result = await sink.send("b")
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "passive_reply_quota_exhausted")

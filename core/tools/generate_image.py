@@ -20,6 +20,7 @@ import base64
 import time
 from typing import Any
 
+from base.bot_protocol import CAP_SEND_MEDIA, supports
 from base.config_view_base import get_config_view
 from base.tool_base import BaseTool
 from core.config_view import ToolConfig
@@ -33,6 +34,7 @@ _ALLOWED_RATIOS = {"1:1", "3:4", "4:3", "16:9", "9:16", "2:3", "3:2", "21:9"}
 
 # 图片最大字节数（20MB），异常响应体不落盘
 _MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_COOLDOWN_CACHE_LIMIT = 1024
 
 # 会话级冷却：conversation_id -> 上次生成时间（monotonic）
 _last_generate_at: dict[str, float] = {}
@@ -65,9 +67,11 @@ async def _request_image(
     Raises:
         GenerateImageError: 鉴权失败、限流、参数错误或响应不含可用图片时。
     """
-    base_url = (getattr(cfg, "agnes_base_url", "") or "https://apihub.agnes-ai.com/v1").strip()
+    base_url = (
+        getattr(cfg, "agnes_base_url", "") or "https://apihub.agnes-ai.com/v1"
+    ).strip().rstrip("/")
     if not base_url.endswith("/v1"):
-        base_url = base_url.rstrip("/") + "/v1"
+        base_url += "/v1"
     url = base_url + "/images/generations"
     payload: dict[str, Any] = {
         "model": (getattr(cfg, "agnes_image_model", "") or "agnes-image-2.5-flash").strip(),
@@ -127,15 +131,16 @@ class GenerateImageTool(BaseTool):
     """AI 绘图工具（Agnes Image 2.5 Flash）。
 
     当用户要求画图、生成图片、绘制插画/海报/头像等视觉内容时调用。
-    生成结果由本工具直接发送给当前会话用户，不需要也不支持通过
-    send_reply 携带图片标签发送。
+    生成结果由本工具直接发送给当前会话用户；文字说明通过 send_reply
+    单独发送，可在图片之前或之后调用。
     """
 
     name = "generate_image"
     description = (
         "根据文字描述生成图片（AI 绘图）并直接发送给当前会话的用户。"
         "当用户要求画图、生成图片、做一个插画/海报/头像/视觉素材时调用。"
-        "图片由本工具直接发出，不需要用 send_reply 携带标签；如需补充文字说明请先调用 send_reply。"
+        "图片由本工具直接发出，不需要用 send_reply 携带标签；"
+        "如需补充文字说明，可在图片前后调用 send_reply，但本轮最多发送一条文本。"
     )
     parameters = {
         "type": "object",
@@ -158,8 +163,8 @@ class GenerateImageTool(BaseTool):
         "required": ["prompt"],
     }
     requires_conversation_id = True
-    # 图像生成可能需要 1-3 分钟，工具超时需放宽
-    timeout_seconds = 240.0
+    # 生图 API 最长可能耗时 180 秒，另需覆盖发送限流、重试退避和拟人延迟。
+    timeout_seconds = 300.0
 
     async def execute(  # type: ignore[override]
         self,
@@ -189,11 +194,18 @@ class GenerateImageTool(BaseTool):
         sink = get_reply_sink()
         if sink is None or getattr(sink, "adapter", None) is None:
             return "当前不在可发送的会话上下文中，无法直接发送图片。"
+        if not supports(sink.adapter, CAP_SEND_MEDIA):
+            return "当前协议不支持发送图片，无法使用 AI 绘图。"
 
         conversation_id = str(kwargs.get("conversation_id") or "")
         cooldown = float(getattr(cfg, "agnes_image_cooldown_seconds", 30) or 0)
         if cooldown > 0 and conversation_id:
             now = time.monotonic()
+            if len(_last_generate_at) > _COOLDOWN_CACHE_LIMIT:
+                retention = max(cooldown, 300.0)
+                for key, last_at in list(_last_generate_at.items()):
+                    if now - last_at > retention:
+                        _last_generate_at.pop(key, None)
             last = _last_generate_at.get(conversation_id, 0.0)
             remaining = cooldown - (now - last)
             if last and remaining > 0:
@@ -228,8 +240,13 @@ class GenerateImageTool(BaseTool):
             return "图片已生成，但直接发送失败，请稍后再试。"
         if not isinstance(send_result, dict) or not send_result.get("ok"):
             error = send_result.get("error") if isinstance(send_result, dict) else ""
+            hint = send_result.get("hint") if isinstance(send_result, dict) else ""
+            retryable = bool(send_result.get("retryable")) if isinstance(send_result, dict) else False
             logger.warning(f"generate_image 直接发送失败: {error}")
-            return f"图片已生成，但直接发送失败：{error or '未知错误'}，请稍后再试。"
+            suffix = f"；{hint}" if hint else ""
+            if retryable:
+                suffix += "；请稍后再试" if not hint else ""
+            return f"图片已生成，但直接发送失败：{error or '未知错误'}{suffix}。"
 
         logger.info(
             f"generate_image 成功并已直接发送: size={len(raw)} bytes, "
@@ -238,5 +255,5 @@ class GenerateImageTool(BaseTool):
         )
         return (
             f"图片已生成并直接发送给用户（{size} / {ratio}，{len(raw) // 1024}KB）。"
-            "图片由本工具直接发出，无需再调用 send_reply 发送这张图片或任何图片标签。"
+            "图片由本工具直接发出，无需再发送图片标签；如需文字说明可调用 send_reply。"
         )

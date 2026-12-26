@@ -61,7 +61,7 @@
 
 **事务性回滚**：异常路径（`RateLimitExceeded` / `OpenAIError` / `Exception`）由 `handlers/message.py` 在 finish 前调用 `ctx.rollback()` 逆序释放已注册的资源（临时文件等）；权限失败仅 `ctx._cancel_enhance_task()`，不触发 rollback。
 
-> **Agent-only 路径（默认全量）**：当 `ENABLE_AGENT_ONLY` 开启时（默认，私聊与群聊均生效；`AGENT_ONLY_ADMIN_PRIVATE=True` 可回滚为仅管理员私聊），`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是文本回复的唯一入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。`send_reply` 的正文由 `ReplySink._deliver` 交给 `MessageSender`，与普通回复共用同一套发送编排：Markdown 清理、表情包标签解析、mermaid 图片占位、长文本文字卡片降级、首段引用用户消息。独立工具 `generate_image` 则不经过 `MessageSender`：生成图片后调用 `ReplySink.send_image`，直接通过当前会话适配器发送图片消息（不进入表情包/文本标签解析）。
+> **Agent-only 路径（默认全量）**：当 `ENABLE_AGENT_ONLY` 开启时（默认，私聊与群聊均生效；`AGENT_ONLY_ADMIN_PRIVATE=True` 可回滚为仅管理员私聊），`pipeline/runner.py` 在完成前 8 步后改走 `_run_agent_only()`：同一会话严格串行 + inbox 聚合，`send_reply` 工具是文本回复的唯一入口，输出审核在工具内执行；思考期间到达的新消息由 `AgentSession` inbox 在 LLM 调用边界注入。会话快照落在 `data/agent_sessions/`，重启后恢复并向模型注入时间说明。若模型产出最终文本却没有调用 `send_reply`，默认由 `AGENT_ONLY_FALLBACK_SEND` 兜底把该文本交回 `ReplySink` 发送（仍走审核/配额/拟人延迟，追踪中记为 `reply_fallback` 事件）；关闭该开关则恢复严格沉默语义。`send_reply` 的正文由 `ReplySink._deliver` 交给 `MessageSender`，与普通回复共用同一套发送编排：Markdown 清理、表情包标签解析、mermaid 图片占位、长文本文字卡片降级、首段引用用户消息。独立工具 `generate_image` 生成图片后调用 `ReplySink.send_image`，通过已解析段入口复用 `MessageSender` 的全局发送限流与三次重试，不重新进入表情包或文本标签解析，也不做文本审核；图片发送遵循拟人延迟。图片与文本各自发生，同一轮最多一条文本，可在图片之前或之后发送；只有图片时 Runner 仍提交图片对应的占位历史。
 
 ---
 
@@ -161,7 +161,7 @@ https://mermaid.ink/img/{urlsafe_base64_no_pad(mermaid_code)}
 | `GetMemeImageByIdTool` | [`core/tools/get_meme_image_by_id.py`](../core/tools/get_meme_image_by_id.py) | 按表情包 ID 查看图片：视觉开启时把原图附给主模型，否则调图像描述服务并把实际内容写进结果（禁止仅凭标签想象） |
 | `GetMemeImageByKeywordTool` | [`core/tools/get_meme_image_by_keyword.py`](../core/tools/get_meme_image_by_keyword.py) | 按关键词检索表情包并查看图片（精确 → 模糊匹配，行为同上） |
 | `SendReplyTool` | [`core/tools/send_reply.py`](../core/tools/send_reply.py) | Agent 文本回复入口（含审核、被动回复配额、拟人延迟），三态返回 `sent` / `audit_blocked` / `send_failed`；正文经 `ReplySink._deliver` → `MessageSender`，与普通回复共用表情包 / mermaid / Markdown / 文字卡片发送管线（图片由 `generate_image` 独立直接发送） |
-| `GenerateImageTool` | [`core/tools/generate_image.py`](../core/tools/generate_image.py) | AI 绘图（Agnes Image）：文生图落盘 `data/generated_images/`（最多保留 300 张），生成后由工具直接经当前会话适配器发送图片（不经过 `[图片:]` 标签、表情包回退链或 `MessageSender` 文本管线），发送结果计入本轮回复状态；开关 `ENABLE_AGNES_IMAGE`，Base URL 国内站 `https://api.agnes-ai.cn/v1` / 国际站 `https://apihub.agnes-ai.com/v1`（密钥与站点需匹配） |
+| `GenerateImageTool` | [`core/tools/generate_image.py`](../core/tools/generate_image.py) | AI 绘图（Agnes Image）：文生图落盘 `data/generated_images/`（最多保留 300 张），生成后由工具经 `ReplySink.send_image` 发送；复用 `MessageSender` 的已解析段入口完成全局限流与重试，不经过 `[图片:]` 标签、表情包回退链或文本审核，但遵循拟人延迟。文本配文可在图片前后通过 `send_reply` 发送，同一轮最多一条；开关 `ENABLE_AGNES_IMAGE`，Base URL 国内站 `https://api.agnes-ai.cn/v1` / 国际站 `https://apihub.agnes-ai.com/v1`（密钥与站点需匹配） |
 | `WaitTool` | [`core/tools/wait.py`](../core/tools/wait.py) | 让 Agent 主动等待（静默继续听），单次上限 `AGENT_WAIT_MAX_SECONDS` |
 | `AdjustEffortTool` | [`core/tools/adjust_effort.py`](../core/tools/adjust_effort.py) | Agent 循环内自主调整资源预算（effort 级别）。**非注册工具**：由 `_run_loop` 动态注入并拦截处理，不计入 15 个注册工具 |
 

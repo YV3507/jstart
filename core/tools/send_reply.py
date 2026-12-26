@@ -28,7 +28,7 @@ class SendReplyTool(BaseTool):
         "返回 JSON 三态：status=sent（已发送，含 message_id/delayed_ms）/ "
         "status=audit_blocked（被安全审核拦截，可能已发送替代文案 fallback_sent）/ "
         "status=send_failed（发送失败，retryable 表示能否重试）。"
-        "一次对话轮次最多成功发送一条文本消息；图片发出后不能再发送文本，如需配文请先调用本工具。"
+        "一次对话轮次最多成功发送一条文本消息；文本可在 generate_image 之前或之后发送。"
     )
     parameters = {
         "type": "object",

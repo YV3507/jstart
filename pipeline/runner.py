@@ -155,7 +155,7 @@ async def _run_agent_only(
             # 兜底：部分模型会直接输出正文而忘记调用 send_reply 工具。
             # 此时把正文交回 ReplySink 发送（仍走审核/配额/拟人延迟），
             # 避免「模型明明说话了，用户却什么都收不到」。
-            if not sink.sent and getattr(cfg, "agent_only_fallback_send", True):
+            if not sink.text_sent and getattr(cfg, "agent_only_fallback_send", True):
                 fallback_text = _agent_only_fallback_text(reply_text)
                 if fallback_text:
                     if trace is not None:

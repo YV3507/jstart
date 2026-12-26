@@ -9,7 +9,7 @@
   - ``session_start``：会话、平台、用户（脱敏）、入站文本预览；
   - ``llm_call``：模型、迭代序号、耗时、返回文本预览、请求的工具名；
   - ``tool_call``：工具名、参数预览、结果预览、耗时、异常；
-  - ``reply``：每次 send_reply 的三态结果（sent/audit_blocked/send_failed）；
+  - ``reply``：每次 send_reply / 图片直发的发送结果（sent/audit_blocked/send_failed）；
   - ``finish``：本轮结束状态（replied/silent/error/timeout）与统计。
 
 实现要点：
