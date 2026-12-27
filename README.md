@@ -2,7 +2,7 @@
 
 **协议前置（Protocol-First）智能对话机器人框架**，基于大语言模型（LLM）构建，支持长期记忆、多模态感知、Agent 工具调用和多协议接入。
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11.5%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![NoneBot2](https://img.shields.io/badge/NoneBot2-%3E%3D2.4-blueviolet?logo=python&logoColor=white)](https://nonebot.dev/)
 [![OneBot](https://img.shields.io/badge/OneBot-V11-2ecc71)](https://onebot.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)

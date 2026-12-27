@@ -10,7 +10,7 @@
 
 ## 前提条件
 
-- **Python 3.10+** 环境，建议使用虚拟环境。
+- **Python 3.11.5+** 环境，建议使用虚拟环境。
 - 一个已运行并登录 QQ 账号的 **OneBot 实现**（如 [NapCat](https://github.com/NapNeko/NapCatQQ)、[LLOneBot](https://github.com/LLOneBot/LLOneBot)）。
 - （可选）**Node.js 20+**：仅在需要本地构建 WebUI 前端时使用（Vite 8 要求 Node ≥ 20.19），已有预构建产物时无需 Node。
 

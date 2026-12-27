@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Python 3.10–3.13，推荐使用 [uv](https://docs.astral.sh/uv/) 管理依赖；
+- Python 3.11.5–3.13，推荐使用 [uv](https://docs.astral.sh/uv/) 管理依赖；
 - 修改 WebUI 时需要 Node.js 22+；
 - 修改 Android 端时需要 JDK 21 和 Android SDK（与 `.github/workflows/android.yml` 一致）。
 

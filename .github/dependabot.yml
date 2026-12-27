@@ -9,10 +9,57 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 0
     groups:
+      python-web-security:
+        applies-to: security-updates
+        patterns:
+          - "fastapi"
+          - "starlette"
+          - "python-multipart"
+          - "pydantic"
+          - "pydantic-settings"
+          - "uvicorn"
+          - "nonebot*"
+      python-media-security:
+        applies-to: security-updates
+        patterns:
+          - "pillow"
+      python-html-security:
+        applies-to: security-updates
+        patterns:
+          - "beautifulsoup4"
+          - "soupsieve"
+      python-chroma-security:
+        applies-to: security-updates
+        patterns:
+          - "chromadb"
+          - "orjson"
+          - "filelock"
+          - "tokenizers"
+          - "huggingface-hub"
       python-security:
         applies-to: security-updates
         patterns:
           - "*"
+        exclude-patterns:
+          - "fastapi"
+          - "starlette"
+          - "python-multipart"
+          - "pydantic"
+          - "pydantic-settings"
+          - "uvicorn"
+          - "nonebot*"
+          - "pillow"
+          - "beautifulsoup4"
+          - "soupsieve"
+          - "chromadb"
+          - "orjson"
+          - "filelock"
+          - "tokenizers"
+          - "huggingface-hub"
+    ignore:
+      # ChromaDB 可选后端暂保留（后续计划迁为插件）；上游暂无修复版本。
+      - dependency-name: "chromadb"
+      - dependency-name: "orjson"
 
   - package-ecosystem: "npm"
     directory: "/webui-frontend"
